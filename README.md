@@ -39,6 +39,10 @@ For a request to ingest named sources and report on a topic, follow [ingest-requ
 
 Start with `sigma --help` and `sigma doctor`. For a complete day, use the [daily update skill](skills/daily-update/SKILL.md), which coordinates video ingest, the podcast issue, and the independent X scan. The existing [daily prompt](prompts/daily.md) and [X workflow](skills/x-daily/SKILL.md) remain their task instructions. Agents sharing one instance follow [docs/operators.md](docs/operators.md): one publisher, any number of contributors. Every claim needs a source, speaker and timestamp. Fix a failed grounding check before publishing.
 
+Use `sigma transcribe <run> --language zh` for newly decoded Mandarin audio. Existing transcripts are reused.
+Use `sigma translate-audio <audio-file> --language zh --out <translation.json>` for a separate,
+timestamped machine translation into English. Verify publication quotes against the source transcript and audio.
+
 For a one-off episode, run `sigma custom-run <name> --url <episode-url>`, then follow the printed transcription
 and status commands. This records a user pick without adding a source or scheduling future episodes. Picks retain their
 independent rating; Find's picks filter includes episodes below the homepage rating floor. Set `picks_label` in private
