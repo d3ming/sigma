@@ -19,7 +19,18 @@ just because the show has defaults. Never invent IDs. If the vocabulary is unava
 rather than guessing tags. A transferable technique does not establish that a named product implements it; assign
 product-specific topics only when the source substantively identifies and discusses that product.
 
-First map the whole conversation into topic beats. Then write two separate fields:
+## Find the directional signals before writing
+
+For a market-relevant episode, make two passes over the source before drafting the chronological recap.
+
+1. **First order.** List the strongest supported positive and negative views. Record who made the call, the company or market, what they expect to improve or weaken, why, and any stated horizon or condition. Look for calls late in the episode, disagreement, and concrete risks as well as the title thesis. Separate an explicit call from a favorable example, a conditional warning, or an anecdote about somebody else’s view.
+2. **Second order.** For each material call or observation, ask who else gains or loses if it holds. Trace the source premise through the next business effect to a named company, segment, or customer group. Give the expected direction, the condition it depends on, and one thing that would weaken it. Leave inference empty when the downstream effect only restates the premise or its direction has no grounded mechanism.
+
+Lead `key_insights` with the strongest signals the transcript supports. Use titles such as **Bullish on [subject]**, **Bearish on [subject]**, or **Risk for [subject]**, according to the speaker’s actual conviction. Text names the speaker and cites the premise. Put your downstream reasoning in the matching `inference` field, opening with **Second-order upside for [subject]** or **Second-order downside for [subject]**. A separate insight makes sense when the mechanism has its own source passage. Keep conditions visible, especially when two speakers disagree. Add no empty categories or forced tickers. A technical episode without a substantive market angle keeps the usual insight-led opening.
+
+## Write the editorial
+
+Map the whole conversation into topic beats. Then write two separate fields:
 
 - `key_insights`: importance ordered, with a useful title, a substantial paraphrase, why it matters, the speaker and
   source interval. Preserve the mechanism, unusual example and qualification that make each idea worth reading.
@@ -66,3 +77,8 @@ interval uses the transcribed source's clock. Paraphrase throughout; do not copy
 Run `python -m sigma.editor <run>` before publishing. Publishing validates the optional edit against its source before replacing output. A changed source requires the
 edit to be checked again and its fingerprint updated only after that review. A schema, source, number, attribution
 or paraphrase failure is repaired in the editor output; never bypass the publication check.
+
+
+## Source-first review before publication
+
+For a new market-relevant edit, have a reviewer independently list the strongest positive, negative and conditional calls from the transcript with speaker and timestamp before seeing the draft. Ask for the strongest evidence-backed downstream effect and the condition that could break it. The reviewer then checks whether the opening insights make those calls visible, tests the reasoning against the transcript, and flags overstatement, omitted opposing evidence and inference presented as attribution. The editor repairs material findings and reruns validation. Keep the review with the episode request or edition notes. This is editorial review. The ranked claims and stance ledger have their own workflows.

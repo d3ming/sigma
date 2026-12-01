@@ -13,7 +13,7 @@ from .ranked import private_hits
 
 FILE = "editor.json"
 MIN_SCORE = 7
-PROMPT_VERSION = "edit-2026-11-02"
+PROMPT_VERSION = "edit-2026-11-30"
 FIELDS = ("key_insights", "dense_summary", "context", "overview", "editor_source", "topics", "references")
 
 
