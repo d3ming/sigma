@@ -188,7 +188,7 @@ PY
   audit_publication "$STAGED/.vercel/output" || { echo "[site] refused: staged publication contains a private path" >&2; exit 1; }
 else
   SOURCE=$(mktemp -d "${TMPDIR:-/tmp}/sigma-vercel-build.XXXXXX")
-  git -C "$SIGMA" archive "$SOURCE_SHA" | tar -x -C "$SOURCE"
+  git -C "$SIGMA" archive "$SOURCE_SHA" | { tar -x -C "$SOURCE" && cat >/dev/null; }
   mkdir -p "$SOURCE/.vercel"
   [[ ! -f "$SIGMA/.vercel/project.json" ]] || cp "$SIGMA/.vercel/project.json" "$SOURCE/.vercel/project.json"
   BUILD_DATA_ROOT="$DATA_ROOT"

@@ -455,10 +455,13 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
 
 
 def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) -> None:
+    from . import transcript_publication
+
     data_root, snapshot_root = Path(data_root).resolve(), Path(snapshot_root).resolve()
     (snapshot_root / "published").mkdir(parents=True, exist_ok=True)
+    cleared = transcript_publication.approvals(data_root)
     for name in ("published", "creators.json", "entities.json", "people.yaml", "sources.yaml", "show_links.yaml",
-                 "x-accounts.json", "research"):
+                 "x-accounts.json", "research", transcript_publication.POLICY):
         source = data_root / name
         if source.is_symlink() or (source.is_dir() and any(path.is_symlink() for path in source.rglob("*"))):
             raise ValueError(f"[published] symlink in publication input {name}")
@@ -504,7 +507,7 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
                 raise ValueError(f"[published] themes.json missing from source run {public_run.name}")
             shutil.copy2(theme_source, dest_run / theme_source.name)
         data = json.loads(manifest.read_text())
-        cited_episodes = set()
+        cited_episodes = {eid for eid, record in cleared.items() if record["run"] == public_run.name}
         if editor_source.is_file():
             cited_episodes.update(e["episode_id"] for e in json.loads(editor_source.read_text())["episodes"])
         for filename in claim_files:

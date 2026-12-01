@@ -6,7 +6,7 @@ The data root is the only owner of deployment-specific inputs and output. Code r
 
 Published claims remain tied to their source and timestamp. A schema failure, copied passage or ungrounded number stops the publication step. Scores and stance labels are retained so yesterday's editorial judgment does not shift when a prompt changes. Manifest writes are locked because transcription and editorial work may overlap.
 
-The static site reads checked publication records. Posts pass a separate opt-in check before any build output is replaced. The private library retains transcript text for local research; transcripts are not published.
+The static site reads checked publication records. Posts pass a separate opt-in check before any build output is replaced. Canonical transcripts live in the private data root under their source runs. The library indexes them for local research.
 
 Deployment builds on the operator's machine, then uploads the prebuilt output. Content determines whether a deployment is needed; a Git commit is insufficient because the private data root can change independently. The same frozen content must pass checks and reach the upload.
 
@@ -42,3 +42,10 @@ without an edit retain their existing claim view. Publisher show artwork is reta
 for homepage identity. Release preparation caches one compact PNG per source URL before the offline renderer copies it
 into the static output; source metadata keeps the original URL. Cards without prepared artwork use one shared local placeholder. Episode artwork and verified
 YouTube thumbnails remain on episode headers. Neither artwork selection nor editing changes the source timeline.
+
+
+## Transcript links
+
+Copy for LLM includes the Sigma transcript URL when a copy is approved for public redistribution. Otherwise it uses the publisher’s transcript link when available or the local `sigma transcript` lookup. The episode ID is always included.
+
+To serve a cleared transcript, add an entry to the private data root’s `transcript-publications.json`. Each key is an episode ID. Its value has `run` (the published source run), `sha256` (the fingerprint of the exact transcript file), and `permission` (a note or reference documenting public redistribution rights). The release copies only the timestamped body from the canonical transcript into the generated site. A changed fingerprint requires a new review. The approval record and transcript file stay in the same private data root.

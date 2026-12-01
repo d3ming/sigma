@@ -524,6 +524,43 @@ def transcript_cmd(args) -> None:
         sys.exit(1)
 
 
+def translate_audio_cmd(args) -> None:
+    from tempfile import NamedTemporaryFile
+
+    from . import whisper
+
+    source = Path(args.audio)
+    output = Path(args.out)
+    if not source.is_file():
+        sys.exit(f"audio file not found: {source}")
+    if output.exists() or output.is_symlink():
+        sys.exit(f"translation already exists: {output}")
+    os.environ["SIGMA_WHISPER_LANGUAGE"] = args.language
+    default = "mlx-community/whisper-large-v3-mlx" if whisper.backend() == "mlx" else "large-v3"
+    os.environ.setdefault("SIGMA_WHISPER_MODEL", default)
+    try:
+        segments, duration = whisper.translate_file(str(source))
+    except ValueError as error:
+        sys.exit(str(error))
+    if not segments or not duration:
+        sys.exit("no timestamped English translation was produced")
+    result = {"language": "en", "source_language": whisper.language(), "model": whisper.model_name(),
+              "duration": duration, "segments": segments}
+    staged = None
+    try:
+        with NamedTemporaryFile(dir=output.parent, mode="w", encoding="utf-8", delete=False) as file:
+            staged = Path(file.name)
+            json.dump(result, file, indent=1, ensure_ascii=False)
+            file.write("\n")
+        os.link(staged, output)
+    except OSError as error:
+        sys.exit(f"cannot save translation: {error}")
+    finally:
+        if staged is not None:
+            staged.unlink(missing_ok=True)
+    print(f"[translate-audio] {len(segments)} English segments from {duration / 60:.1f} minutes into {output}")
+
+
 def today_name(now=None) -> str:
     """Today's run name in the machine's local timezone."""
     from datetime import datetime
@@ -705,6 +742,11 @@ def _main(argv=None):
     t.add_argument("run")
     t.add_argument("--minutes", type=float, default=DEFAULT_AUDIO_MINUTES,
                    help="source-audio minutes to transcribe (default: 3600; not wall-clock time)")
+    t.add_argument("--language", help="source language code for all new audio in this run, for example zh (default en)")
+    tr = sub.add_parser("translate-audio", help="translate a local audio file into timestamped English JSON")
+    tr.add_argument("audio")
+    tr.add_argument("--language", required=True, help="source language code, for example zh")
+    tr.add_argument("--out", required=True, help="new translation file; does not replace a source transcript")
     t.add_argument("--per-episode", type=float)
     t.add_argument("--db", help="also record transcript_source in this SQLite DB")
     t.add_argument("--force", action="store_true", help="ignore a stale transcribe.lock")
@@ -973,7 +1015,7 @@ def _main(argv=None):
     vf.add_argument("--run", help="the run just published: home and /runs/<run>/ must load, and where that address redirects must exist")
     vf.add_argument("--signals", metavar="DATE", help="the Signals index of DATE must be served at /signals/DATE.json, valid, and listed in /signals/index.json")
     vf.add_argument("--expect", action="append", default=[], help="text the page (with --run, the page that shows the run) must contain; repeatable")
-    for sp in (t, d):
+    for sp in (t, d, tr):
         sp.add_argument("--backend", choices=BACKEND_CHOICES, help="whisper backend (env SIGMA_WHISPER_BACKEND; default auto)")
     args = ap.parse_args(argv)
     if wt := other_worktree(Path.cwd()):
@@ -982,9 +1024,11 @@ def _main(argv=None):
                  f"code and write the real runs/ and data/. From the worktree run "
                  f"`{sys.executable} -m sigma.cli {args.cmd} ...` instead.")
     events.command(args)
+    if args.cmd == "transcribe" and args.language:
+        os.environ["SIGMA_WHISPER_LANGUAGE"] = args.language
     if getattr(args, "backend", None):
         os.environ["SIGMA_WHISPER_BACKEND"] = args.backend  # the queued transcribe child inherits it
-    own ={"status": status_cmd, "score-audit": score_audit_cmd, "transcript": transcript_cmd, "edit": edit_cmd,"find": find_cmd, "custom-run": custom_run_cmd, "today": today_cmd, "doctor": doctor_cmd,
+    own ={"status": status_cmd, "score-audit": score_audit_cmd, "transcript": transcript_cmd, "translate-audio": translate_audio_cmd, "edit": edit_cmd,"find": find_cmd, "custom-run": custom_run_cmd, "today": today_cmd, "doctor": doctor_cmd,
            "entities": entities_cmd,
            "calls": calls_cmd,
            "source": source_cmd,

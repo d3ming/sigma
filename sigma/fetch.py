@@ -302,6 +302,10 @@ def transcribe_run(args) -> Path:
     if not whisper.available():
         raise SystemExit(f"[transcribe] neither mlx_whisper nor faster_whisper is importable from {sys.executable}; "
                          "run with the venv that has one (.venv/bin/sigma) or set SIGMA_PYTHON")
+    try:
+        model = whisper.model_name()
+    except ValueError as exc:
+        raise SystemExit(f"[transcribe] {exc}")
     # News and market-recap shows are not whispered unless asked (--news): select.md rejects them, so their audio is
     # mostly wasted GPU time. A free transcript is still kept, and a custom run's picks are always wanted.
     skip_news = not custom and not getattr(args, "news", False)
@@ -333,7 +337,7 @@ def transcribe_run(args) -> Path:
     # A YouTube bot check holds YouTube-only episodes back until the podcast audio is done and YT_COOLDOWN has passed,
     # then retries them once. A second check leaves them untried for the next transcribe run.
     yt_blocked, yt_waited, done_ok, done_fail = None, False, 0, 0
-    log(f"backend {whisper.backend()} model {whisper.model_name()}")
+    log(f"backend {whisper.backend()} model {model} language {whisper.language()}")
     try:
         update_manifest(path, start)
         while True:

@@ -1,4 +1,4 @@
-"""Build static pages from checked publication data without reading transcripts."""
+"""Build static pages from checked publication data."""
 from __future__ import annotations
 
 import argparse
@@ -578,7 +578,7 @@ def listen_icons(e: dict) -> str:
         if field == "spotify_url" and e.get("spotify_kind") == "show":
             label = "Show on Spotify"
         out.append(f'<a class="lk {cls}" href="{esc(u)}" rel="noopener noreferrer" aria-label="{esc(label)}" title="{esc(label)}">{svg}</a>')
-    tx = safe_url(e.get("transcript_url"))  # the publisher's own transcript; Sigma's full transcripts are not published
+    tx = safe_url(e.get("hosted_transcript_url") or e.get("transcript_url"))
     if tx:
         out.append(f'<a class="lk tx" href="{esc(tx)}" rel="noopener noreferrer" aria-label="Open public transcript" title="Open public transcript">'
                    '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path class="ln" d="M6 3h8l4 4v14H6z"/>'
@@ -1986,7 +1986,8 @@ const b=document.getElementById('copy-llm'),status=document.getElementById('copy
 if(!b||!status)return;b.hidden=false;
 b.addEventListener('click',async()=>{
  const d=b.dataset,lines=['# '+d.title,'Episode ID: '+d.id];
- lines.push("Transcript lookup: sigma transcript '"+d.id.replace(/'/g, `'"'"'`)+"' --json");
+ if(d.transcript)lines.push('Transcript: '+d.transcript);
+ else lines.push("Transcript lookup: sigma transcript '"+d.id.replace(/'/g, `'"'"'`)+"' --json");
  if(d.show)lines.push('Show: '+d.show);
  if(d.date)lines.push('Published: '+d.date);
  if(d.source)lines.push('Source: '+d.source);
@@ -2014,7 +2015,8 @@ b.addEventListener('click',async()=>{
 
 def episode_copy_control(e: dict) -> str:
     attrs = {"id": e["id"], "title": e.get("title") or e["id"], "show": e.get("show"), "date": e.get("published"),
-             "source": safe_url(e.get("url")), "youtube": safe_url(e.get("youtube_url")), "page": absu(e["page"])}
+             "source": safe_url(e.get("url")), "youtube": safe_url(e.get("youtube_url")), "page": absu(e["page"]),
+             "transcript": safe_url(e.get("hosted_transcript_url") or e.get("transcript_url"))}
     data = " ".join(f'data-{name}="{esc(value)}"' for name, value in attrs.items() if value)
     return (f'<button class="copy-llm" id="copy-llm" type="button" {data} hidden>Copy for LLM</button>'
             f'<span class="copy-status" id="copy-status" role="status" aria-live="polite"></span>{COPY_EPISODE}')
@@ -2102,6 +2104,8 @@ def episode_head_md(e: dict, level: int, self_page: bool = False) -> list[str]:
     page_url, transcript = safe_url(e.get("url")), safe_url(e.get("transcript_url"))
     links = [mlink("Episode", page_url)] if page_url and page_url not in taken else []
     links += [mlink(n, u) for n, u in platforms if u]
+    if hosted := safe_url(e.get("hosted_transcript_url")):
+        links.append(mlink("Sigma transcript", hosted))
     if transcript and transcript not in taken and transcript != page_url:
         links.append(mlink("Publisher transcript", transcript))
     out = [heading, ""]
@@ -2471,7 +2475,8 @@ def dump(obj) -> str:
 def episode_json(e: dict) -> dict:
     return {"episode_id": e["id"], "title": e["title"], "show": e["show"], "published": e["published"], "url": e["url"],
             "youtube_url": e["youtube_url"], "apple_url": e["apple_url"], "spotify_url": e["spotify_url"],
-            "spotify_kind": e["spotify_kind"], "transcript_url": e["transcript_url"], "claims": len(e["claims"]), "issues": e["runs"],
+            "spotify_kind": e["spotify_kind"], "transcript_url": e["transcript_url"],
+            **({"hosted_transcript_url": e["hosted_transcript_url"]} if e.get("hosted_transcript_url") else {}), "claims": len(e["claims"]), "issues": e["runs"],
             "user_pick": bool(e.get("user_pick")), "score": e["score"], "reason": e["reason"], "topics": e.get("topics", []), "companies": list(e.get("edges", {})),
             "lenses": e.get("lenses", []), "image_url": e.get("image_url"), "show_image_url": e.get("show_image_url"),
             "key_insights": e.get("key_insights", []), "dense_summary": e.get("dense_summary", []),
@@ -2833,15 +2838,12 @@ def show_styles(path: Path = SOURCES_FILE) -> dict[str, str]:
 
 def _build(published: Path, out: Path, entities_file: Path, research_posts: list[dict] | None = None) -> dict:
     global SITE_YEAR
-    from . import signals_site  # imports this module, so not at the top
+    from . import signals_site, transcript_publication
     trading_catalog = trading.load(published)
     runs = load_runs(published)
     merged = merge_same_episodes(runs)
     social_merged = merge_same_episodes([r["influencer"] for r in runs])
     research_posts = research_posts or []
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
     people = enrich(runs)
     reg = build_episodes(runs)
     style = show_styles()
@@ -2865,6 +2867,18 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         e.update(influencer=True, topics=[], edges={}, lenses=[], people=[], _marks=social_mark(), _show_path="")
     ipub = collect_tickers([{"claims": [c for c in r["claims"] if c.get("episode_id") in ireg]} for r in iruns])[0]
     allreg = {**reg, **ireg}
+    hosted = {}
+    for eid, approval in transcript_publication.approvals(published.parent).items():
+        if not allreg.get(eid, {}).get("page"):
+            continue
+        path = f"/transcripts/{approval['sha256']}.txt"
+        hosted[path] = transcript_publication.read(published.parent, eid, approval)
+        allreg[eid]["hosted_transcript_url"] = absu(path)
+    if out.exists():
+        shutil.rmtree(out)
+    out.mkdir(parents=True)
+    for path, text in hosted.items():
+        write(out / file_of(path), text)
     from .show_art import cache_root, copy_show_art, show_sources
     artwork = copy_show_art(show_sources(allreg.values()), cache=cache_root(), out=out)
     for e in allreg.values():

@@ -57,7 +57,16 @@ def available() -> bool:
 
 
 def model_name(be: str | None = None) -> str:
-    return os.environ.get("SIGMA_WHISPER_MODEL") or DEFAULT_MODELS[be or backend()]
+    be = be or backend()
+    fallback = "base" if be == "faster" and language() != "en" else DEFAULT_MODELS[be]
+    name = os.environ.get("SIGMA_WHISPER_MODEL") or fallback
+    if language() != "en" and name.rstrip("/").endswith(".en"):
+        raise ValueError(f"{name} is English-only and cannot process source language {language()}")
+    return name
+
+
+def language() -> str:
+    return os.environ.get("SIGMA_WHISPER_LANGUAGE", "en").strip().lower()
 
 
 def short_model(name: str | None = None) -> str:
@@ -68,7 +77,8 @@ def short_model(name: str | None = None) -> str:
 
 def label(used: float, extra: str = "") -> str:
     """transcript_source label: backend model and audio minutes, so the source is auditable."""
-    return f"whisper {short_model()} ({round(used / 60)} min{extra})"
+    locale = f", {language()}" if language() != "en" else ""
+    return f"whisper {short_model()} ({round(used / 60)} min{extra}{locale})"
 
 
 def threads() -> int:
@@ -123,7 +133,7 @@ def trim_audio(path: str, limit: float) -> str | None:
     return None
 
 
-def run_mlx(path: str, limit: float | None = None) -> tuple[list, float]:
+def run_mlx(path: str, limit: float | None = None, *, task: str = "transcribe") -> tuple[list, float]:
     """mlx-whisper on the Apple GPU. Returns (segments with .start/.text, audio seconds)."""
     from types import SimpleNamespace
 
@@ -137,7 +147,7 @@ def run_mlx(path: str, limit: float | None = None) -> tuple[list, float]:
         trimmed = trim_audio(path, limit)  # mlx transcribes the whole file; cut first so the budget bounds GPU time
         src = trimmed or path
     try:
-        res = mlx_whisper.transcribe(src, path_or_hf_repo=model_name("mlx"), language="en",
+        res = mlx_whisper.transcribe(src, path_or_hf_repo=model_name("mlx"), language=language(), task=task,
                                      condition_on_previous_text=False)  # no carry-over: stops hallucination loops on long audio
     finally:
         if trimmed:
@@ -149,8 +159,8 @@ def run_mlx(path: str, limit: float | None = None) -> tuple[list, float]:
     return segs, duration or (segs[-1].end if segs else 0.0)
 
 
-def run_faster(path: str) -> tuple[list, float]:
-    segs, info = model().transcribe(path, language="en", beam_size=1, vad_filter=True)
+def run_faster(path: str, *, task: str = "transcribe") -> tuple[list, float]:
+    segs, info = model().transcribe(path, language=language(), task=task, beam_size=1, vad_filter=True)
     return segs, info.duration
 
 
@@ -166,6 +176,17 @@ def transcribe_file(path: str, budget: Budget) -> tuple[list[dict] | None, float
     used = min(limit, duration)
     budget.spend(used)
     return out or None, used, duration
+
+
+def translate_file(path: str) -> tuple[list[dict], float]:
+    from . import heavy
+
+    name = short_model()
+    if "turbo" in name or name.endswith(".en"):
+        raise ValueError("English translation requires a multilingual non-turbo Whisper model")
+    with heavy.held("sigma whisper English translation"):
+        segs, duration = run_mlx(path, task="translate") if backend() == "mlx" else run_faster(path, task="translate")
+        return segments_until(segs, duration), duration
 
 
 def complete(used: float, media: float | None) -> bool:
