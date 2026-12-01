@@ -462,6 +462,9 @@ def load_run(d: Path) -> dict | None:
     if not isinstance(report, dict):
         report = None
     meta = {m.get("episode_id"): m for m in (read_json(d / "episodes.json", []) or []) if isinstance(m, dict)}
+    for eid, row in meta.items():
+        if row.get("has_transcript"):
+            row["_transcript_id"] = eid
     # Influencer episodes (creators who pick stocks) are scored apart, in scores-influencer.json. Everything about them is
     # split off here, so no interview ranking, show, company, person or count below can see one.
     iscores = read_json(d / "scores-influencer.json")
@@ -1409,8 +1412,11 @@ def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
         for eid in [k for k in r["meta"] if k in alias]:
             m, keep = r["meta"].pop(eid), alias[eid]
             own = info[keep]["fields"] | (set(EDITOR_FIELDS) if info[keep]["insights"] else set())
+            transcript_id = m.get("_transcript_id")
             m = {k: v for k, v in m.items() if k not in own and not (k == "source" and "show" in own)}
             dest = r["meta"].setdefault(keep, {})
+            if m.get("key_insights"):
+                dest["_transcript_id"] = transcript_id
             for k, v in {**m, "episode_id": keep}.items():
                 if v and not dest.get(k):
                     dest[k] = v
@@ -1485,8 +1491,15 @@ def build_episodes(runs: list[dict]) -> dict:
                         entry(eid)["runs"].append(r["name"])
                 if "topics" in m and "topics" not in entry(eid):
                     entry(eid)["topics"] = m["topics"]
-                if m.get("key_insights") and not entry(eid).get("key_insights") and m.get("references"):
-                    entry(eid)["references"] = m["references"]
+                episode = entry(eid)
+                source_id = m.get("_transcript_id")
+                transcript_source = (r["name"], source_id) if source_id else None
+                if m.get("key_insights") and not episode.get("key_insights"):
+                    episode["_hosted_source"] = transcript_source
+                    if m.get("references"):
+                        episode["references"] = m["references"]
+                elif transcript_source and not episode.get("key_insights"):
+                    episode.setdefault("_hosted_source", transcript_source)
                 fill(entry(eid), title=m.get("title"), show=m.get("show") or m.get("source"), published=m.get("published"),
                      url=safe_url(m.get("url")), youtube_url=safe_url(m.get("youtube_url")), apple_url=safe_url(m.get("apple_url")),
                      spotify_url=safe_url(m.get("spotify_url")), spotify_kind=m.get("spotify_kind"),
@@ -2868,12 +2881,22 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     ipub = collect_tickers([{"claims": [c for c in r["claims"] if c.get("episode_id") in ireg]} for r in iruns])[0]
     allreg = {**reg, **ireg}
     hosted = {}
-    for eid, approval in transcript_publication.approvals(published.parent).items():
-        if not allreg.get(eid, {}).get("page"):
+    withheld = transcript_publication.withheld(published.parent)
+    for aliases in (merged, social_merged):
+        for alias, canonical in aliases.items():
+            if alias in withheld or canonical in withheld:
+                withheld.update((alias, canonical))
+    for eid, episode in allreg.items():
+        if eid in withheld or not episode["page"] or not (source := episode.get("_hosted_source")):
             continue
-        path = f"/transcripts/{approval['sha256']}.txt"
-        hosted[path] = transcript_publication.read(published.parent, eid, approval)
-        allreg[eid]["hosted_transcript_url"] = absu(path)
+        run, source_id = source
+        if source_id in withheld:
+            continue
+        if resolved := transcript_publication.read(published.parent, run, source_id):
+            digest, text = resolved
+            path = f"/transcripts/{digest}.txt"
+            hosted[path] = text
+            episode["hosted_transcript_url"] = absu(path)
     if out.exists():
         shutil.rmtree(out)
     out.mkdir(parents=True)

@@ -459,7 +459,7 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
 
     data_root, snapshot_root = Path(data_root).resolve(), Path(snapshot_root).resolve()
     (snapshot_root / "published").mkdir(parents=True, exist_ok=True)
-    cleared = transcript_publication.approvals(data_root)
+    withheld = transcript_publication.withheld(data_root)
     for name in ("published", "creators.json", "entities.json", "people.yaml", "sources.yaml", "show_links.yaml",
                  "x-accounts.json", "research", transcript_publication.POLICY):
         source = data_root / name
@@ -507,7 +507,11 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
                 raise ValueError(f"[published] themes.json missing from source run {public_run.name}")
             shutil.copy2(theme_source, dest_run / theme_source.name)
         data = json.loads(manifest.read_text())
-        cited_episodes = {eid for eid, record in cleared.items() if record["run"] == public_run.name}
+        exported = public_run / "episodes.json"
+        cited_episodes = {
+            row["episode_id"] for row in json.loads(exported.read_text())
+            if row.get("has_transcript") and row["episode_id"] not in withheld
+        } if exported.is_file() else set()
         if editor_source.is_file():
             cited_episodes.update(e["episode_id"] for e in json.loads(editor_source.read_text())["episodes"])
         for filename in claim_files:
@@ -525,8 +529,9 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
             filename = episode.get("file")
             if not filename:
                 continue
-            source = (source_run / filename).resolve()
-            if source.parent != source_run.resolve() and source_run.resolve() not in source.parents:
+            candidate = source_run / filename
+            source = candidate.resolve()
+            if candidate.is_symlink() or source_run.resolve() not in source.parents:
                 raise ValueError(f"[published] transcript path escapes source run {public_run.name}")
             if source.is_file():
                 target = dest_run / source.relative_to(source_run.resolve())

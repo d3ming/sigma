@@ -15,7 +15,8 @@ def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path,
     source = run / "episode.md"
     source.write_text("## Transcript\n[0:00:00] Guest: A good organization rewards people for finding mistakes and makes it safe to discuss uncertainty before decisions.\n"
                       "[0:05:00] Guest: Demand increased thirty percent because the new process saved time.\n"
-                      "[0:10:00] Guest: That concludes the conversation.\n")
+                      "[0:10:00] Guest: That concludes the conversation.\n"
+                      "\n## Notes\n[0:00:00] Unpublished operator note.\n")
     row = {"episode_id": "rss:edit", "file": source.name, "has_transcript": True, "title": "Company conversation",
            "source": "Example show", "tier": 2, "published": "2026-01-01", "url": "https://example.invalid/episode",
            "show_image_url": "https://example.invalid/show.jpg",
@@ -63,25 +64,19 @@ def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path,
     assert index["o"] == []
     assert all(word in index["x"] for word in ("correction", "hidden", "demand", "debugging", "workflows"))
     assert (pub / "ranked.json").read_bytes() == ranked_bytes and not (pub / "claims.jsonl").read_text()
-    assert 'data-transcript="https://example.invalid/publisher-transcript"' in html
-    assert not (site_dir / "transcripts").exists()
-
-    # Stated rule: the same transcript used for grounding can be served only with matching permission.
-    approval = tmp_path / "transcript-publications.json"
-    permission = {"run": run.name, "sha256": edit["source_sha256"], "permission": "Speakers approved public redistribution"}
-    approval.write_text(json.dumps({row["episode_id"]: permission}))
     frozen = tmp_path / "frozen"
     published.freeze_publication_inputs(tmp_path, frozen)
     assert (frozen / "runs" / run.name / source.name).read_bytes() == source.read_bytes()
     site.build(frozen / "published", site_dir, "https://example.invalid", entities_file=vocabulary)
     transcript_path = f"transcripts/{edit['source_sha256']}.txt"
     transcript_url = f"https://example.invalid/{transcript_path}"
-    assert (site_dir / transcript_path).read_text() == source.read_text().split("## Transcript\n", 1)[1]
+    assert (site_dir / transcript_path).read_text() == source.read_text().split("## Transcript\n", 1)[1].split("\n## Notes", 1)[0]
     assert f'data-transcript="{transcript_url}"' in (site_dir / detail).read_text()
-    (frozen / "transcript-publications.json").write_text(json.dumps({row["episode_id"]: {**permission, "sha256": "0" * 64}}))
-    with pytest.raises(ValueError, match="fingerprint"):
-        site.build(frozen / "published", site_dir, "https://example.invalid", entities_file=vocabulary)
-    assert (site_dir / transcript_path).is_file()
+    (frozen / "transcript-withheld.json").write_text(json.dumps({row["episode_id"]: "Takedown"}))
+    site.build(frozen / "published", site_dir, "https://example.invalid", entities_file=vocabulary)
+    assert not (site_dir / transcript_path).exists()
+    assert 'data-transcript="https://example.invalid/publisher-transcript"' in (site_dir / detail).read_text()
+    assert (frozen / "runs" / run.name / source.name).read_bytes() == source.read_bytes()
     assert (frozen / "runs" / run.name / "editor.json").read_bytes() == path.read_bytes()
     prior = (pub / "episodes.json").read_bytes()
     support = edit["references"][0]["supporting_urls"][0]
