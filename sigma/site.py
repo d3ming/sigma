@@ -850,7 +850,7 @@ def episode_image(e: dict, large: bool = False) -> str:
 def editor_timestamp_url(e: dict, start: int) -> str:
     if "youtube" not in str(e.get("editor_source") or "").lower():
         return ""
-    return ts_link(safe_url(e.get("youtube_url")), start)
+    return ts_link(safe_url(e.get("_editor_youtube_url", e.get("youtube_url"))), start)
 
 
 def editor_stamp(e: dict, item: dict) -> str:
@@ -1495,6 +1495,7 @@ def build_episodes(runs: list[dict]) -> dict:
                 source_id = m.get("_transcript_id")
                 transcript_source = (r["name"], source_id) if source_id else None
                 if m.get("key_insights") and not episode.get("key_insights"):
+                    episode["_editor_youtube_url"] = safe_url(m.get("youtube_url"))
                     episode["_hosted_source"] = transcript_source
                     if m.get("references"):
                         episode["references"] = m["references"]
@@ -2851,7 +2852,7 @@ def show_styles(path: Path = SOURCES_FILE) -> dict[str, str]:
 
 def _build(published: Path, out: Path, entities_file: Path, research_posts: list[dict] | None = None) -> dict:
     global SITE_YEAR
-    from . import signals_site, transcript_publication
+    from . import editor, signals_site, transcript_publication
     trading_catalog = trading.load(published)
     runs = load_runs(published)
     merged = merge_same_episodes(runs)
@@ -2859,6 +2860,19 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     research_posts = research_posts or []
     people = enrich(runs)
     reg = build_episodes(runs)
+    iruns = [r["influencer"] for r in runs if r["influencer"]["scored"]]
+    enrich(iruns)
+    social = build_episodes(iruns)
+    for eid, pick in social.items():
+        if eid not in reg or not pick.get("user_pick"):
+            continue
+        episode = reg[eid]
+        episode.update(user_pick=True, page=pick["page"], runs=list(dict.fromkeys(episode["runs"] + pick["runs"])))
+        if pick.get("key_insights"):
+            for field in (*editor.FIELDS, "_editor_youtube_url", "_hosted_source"):
+                episode.pop(field, None)
+                if field in pick:
+                    episode[field] = pick[field]
     style = show_styles()
     moved = {k: reg.pop(k) for k in [k for k, e in reg.items() if style.get(norm_show(e.get("show"))) == "influencer" and not e.get("user_pick")]}  # a show now marked Social leaves Deep everywhere, back to its first episode; its Social score lists it. An episode the owner sent stays in Deep
     pub = collect_tickers(runs)[0]
@@ -2866,10 +2880,8 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     ent = ents.load(entities_file)
     ent.lenses = {key: value for key, value in ent.lenses.items() if key == "signals"}
     cos = build_companies(reg, annotate(reg, ent))
-    iruns = [r["influencer"] for r in runs if r["influencer"]["scored"]]  # influencer episodes: their own registry, in no ranking, show, company or count
-    enrich(iruns)
-    ireg = {k: v for k, v in build_episodes(iruns).items() if isinstance(v["score"], int) and k not in reg
-            and style.get(norm_show(v.get("show"))) != "interview"}  # a show moved back to interviews leaves Social the same way
+    ireg = {k: v for k, v in social.items() if isinstance(v["score"], int) and k not in reg
+            and (v.get("user_pick") or style.get(norm_show(v.get("show"))) != "interview")}
     if unscored := [e["title"][:60] for k, e in moved.items() if k not in ireg]:
         print(f"[site] warning: {len(unscored)} episodes of shows now marked Social have no Social score and are listed nowhere: "
               + "; ".join(unscored[:5]))

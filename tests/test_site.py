@@ -713,6 +713,30 @@ def test_user_pick_survives_newer_issue_without_changing_rating_floor():
     assert '/find/?picks=1' in site.episode_page(e)
 
 
+def test_creator_pick_retains_its_editorial_when_an_interview_copy_exists(tmp_path):
+    pub = tmp_path / "published"
+    make_published(pub)
+    make_daily(pub)
+    creator = pub / "2026-01-09-daily"
+    old = pub / "2026-01-05-weekly"
+    old_rank = json.loads((old / "ranked.json").read_text())
+    older_episode = dict(old_rank["episodes"][0], episode_id="rss:inf", title="Chart week", source="Show I")
+    old_rank["episodes"].append(older_episode)
+    (old / "ranked.json").write_text(json.dumps(old_rank))
+    rows = json.loads((creator / "episodes.json").read_text())
+    video = "https://www.youtube.com/watch?v=Abcdefgh123"
+    rows[0].update(user_pick=True, youtube_url=video, editor_source="YouTube audio",
+                   key_insights=[{"title": "Check the timing", "text": "Wait for the setup.",
+                                  "speaker": "host", "start": 95, "end": 105}])
+    (creator / "episodes.json").write_text(json.dumps(rows))
+    out = tmp_path / "dist"
+    main(["site", "--out", str(out), "--published", str(pub)])
+    picks = [e for e in json.loads((out / "find-index.json").read_text())["eps"] if "rss_inf.html" in e["i"]]
+    assert len(picks) == 1 and picks[0]["user_pick"]
+    page = (out / "episodes/rss_inf.html").read_text()
+    assert "Check the timing" in page and f"{video}&amp;t=95s" in page
+
+
 def test_one_episode_that_arrived_by_feed_and_by_youtube_is_one_card():
     """failure-seen (sigma.dming.si 2026-11-07, Rating sort, Week filter): the feed copy's youtube_url names the video that the
     yt: copy is, and both were listed. The copy with more claims is kept with the other's links; a different video stays."""
