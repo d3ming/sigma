@@ -110,13 +110,20 @@ def _validator(path: str):
     return cls(schema)
 
 
-def load(path: str | Path) -> dict:
-    data = json.loads(Path(path).read_text())
-    validate(data)
+def owner_pick_ids(manifest: dict) -> set[str]:
+    return {row["episode_id"] for row in manifest.get("episodes", []) if row.get("user_pick")}
+
+
+def load(path: str | Path, ranking: bool = True) -> dict:
+    path = Path(path)
+    data = json.loads(path.read_text())
+    manifest = path.with_name("manifest.json")
+    picks = owner_pick_ids(json.loads(manifest.read_text())) if ranking and manifest.is_file() else set()
+    validate(data, ranking=ranking, picks=picks)
     return data
 
 
-def validate(data: dict, ranking: bool = True) -> list[str]:
+def validate(data: dict, ranking: bool = True, picks: set[str] | None = None) -> list[str]:
     """Raises RankedError on schema or tier-rule violations; returns spread warnings. `ranking=False` is a run's
     scores.json: every episode it scored, so the tier-3 rules for a published ranking do not apply."""
     try:
@@ -129,10 +136,10 @@ def validate(data: dict, ranking: bool = True) -> list[str]:
     if ranks != list(range(1, len(eps) + 1)):
         raise RankedError("ranks must run 1..n in order")
     if ranking:
-        t3 = [e for e in eps if e["tier"] == 3]
+        t3 = [e for e in eps if e["tier"] == 3 and (not picks or e["episode_id"] not in picks)]
         if len(t3) > 2:
             raise RankedError(f"tier 3 has {len(t3)} episodes; the cap is 2")
-        if any(e["tier"] == 3 and e["rank"] <= 3 for e in eps):
+        if any(e["rank"] <= 3 for e in t3):
             raise RankedError("tier 3 can never be a top pick (ranks 1-3)")
     if word := forbidden_key(data):
         raise RankedError(f"output must not contain holdings data ({word!r})")

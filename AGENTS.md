@@ -2,8 +2,11 @@
 
 Sigma is open-source tooling for ingesting sources and making sense of them. Its site shows the tooling at work and the
 owner's view of how to use it. A stranger can clone it, supply their own follow lists, and run
-the pipeline and the site. Owner's instance: a Mac publisher, cloud contributors ([docs/operators.md](docs/operators.md)). Most work is a one-off request
-([skills/ingest-request](skills/ingest-request/SKILL.md)); the daily and weekly editions continue.
+the pipeline and the site. The owner's instance has a [Mac publisher and cloud contributors](docs/operators.md).
+
+| Rule | Enforcement |
+| --- | --- |
+| An episode link alone from the owner requests a live Picks entry. Honor an explicit private scope. | [Ingest request](skills/ingest-request/SKILL.md) routes intake. `sigma status` drives Picks through checked export and live verification. |
 
 The publisher pushes to `develop`; contributors open PRs. Source reaches `main` through a reviewed `develop`→`main` PR. A passing release
 PR authorizes publication, including new public pages, without another owner approval, except a post. Use `make publish`. Merging alone does not deploy. Keep automatic Git deployments

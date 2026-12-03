@@ -25,20 +25,20 @@ def publish(args) -> None:
     from . import ranked
     from .digest import render
 
-    try:
-        data = ranked.load(args.ranked)
-        warnings = ranked.validate(data)
-    except ranked.RankedError as exc:
-        sys.exit(f"[publish] invalid: {exc}")
     from . import links as links_mod, report
 
     run_dir = Path(args.ranked).resolve().parent
-    man = {}
-    if (run_dir / "manifest.json").exists():
-        man = {r["episode_id"]: r for r in json.loads((run_dir / "manifest.json").read_text()).get("episodes", [])}
-        for e in data["episodes"]:
-            if not e.get("transcript_url") and (u := links_mod.transcript_link(man.get(e["episode_id"], {}))):
-                e["transcript_url"] = u
+    manifest_path = run_dir / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
+        data = json.loads(Path(args.ranked).read_text())
+        warnings = ranked.validate(data, picks=ranked.owner_pick_ids(manifest))
+    except (OSError, ValueError) as exc:
+        sys.exit(f"[publish] invalid: {exc}")
+    man = {r["episode_id"]: r for r in manifest.get("episodes", [])}
+    for e in data["episodes"]:
+        if not e.get("transcript_url") and (u := links_mod.transcript_link(man.get(e["episode_id"], {}))):
+            e["transcript_url"] = u
     errors, grounding = report.ranked_verify(data, run_dir)
     for w in warnings + grounding:
         print(f"[publish] warning: {w}")
@@ -348,7 +348,7 @@ def rank_merge(args) -> None:
     target = args.out or ("ranked.json" if man.get("kind") == "custom" or status.is_weekly(run, man) else "scores.json")
     try:
         data = merge(run, args.ranked_by, args.week_of, ranking=target == "ranked.json")
-        warnings = ranked.validate(data, ranking=target == "ranked.json")
+        warnings = ranked.validate(data, ranking=target == "ranked.json", picks=ranked.owner_pick_ids(man))
     except (ValueError, ranked.RankedError, FileNotFoundError) as exc:
         sys.exit(f"[rank-merge] {exc}")
     for w in warnings:
@@ -484,7 +484,11 @@ def custom_run_cmd(args) -> None:
     from . import custom, status as st
 
     run_dir = Path(args.runs) / args.name
-    picks = [custom.from_url(args.url, Path(args.runs))] if args.url else custom.load_picks(args.picks)
+    if url := args.url or args.notes_only:
+        pick = custom.from_url(url, Path(args.runs), user_pick=bool(args.url))
+        picks = [pick]
+    else:
+        picks = custom.load_picks(args.picks)
     r = custom.build_run(run_dir, picks, args.note, args.sources)
     n = len(json.loads((run_dir / "manifest.json").read_text())["episodes"])
     print(f"[custom-run] {run_dir}: +{r['added']} new ({r['reused']} reused a transcript from another run, "
@@ -775,6 +779,7 @@ def _main(argv=None):
     cr.add_argument("name", help="run folder name under --runs")
     cr_input = cr.add_mutually_exclusive_group(required=True)
     cr_input.add_argument("--url", help="one YouTube or Apple episode URL, recorded as a user pick")
+    cr_input.add_argument("--notes-only", metavar="URL", help="ingest a YouTube or Apple episode for private notes without marking it as a user pick")
     cr_input.add_argument("--picks", help="JSON list of candidates, as `find --json` prints them (filtered by the agent)")
     cr.add_argument("--note", help="why this run exists; stored in the manifest")
     cr.add_argument("--runs", default=str(DATA / "runs"))
@@ -908,7 +913,7 @@ def _main(argv=None):
     p.add_argument("--out")
     p.add_argument("--top-claims", type=int, default=3)
     p.add_argument("--top", type=int, help="digest only the top N ranked episodes (ranked.json keeps all)")
-    stp = sub.add_parser("status", help="where is this run, and what is the single next action (daily or weekly; read-only)")
+    stp = sub.add_parser("status", help="where is this run, and what is the single next action (daily, weekly or custom; read-only)")
     stp.add_argument("run")
     stp.add_argument("--json", action="store_true", help="machine-readable output (schema/status.schema.json)")
     stp.add_argument("--weekly", action="store_true", help="force the weekly (rank) flow instead of auto-detecting")

@@ -218,17 +218,21 @@ def test_transcribe_youtube_names_a_bot_check(monkeypatch):
         whisper.transcribe_youtube("xyz", whisper.Budget(600))
 
 
-def test_url_pick_reuses_canonical_identity_score_and_is_repeatable(tmp_path):
-    """Stated owner rule: a URL pick reuses the real score and transcript, and a repeat adds no duplicate."""
-    from sigma import library, published, rank
+@pytest.mark.parametrize("style", ["interview", "influencer"])
+def test_url_pick_reuses_canonical_identity_and_routes_to_fresh_scoring(tmp_path, style):
+    """A URL pick reuses its transcript, gets its own score, and a repeat adds no duplicate."""
+    from sigma import editor, library, published, rank, ranked
 
     runs = tmp_path / "runs"
     video = "Abcdefgh123"
-    ep = itunes_ep(i="rss:canonical", youtube_id=video)
+    ep = itunes_ep(i="rss:canonical", youtube_id=video, style=style)
+    ep.tier = 3
     old = make_run(runs / "2026-10-01-daily", [ep], segs=[{"start": 0, "speaker": None, "text": "word " * 1500}])
     score = {"episode_id": ep.id, "title": ep.title, "source": ep.source_name, "tier": ep.tier,
              "published": ep.published_at.isoformat(), "url": ep.url, "score": 3, "reason": "Limited new evidence", "claims": []}
-    (old / "scores.json").write_text(json.dumps({"rubric": rank.rubric_version(), "episodes": [score]}))
+    prior_file = rank.INFLUENCER_FILE if style == "influencer" else "scores.json"
+    rubric = rank.INFLUENCER_RUBRIC if style == "influencer" else rank.RUBRIC
+    (old / prior_file).write_text(json.dumps({"rubric": rank.rubric_version(rubric), "episodes": [score]}))
     db = tmp_path / "library.sqlite"
     library.ingest_run(old, db=db)
     url = f"https://youtu.be/{video}?t=15"
@@ -237,9 +241,21 @@ def test_url_pick_reuses_canonical_identity_score_and_is_repeatable(tmp_path):
     row = manifest(run)["episodes"][0]
     assert row["episode_id"] == "rss:canonical" and row["user_pick"] is True
     assert row["has_transcript"] and row["source"] == ep.source_name
+    picked_status = status.inspect_run(run)
+    assert picked_status["stage"] == "rank_prep"
+    assert picked_status["next"]["command"] == f"sigma rank-prep {run} --rescore"
+    main(["custom-run", "notes", "--notes-only", url, "--runs", str(runs), "--sources", ""])
+    assert status.inspect_run(runs / "notes")["stage"] == "analyse"
+    assert not manifest(runs / "notes")["episodes"][0].get("user_pick")
     stats = rank.prep(run, db=db)
-    assert stats["stored"] == 1 and stats["to_score"] == 0
-    assert json.loads((run / "rank" / "stored.json").read_text())[0]["score"] == 3
+    prefix = "influencer" if style == "influencer" else "batch"
+    assert stats["stored"] == stats["influencer_stored"] == 0
+    assert stats["to_score"] + stats["influencer_to_score"] == 1
+    out = run / "rank" / f"{prefix}-1-out.json"
+    out.write_text(json.dumps([score]))
+    main(["rank-merge", str(run)])
+    assert status.inspect_run(run)["stage"] == "edit"
+    assert [e["episode_id"] for e in editor.unedited(run, ranked.load(run / "ranked.json"), min_score=1)] == [ep.id]
     before = (run / row["file"]).read_bytes()
     main(["custom-run", "picked", "--url", url, "--runs", str(runs), "--sources", ""])
     assert len(manifest(run)["episodes"]) == 1 and (run / row["file"]).read_bytes() == before

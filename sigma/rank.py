@@ -18,7 +18,7 @@ import random
 import re
 from pathlib import Path
 
-from . import transcripts
+from . import ranked as ranking_rules, transcripts
 
 ANCHOR_SECONDS = 30
 RANK_DIR = "rank"
@@ -142,7 +142,8 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
     irows = [e for e in all_rows if is_influencer(e)]
     out = run_dir / RANK_DIR
     (out / "cond").mkdir(parents=True, exist_ok=True)
-    stored = {} if rescore else library.stored_scores([e["episode_id"] for e in rows], db, rubric=rubric_version())
+    stored = {} if rescore else library.stored_scores([e["episode_id"] for e in rows if not e.get("user_pick")],
+                                                     db, rubric=rubric_version())
     reuse = _reuse(run_dir, rows, stored)
     (out / "stored.json").write_text(json.dumps(reuse, indent=1, ensure_ascii=False) + "\n")
     todo = [e for e in rows if e["episode_id"] not in stored]
@@ -151,7 +152,7 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
         items = [it for e in group if (it := _item(run_dir, out, e))]
         _write_in(out, f"batch-{k}", items)
     _drop_unused(out, "batch", len(groups))
-    istored = {} if rescore else library.stored_scores([e["episode_id"] for e in irows], db,
+    istored = {} if rescore else library.stored_scores([e["episode_id"] for e in irows if not e.get("user_pick")], db,
                                                        rubric=rubric_version(INFLUENCER_RUBRIC), style="influencer")
     ireuse = _reuse(run_dir, irows, istored)
     itodo = [e for e in irows if e["episode_id"] not in istored]
@@ -188,14 +189,17 @@ def _fingerprint(run_dir: Path, row: dict) -> str | None:
     return hashlib.sha1("|".join(text[int(n * f):int(n * f) + 300] for f in (0.25, 0.5, 0.75)).encode()).hexdigest()
 
 
-def apply_tier3(ranked: list[dict]) -> tuple[list[dict], list[str]]:
+def apply_tier3(ranked: list[dict], picks: set[str]) -> tuple[list[dict], list[str]]:
     """prompts/rank.md: at most 2 tier-3 episodes, and none in ranks 1-3. The rule spans batches, so the merge enforces it."""
-    t3 = [r for r in ranked if r["tier"] == 3]
+    t3 = [r for r in ranked if r["tier"] == 3 and r["episode_id"] not in picks]
+    if not t3:
+        return ranked, []
+    limited = {r["episode_id"] for r in t3}
     keep = {r["episode_id"] for r in t3[:2]}
     cut = [r["title"] for r in t3[2:]]
-    rest = [r for r in ranked if r["tier"] != 3 or r["episode_id"] in keep]
-    top = [r for r in rest if r["tier"] != 3][:3]
-    moved = [r["title"] for r in rest[:3] if r["tier"] == 3]
+    rest = [r for r in ranked if r["episode_id"] not in limited or r["episode_id"] in keep]
+    top = [r for r in rest if r["episode_id"] not in limited][:3]
+    moved = [r["title"] for r in rest[:3] if r["episode_id"] in limited]
     head_ids = {r["episode_id"] for r in top}
     out = top + [r for r in rest if r["episode_id"] not in head_ids]
     return out, cut + moved
@@ -246,7 +250,7 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
             best[fp] = r
     ranked = sorted(best.values(), key=lambda r: (-r["score"], r["tier"], "".join(chr(255 - ord(c)) for c in r["published"][:10]),
                                                   r["episode_id"]))
-    ranked, cut = apply_tier3(ranked) if ranking and not influencer else (ranked, [])
+    ranked, cut = apply_tier3(ranked, ranking_rules.owner_pick_ids(man)) if ranking and not influencer else (ranked, [])
     for r in ranked:
         if not r.get("scored_in") and (rec := transcript_record(run_dir, by_id[r["episode_id"]])):
             r["transcript"] = rec

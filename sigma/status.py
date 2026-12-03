@@ -18,7 +18,8 @@ import jsonschema
 DAILY_STAGES = ("fetch", "transcribe", "rank_prep", "readers", "rank_merge", "select", "links", "report", "render", "publish")
 EVAL_SAMPLE = 6  # stored episodes the weekly re-scores blind to measure drift
 WEEKLY_STAGES = ("fetch", "rank_prep", "readers", "rank_merge", "edit", "publish")
-CUSTOM_STAGES = ("fetch", "transcribe")  # an agent-built run (`custom-run`): what comes after transcribing is the agent's call
+CUSTOM_STAGES = ("fetch", "transcribe")
+PICK_STAGES = ("fetch", "transcribe", "rank_prep", "readers", "rank_merge", "edit", "export", "publish")
 
 
 def _json(path: Path):
@@ -132,6 +133,7 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
     env = os.environ if env is None else env
     manifest = _json(run / "manifest.json") if (run / "manifest.json").exists() else None
     custom = bool(manifest) and manifest.get("kind") == "custom"
+    picks = [row for row in manifest.get("episodes", []) if row.get("user_pick")] if custom else []
     wk = False if custom else is_weekly(run, manifest) if weekly is None else weekly
     out = {"run": arg, "name": run.name, "kind": "custom" if custom else "weekly" if wk else "daily", "exists": run.is_dir(),
            "stages": {}, "blockers": [], "notes": []}
@@ -140,7 +142,7 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
         from . import scoreaudit
 
         out["notes"].append(scoreaudit.summary(scoreaudit.audit(run.resolve().parent.parent)))
-    stages = CUSTOM_STAGES if custom else WEEKLY_STAGES if wk else DAILY_STAGES
+    stages = PICK_STAGES if picks else CUSTOM_STAGES if custom else WEEKLY_STAGES if wk else DAILY_STAGES
     for s in stages:
         st[s] = "pending"
 
@@ -165,7 +167,7 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
     out["timing"] = {k: {kk: vv for kk, vv in tm[k].items() if kk in ("start", "end", "seconds")}
                      for k in ("fetch", "transcribe", "select", "report", "publish") if k in tm}
     if custom:
-        return _custom(run, arg, manifest, out, finish)
+        return _custom(run, arg, manifest, out, finish, picks)
     return (_weekly(run, arg, manifest, out, finish, env) if wk else _daily(run, arg, manifest, out, finish, env))
 
 
@@ -180,8 +182,7 @@ def restart_command(arg: str) -> str:
     return f"nohup {shlex.quote(py)} -m sigma.cli transcribe {arg} >> {arg}/transcribe.log 2>&1 &"
 
 
-def _custom(run, arg, manifest, out, finish):
-    """Report transcription progress only; choosing what to do with the transcripts is the agent's judgment."""
+def _custom(run, arg, manifest, out, finish, picks):
     st = out["stages"]
     tr = transcribe_state(run, manifest)
     out["transcribe"] = tr
@@ -192,16 +193,69 @@ def _custom(run, arg, manifest, out, finish):
         out["blockers"].append(f"transcribe running, {tr['transcribed']}/{tr['total']} transcribed, {tr['whisper_pending']} queued, "
                                f"~{tr['audio_minutes_pending']} min of audio left")
         return finish("transcribe", "wait", f"Wait for transcribe to finish, then run status again (log: {arg}/transcribe.log).",
-                      f"sigma status {arg}")
+                      f"sigma status {shlex.quote(arg)}")
     if tr["whisper_pending"]:  # also after more picks were added to a run whose transcribe already ended
         st["transcribe"] = "failed" if tr["state"] == "interrupted" else "pending"
         out["blockers"].append(f"{tr['whisper_pending']} episode(s) still to transcribe (~{tr['audio_minutes_pending']} min of audio)")
-        return finish("transcribe", "command", "Transcribe the picks without a transcript (detached; resumable).", restart_command(arg))
+        return finish("transcribe", "command", "Transcribe the picks without a transcript (detached; resumable).", restart_command(shlex.quote(arg)))
+    if picks:
+        from .transcripts import partial
+
+        for row in picks:
+            problem = partial(row) if row.get("has_transcript") and not row.get("fallback_text") else "transcript missing"
+            if problem:
+                reason = row.get("whisper_error") or row.get("transcribe_skip") or problem
+                out["blockers"].append(f"{row['episode_id']}: {reason}")
+        if out["blockers"]:
+            st["transcribe"] = "failed"
+            return finish("transcribe", "agent", "Recover a complete transcript for each owner pick before scoring.")
+        st["transcribe"] = "done"
+        return _owner_picks(run, shlex.quote(arg), out, finish, {row["episode_id"] for row in picks})
     st["transcribe"] = "done"
     if tr["errors"]:
         out["notes"].append(f"{tr['errors']} episode(s) failed to transcribe (whisper_error); `transcribe --retry-errors` retries them")
     return finish("analyse", "agent", f"{tr['transcribed']} of {tr['total']} episodes have a transcript. What to do with them is up to "
                   f"the agent: read the episode .md files in {arg}/ and write the analysis.")
+
+
+def _owner_picks(run, arg, out, finish, ids):
+    from . import editor, published, rank
+
+    result = _score(run, arg, out, finish, "ranked.json", rescore=True)
+    if result is not True:
+        return result
+    ranked = _json(run / "ranked.json")
+    social = _json(run / rank.INFLUENCER_FILE)
+    scored = ranked["episodes"] + (social or {}).get("episodes", [])
+    if missing := ids - {row["episode_id"] for row in scored if not row.get("scored_in")}:
+        out["stages"]["rank_prep"] = out["stages"]["rank_merge"] = "pending"
+        out["blockers"].append(f"Owner picks missing from ranked.json: {', '.join(sorted(missing))}")
+        return finish("rank_prep", "command", "Prepare fresh scoring batches including the missing owner picks.",
+                      f"sigma rank-prep {arg} --rescore")
+    try:
+        edits = editor.load(run)
+    except (OSError, ValueError, jsonschema.ValidationError) as exc:
+        out["stages"]["edit"] = "failed"
+        out["blockers"].append(f"editor.json fails its check: {exc}")
+        return finish("edit", "agent", "Repair the episode edit and rerun its source check.",
+                      f"python -m sigma.editor {arg}", "prompts/edit.md")
+    if ids - edits.keys():
+        return finish("edit", "command", "Write a source-checked editorial for each owner pick, regardless of score.",
+                      f"sigma edit {arg} --min-score 1", "prompts/edit.md")
+    out["stages"]["edit"] = "done"
+    exported = published.ROOT / run.name
+    rows = _json(exported / "episodes.json") or []
+    if (_json(exported / "ranked.json") != ranked
+            or _json(exported / rank.INFLUENCER_FILE) != social
+            or _json(exported / editor.FILE) != _json(run / editor.FILE)
+            or not ids <= {row["episode_id"] for row in rows if row.get("user_pick")}):
+        return finish("export", "agent", "Independently review the edit against its source, repair material findings, "
+                      "then export the checked Picks entry.", f"sigma publish {arg}/ranked.json",
+                      "skills/ingest-request/SKILL.md")
+    out["stages"]["export"] = "done"
+    return finish("publish", "agent", "Verify the live episode and its Picks listing. If this export is not live, "
+                  "publish from reviewed main, then verify both before closing the request.", "make publish",
+                  "skills/ingest-request/SKILL.md")
 
 
 def _daily(run, arg, manifest, out, finish, env):
@@ -274,7 +328,7 @@ def _daily(run, arg, manifest, out, finish, env):
                   f"sigma mark publish end --run {arg}")
 
 
-def _score(run, arg, out, finish, target, eval_n=0):
+def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
     """Shared by daily (target scores.json) and weekly (ranked.json): score what the library has not scored, reuse the
     rest, and re-score a blind sample when eval_n is set. Returns True when `target` exists and passes its checks."""
     st = out["stages"]
@@ -282,9 +336,10 @@ def _score(run, arg, out, finish, target, eval_n=0):
     ins = sorted(rank.glob("batch-*-in.json")) if rank.is_dir() else []
     iins = sorted(rank.glob("influencer-*-in.json")) if rank.is_dir() else []  # influencer episodes: prompts/rank-influencer.md
     if not ins and not iins and not (rank / "stored.json").exists():
-        return finish("rank_prep", "command", "Condense the transcripts the library has not scored and split them into "
-                      "reader batches (scored episodes keep their score).",
-                      f"sigma rank-prep {arg}" + (f" --eval {eval_n}" if eval_n else ""))
+        return finish("rank_prep", "command",
+                      "Prepare fresh reader batches for the owner picks." if rescore else
+                      "Condense the transcripts the library has not scored and split them into reader batches.",
+                      f"sigma rank-prep {arg}" + (" --rescore" if rescore else f" --eval {eval_n}" if eval_n else ""))
     st["rank_prep"] = "done"
     outs = {p.name.replace("-out.json", "") for p in rank.glob("*-out.json")}
     todo = [p for p in ins + iins + ([rank / "eval-in.json"] if (rank / "eval-in.json").exists() else [])
@@ -310,8 +365,7 @@ def _score(run, arg, out, finish, target, eval_n=0):
     from . import ranked, report
 
     try:
-        data = ranked.load(str(target_p))
-        ranked.validate(data, ranking=target == "ranked.json")
+        data = ranked.load(target_p, ranking=target == "ranked.json")
         errors = [m for part in report.ranked_verify(data, run) for m in part]
         if inf_wanted:
             idata = json.loads(inf_p.read_text())

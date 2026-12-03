@@ -7,9 +7,9 @@ from urllib.parse import urlsplit
 
 import jsonschema
 
-from . import entities, report
+from . import entities, rank, report
 from .fetch import segments_from_md
-from .ranked import private_hits
+from .ranked import load as load_ranked, owner_pick_ids, private_hits
 
 FILE = "editor.json"
 MIN_SCORE = 7
@@ -109,9 +109,13 @@ def unedited(run_dir: str | Path, ranked: dict, min_score: int = MIN_SCORE) -> l
     Raises ValueError when the existing editor.json fails its check."""
     run_dir = Path(run_dir)
     have = load(run_dir)
-    transcribed = {row["episode_id"] for row in json.loads((run_dir / "manifest.json").read_text()).get("episodes", [])
-                   if row.get("has_transcript")}
-    rows = [e for e in ranked["episodes"] if (e.get("score") or 0) >= min_score and e["episode_id"] in transcribed
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    transcribed = {row["episode_id"] for row in manifest.get("episodes", []) if row.get("has_transcript")}
+    candidates = ranked["episodes"]
+    picks = owner_pick_ids(manifest)
+    if picks and (social := run_dir / rank.INFLUENCER_FILE).is_file():
+        candidates = candidates + [e for e in load_ranked(social, ranking=False)["episodes"] if e["episode_id"] in picks]
+    rows = [e for e in candidates if (e.get("score") or 0) >= min_score and e["episode_id"] in transcribed
             and e["episode_id"] not in have]
     return sorted(rows, key=lambda e: -e["score"])
 

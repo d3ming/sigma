@@ -191,12 +191,14 @@ def validate_claim_inputs(run_dir: str | Path) -> None:
     from . import ranked, report
 
     run_dir = Path(run_dir)
+    manifest_path = run_dir / "manifest.json"
+    picks = ranked.owner_pick_ids(json.loads(manifest_path.read_text())) if manifest_path.is_file() else set()
     for filename in ("ranked.json", "scores.json", "scores-influencer.json"):
         path = run_dir / filename
         if not path.is_file():
             continue
         data = json.loads(path.read_text())
-        ranked.validate(data, ranking=filename == "ranked.json")
+        ranked.validate(data, ranking=filename == "ranked.json", picks=picks)
         if any(e.get("claims") for e in data.get("episodes", [])):
             errors, warnings = report.ranked_check(data, run_dir)
             problems = [message for _, _, message in errors] + warnings
