@@ -334,7 +334,14 @@ def custom_run_cmd(args) -> None:
     n = len(json.loads((run_dir / "manifest.json").read_text())["episodes"])
     print(f"[custom-run] {run_dir}: +{r['added']} new ({r['reused']} reused a transcript from another run, "
           f"{len(r['skipped'])} already there), {n} episodes in total")
-    print(st.render_text(st.inspect_run(run_dir)))
+    info = st.inspect_run(run_dir)
+    if url and info["stage"] == "transcribe" and info["next"]["type"] == "command":
+        from .fetch import queue_transcribe
+
+        pid = queue_transcribe(run_dir, DEFAULT_AUDIO_MINUTES)
+        print(f"[custom-run] transcribe queued pid={pid} log={run_dir / 'transcribe.log'}")
+        info = st.inspect_run(run_dir)
+    print(st.render_text(info))
 
 
 def status_cmd(args) -> None:
@@ -589,7 +596,7 @@ def _main(argv=None):
     fd.add_argument("--json", action="store_true", help="a list of candidates that `custom-run --picks` reads as is")
     fd.add_argument("--people", default=str(people_file()))
     fd.add_argument("--runs", default=str(data_root() / "runs"), help="run folders searched for transcripts already made")
-    cr = sub.add_parser("custom-run", help="build a one-off run from an episode URL or chosen candidates; does not transcribe")
+    cr = sub.add_parser("custom-run", help="build a one-off run from an episode URL or chosen candidates; queues transcription for a URL (set SIGMA_WHISPER_LANGUAGE for non-English audio), not for --picks")
     cr.add_argument("name", help="run folder name under --runs")
     cr_input = cr.add_mutually_exclusive_group(required=True)
     cr_input.add_argument("--url", help="one YouTube or Apple episode URL, recorded as a user pick")
