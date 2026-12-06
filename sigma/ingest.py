@@ -166,6 +166,9 @@ def yt_json(args: list[str]) -> list[dict]:
     return [json.loads(l) for l in res.stdout.splitlines() if l.strip()]
 
 
+UNWATCHABLE = ("live event will begin", "Premieres in", "members-only content", "Private video", "This video is private")
+
+
 def from_youtube(src: Source, now: datetime, days: int, max_items: int = 8) -> list[Episode]:
     from .youtube_art import channel_image
 
@@ -175,7 +178,13 @@ def from_youtube(src: Source, now: datetime, days: int, max_items: int = 8) -> l
     while True:
         uploads = yt_json(["--flat-playlist", "-I", f"{start}:{start + max_items - 1}", src.youtube])
         for v in uploads:
-            info = yt_json([f"https://www.youtube.com/watch?v={v['id']}"])
+            try:
+                info = yt_json([f"https://www.youtube.com/watch?v={v['id']}"])
+            except RuntimeError as exc:
+                if any(m in str(exc) for m in UNWATCHABLE):
+                    print(f"[youtube] {src.id}: skip {v['id']}, not watchable: {str(exc)[-120:]}")
+                    continue
+                raise
             if not info:
                 continue
             info = info[0]
