@@ -7,7 +7,7 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 
 import yaml
@@ -113,12 +113,9 @@ def safe_transcript(ep, budget):
 
 def fetch(args) -> Path:
     now = datetime.now(timezone.utc)
-    from .store import Store
-
     sources, t3_cap = load_sources(args.sources)
     if args.only:
         sources = [s for s in sources if s.id in args.only.split(",")]
-    store = Store(args.db)
     run_dir = Path(args.runs) / (args.run_name or now.strftime("%Y-%m-%d"))
     run_dir.mkdir(parents=True, exist_ok=True)
     if pid := transcriber(run_dir):
@@ -134,17 +131,11 @@ def fetch(args) -> Path:
     from .timing import apply as timing_apply
 
     timing_apply(manifest, "fetch", "start", now.isoformat(timespec="seconds"))
-    known = store.known_since(now - timedelta(days=args.days + 7))
-    people_first = getattr(args, "people_first", False)
     health = {}
-    person_eps, eps = [], [] if people_first else discover(sources, now, args.days, t3_cap, per_source=args.per_source,
-                                                           health=health)
+    person_eps, eps = [], discover(sources, now, args.days, t3_cap, per_source=args.per_source, health=health)
     if args.people:
-        person_eps, manifest["people"] = discover_people(load_people(args.people), now, args.days, eps + known, args.per_person)
+        person_eps, manifest["people"] = discover_people(load_people(args.people), now, args.days, eps, args.per_person)
         apply_source_tiers(person_eps, load_sources(args.sources)[0])
-    if people_first:
-        eps = [e for e in discover(sources, now, args.days, t3_cap, per_source=args.per_source, health=health)
-               if not any(same_episode(p, e) for p in person_eps)]
     eps += person_eps
     manifest["sources"] = health
     manifest["excluded"] = []
@@ -158,7 +149,7 @@ def fetch(args) -> Path:
             print(f"[window] skip {why}: {e.title[:60]}")
     budget = Budget(args.whisper_minutes or 0, args.whisper_per_episode)
     news_ids = {s.id for s in sources if s.news}
-    eps.sort(key=lambda e: (e.source_id.startswith("person:") != people_first, e.tier, -e.published_at.timestamp()))
+    eps.sort(key=lambda e: (e.source_id.startswith("person:"), e.tier, -e.published_at.timestamp()))
     todo, queued = [], set()
     for ep in eps:
         if ep.id in have:
@@ -166,9 +157,7 @@ def fetch(args) -> Path:
         if getattr(args, "youtube_mirror", False) and "youtube_mirror" not in (ep.methods or []):
             ep.methods = [m for m in (ep.methods or ["podcast_transcript", "whisper"]) if m != "whisper"] + \
                 ["youtube_mirror", "whisper"]
-        dup = not args.refetch and (ep.id in queued or any(same_episode(ep, k) for k in todo) or store.seen(ep.id)
-                                    or any(same_episode(ep, k) for k in known))
-        if dup:
+        if ep.id in queued or any(same_episode(ep, k) for k in todo):
             manifest["skipped_seen"].append(ep.id)
             print(f"[dedupe] skip {ep.id}")
             continue
@@ -179,14 +168,10 @@ def fetch(args) -> Path:
     workers = 1 if args.whisper_minutes else min(4, max(1, len(todo)))
     with ThreadPoolExecutor(workers) as pool:
         results = list(pool.map(lambda ep: safe_transcript(ep, budget), todo))
-    remembered = []
     for ep, (segs, tsrc) in zip(todo, results):
-        failed = tsrc == FAILED  # keep the row (it can still be whispered) but leave the dedupe DB alone so a later run retries
-        row = write_episode(run_dir, ep, segs, None if failed else tsrc, getattr(args, "min_transcript_chars", MIN_TRANSCRIPT_CHARS))
+        row = write_episode(run_dir, ep, segs, None if tsrc == FAILED else tsrc, getattr(args, "min_transcript_chars", MIN_TRANSCRIPT_CHARS))
         row["news"] = ep.source_id in news_ids
         manifest["episodes"].append(row)
-        if not failed:
-            remembered.append((ep, tsrc))
     manifest["whisper_minutes"] = round(budget.used / 60, 1)
     timing_apply(manifest, "fetch", "end")
     new = manifest
@@ -210,8 +195,6 @@ def fetch(args) -> Path:
             timing_apply(m, "fetch", "end", new["timing"]["fetch"]["end"])
 
     final = update_manifest(path, apply, lambda: new)
-    for ep, tsrc in remembered:
-        store.add_episode(ep, tsrc)
     print(f"[run] {run_dir} ({len(final['episodes'])} episodes, +{len(new['episodes'])} new)")
     events.note(episodes=len(final["episodes"]), new=len(new["episodes"]), skipped_seen=len(new["skipped_seen"]))
     return run_dir
@@ -284,13 +267,12 @@ def skip_reason(e: dict, *, top: int, skip_news: bool, reruns: bool, retry: bool
 
 
 def transcribe_run(args) -> Path:
-    from .store import Store
     from . import whisper
     from .triage import candidates, triage, verdict
 
     run_dir = Path(args.run)
     path = run_dir / "manifest.json"
-    budget, store = Budget(args.minutes, args.per_episode), Store(args.db) if args.db else None
+    budget = Budget(args.minutes, args.per_episode)
     retry, reruns = getattr(args, "retry_errors", False), getattr(args, "include_reruns", False)
     min_chars, tried = getattr(args, "min_transcript_chars", MIN_TRANSCRIPT_CHARS), set()
     custom = path.exists() and json.loads(path.read_text()).get("kind") == "custom"  # every pick is wanted: no triage
@@ -301,8 +283,8 @@ def transcribe_run(args) -> Path:
         model = whisper.model_name()
     except ValueError as exc:
         raise SystemExit(f"[transcribe] {exc}")
-    # News and market-recap shows are not whispered unless asked (--news): select.md rejects them, so their audio is
-    # mostly wasted GPU time. A free transcript is still kept, and a custom run's picks are always wanted.
+    # News and market-recap shows are not whispered unless asked (--news): their audio is mostly wasted GPU time.
+    # A free transcript is still kept, and a custom run's picks are always wanted.
     skip_news = not custom and not getattr(args, "news", False)
     lock = take_run(run_dir)
     reuse = ReuseIndex(run_dir.parent, exclude=run_dir)
@@ -399,8 +381,6 @@ def transcribe_run(args) -> Path:
                 e.update(has_transcript=fields.get("transcript_complete") is not False, transcript_source=tsrc,
                          transcript_minutes=round(segs[-1]["start"] / 60), fallback_text=False,
                          transcript_chars=transcript_chars(segs), **fields)
-                if store and e["has_transcript"]:
-                    store.set_transcript(e["episode_id"], tsrc)
             elif not e.get("whisper_error"):
                 e["whisper_error"] = "empty"
             changed = {k: v for k, v in e.items() if k not in before or before[k] != v}
@@ -627,13 +607,11 @@ def whisper_python() -> str:
                      "). Install with `pip install -e '.[whisper]'` (Mac: `'.[whisper,mac]'`) or set SIGMA_PYTHON; rerun with --no-transcribe to skip.")
 
 
-def queue_transcribe(run_dir: Path, minutes: float, db: str | None, python: str | None = None, news: bool = False,
+def queue_transcribe(run_dir: Path, minutes: float, python: str | None = None, news: bool = False,
                      top: int = DEFAULT_TOP, people: str | None = None, tier1_floor: bool = True) -> int:
     import subprocess
 
     cmd = [python or whisper_python(), "-m", "sigma.cli", "transcribe", str(run_dir), "--minutes", str(minutes)]
-    if db:
-        cmd += ["--db", db]
     if news:
         cmd.append("--news")
     cmd += ["--top", str(top)] + (["--people", str(people)] if people else []) + ([] if tier1_floor else ["--no-tier1-floor"])
@@ -643,24 +621,3 @@ def queue_transcribe(run_dir: Path, minutes: float, db: str | None, python: str 
     # The child takes transcribe.lock a moment after it starts; until then `status` reads this marker as "starting".
     (run_dir / "transcribe.queued").write_text(str(proc.pid))
     return proc.pid
-
-
-def daily(args) -> Path:
-    args.days, args.people_first, args.kind = args.hours / 24, True, "daily"
-    python = None if args.no_transcribe else whisper_python()  # fail fast, before the slow fetch
-    run_dir = fetch(args)
-    from .timing import errored_sources
-
-    health = json.loads((run_dir / "manifest.json").read_text()).get("sources") or {}
-    bad = errored_sources(health)
-    print(f"[daily] source errors {len(bad)}/{len(health)}: {'; '.join(bad)}" if bad else
-          f"[daily] source errors 0/{len(health)}")
-    events.note(sources=len(health), source_errors=len(bad))
-    if args.no_transcribe:
-        print(f"[daily] transcribe later: .venv/bin/sigma transcribe {run_dir}")
-    else:
-        pid = queue_transcribe(run_dir, args.minutes, args.db, python, getattr(args, "news", False),
-                               getattr(args, "top", DEFAULT_TOP), getattr(args, "people", None),
-                               not getattr(args, "no_tier1_floor", False))
-        print(f"[daily] transcribe queued pid={pid} python={python} log={run_dir / 'transcribe.log'}")
-    return run_dir

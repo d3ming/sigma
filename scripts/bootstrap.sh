@@ -75,5 +75,4 @@ print(f"Private data: {root}")
 command = f"SIGMA_DATA_ROOT={shlex.quote(str(root))} {shlex.quote(sys.executable)} -m sigma.cli"
 print(f"Next: {command} doctor")
 print(f"Find a transcript: {command} transcript EPISODE_ID")
-print("Then follow skills/daily-update/SKILL.md for ingestion and edition checks.")
 PY

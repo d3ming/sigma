@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import events, steplog, verify
 from .config import STYLES
-from .fetch import DEFAULT_AUDIO_MINUTES, daily, fetch, transcribe_run
+from .fetch import DEFAULT_AUDIO_MINUTES, fetch, transcribe_run
 from .paths import data_root
 from .triage import DEFAULT_TOP
 from .whisper import BACKEND_CHOICES
@@ -110,46 +110,6 @@ def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None) -> 
             print(f"[library] warning: not ingested ({type(exc).__name__}: {exc}); run sigma library ingest {run_dir}")
 
 
-KINDS = ("selected", "report")
-
-
-def infer_kind(path: str) -> str:
-    name = Path(path).name.lower()
-    for k in KINDS:
-        if name.startswith(k):
-            return k
-    sys.exit(f"[check] cannot infer schema from {name!r}; pass one of {', '.join(KINDS)} (e.g. check selected {path})")
-
-
-def check(args) -> None:
-    from . import ranked, report
-
-    kind = args.kind
-    if args.file is None:  # one positional given: it is the file
-        kind, args.file = None, args.kind
-    kind = kind or infer_kind(args.file)
-    if kind not in KINDS:
-        sys.exit(f"[check] unknown schema {kind!r}; use one of {', '.join(KINDS)}")
-    try:
-        data = report.validate(json.loads(Path(args.file).read_text()), kind)
-    except ranked.RankedError as exc:
-        sys.exit(f"[check] invalid: {exc}")
-    run_dir = Path(args.file).resolve().parent
-    warnings = report.warn(kind, data, run_dir)
-    if args.captions:
-        if kind == "report":
-            warnings += report.caption_warn(data, run_dir)
-        else:
-            warnings.append("--captions only applies to report.json; ignored")
-    for w in report.dedupe_warnings(warnings):
-        print(f"[check] warning: {w}")
-    if errors := report.verify(kind, data, Path(args.file).resolve().parent):
-        sys.exit("\n".join(f"[check] invalid: {e}" for e in errors))
-    print(f"[check] {args.file} ok")
-    if kind == "selected":
-        after_stage(run_dir)
-
-
 def mark(args) -> None:
     from .timing import mark as do_mark
 
@@ -164,40 +124,14 @@ def stats(args) -> None:
 
 
 def links(args) -> None:
-    from . import ranked, report
-    from .links import fill
+    from . import published
 
-    if args.published:
-        from . import published
-
-        try:
-            r = published.relink(Path(args.run), name=args.name)
-        except FileNotFoundError as exc:
-            sys.exit(f"[links] {exc}")
-        print(f"[links] published/{args.name or Path(args.run).resolve().name}: {r['episodes']} episodes listed, "
-              f"without a link {r['before']} -> {r['after']}")
-        return
-    sel_p = Path(args.run) / "selected.json"
-    if not sel_p.exists():
-        sys.exit(f"[links] no selected.json in {args.run}")
     try:
-        data = report.validate(json.loads(sel_p.read_text()), "selected")
-    except ranked.RankedError as exc:
-        sys.exit(f"[links] invalid: {exc}")
-    if errors := report.verify("selected", data, Path(args.run)):
-        sys.exit("\n".join(f"[links] invalid: {e}" for e in errors))
-    found = fill(Path(args.run), DATA / "sources.yaml", ytsearch=args.ytsearch, show_links=DATA / "show_links.yaml")
-    for eid, (yt, lu) in found.items():
-        print(f"[links] {eid} youtube={yt or '-'} listen={lu or '-'}")
-    events.note(picks=len(found), with_youtube=sum(bool(yt) for yt, _ in found.values()),
-                no_link=sum(not (yt or lu) for yt, lu in found.values()))
-
-
-def transcript_links_cmd(args) -> None:
-    from .links import backfill_transcript_urls
-
-    r = backfill_transcript_urls(Path(args.run), Path(args.sources))
-    print(f"[transcript-links] {r['found']} of {r['missing']} publisher transcripts linked in {args.run}")
+        r = published.relink(Path(args.run), name=args.name)
+    except FileNotFoundError as exc:
+        sys.exit(f"[links] {exc}")
+    print(f"[links] published/{args.name or Path(args.run).resolve().name}: {r['episodes']} episodes listed, "
+          f"without a link {r['before']} -> {r['after']}")
 
 
 def record_speakers(run: Path) -> dict:
@@ -338,15 +272,14 @@ def score_eval_cmd(args) -> None:
 
 
 def rank_merge(args) -> None:
-    from . import ranked, status
+    from . import ranked
     from .rank import INFLUENCER_FILE, merge
 
     run = Path(args.run)
     man = json.loads((run / "manifest.json").read_text())
-    target = args.out or ("scores.json" if status.run_kind(run, man) == "daily" else "ranked.json")
     try:
-        data = merge(run, args.ranked_by, args.week_of, ranking=target == "ranked.json")
-        warnings = ranked.validate(data, ranking=target == "ranked.json", picks=ranked.owner_pick_ids(man))
+        data = merge(run, args.ranked_by, args.week_of)
+        warnings = ranked.validate(data, picks=ranked.owner_pick_ids(man))
     except (ValueError, ranked.RankedError, FileNotFoundError) as exc:
         sys.exit(f"[rank-merge] {exc}")
     for w in warnings:
@@ -355,7 +288,7 @@ def rank_merge(args) -> None:
         record_speakers(run)
     except (ValueError, FileNotFoundError) as exc:
         sys.exit(f"[rank-merge] {exc}")
-    out = run / target
+    out = run / "ranked.json"
     # A special issue's hand-added title and issue date survive a re-merge: losing them once listed a custom set as a weekly
     # dated by its oldest episode (2026-10-26).
     try:
@@ -420,32 +353,6 @@ def show_links(args) -> None:
         missing = [f for f in showlinks.FIELDS if not data[sid][f]]
         print(f"[show-links] {sid}: filled {', '.join(got) or '-'}; still blank {', '.join(missing) or '-'}")
     print(f"[show-links] {path} ({len(data)} shows). Edit any value to correct it; filled values are never overwritten.")
-
-
-def render_report(args) -> None:
-    from . import ranked, report
-
-    try:
-        data = json.loads(Path(args.report).read_text())
-        report.attach_links(data, Path(args.report).parent)
-        data = report.validate(data, "report")
-    except ranked.RankedError as exc:
-        sys.exit(f"[report] invalid: {exc}")
-    if errors := report.verify("report", data, Path(args.report).resolve().parent):
-        sys.exit("\n".join(f"[report] invalid: {e}" for e in errors))
-    warnings = report.warn("report", data, Path(args.report).resolve().parent)
-    if warnings:
-        sys.exit("\n".join(f"[report] invalid: {w}" for w in warnings))
-    from . import published
-
-    try:
-        published.validate_claim_inputs(Path(args.report).resolve().parent)
-    except Exception as exc:
-        sys.exit(f"[report] invalid: {exc}")
-    out = Path(args.out or Path(args.report).with_name("report.md"))
-    out.write_text(report.render(data))
-    print(f"[report] {out}")
-    after_stage(Path(args.report).resolve().parent, ingest=True)
 
 
 def find_cmd(args) -> None:
@@ -563,23 +470,6 @@ def translate_audio_cmd(args) -> None:
     print(f"[translate-audio] {len(segments)} English segments from {duration / 60:.1f} minutes into {output}")
 
 
-def today_name(now=None) -> str:
-    """Today's run name in the machine's local timezone."""
-    from datetime import datetime
-
-    return (now or datetime.now().astimezone()).strftime("%Y-%m-%d")
-
-
-def today_cmd(args) -> None:
-    name = args.run_name or today_name()
-    run_dir = Path(args.runs) / name
-    if not (run_dir / "manifest.json").exists():
-        print(f"[today] no run {run_dir}; starting daily")
-        main(["daily", "--hours", str(args.hours), "--run-name", name, "--runs", str(args.runs)])
-    label = f"data/runs/{name}" if Path(args.runs).resolve() == ROOT / "data" / "runs" else str(run_dir)
-    status_cmd(argparse.Namespace(run=str(run_dir), label=label, weekly=False, record=True, json=args.json))
-
-
 def doctor_cmd(args) -> None:
     from . import doctor
 
@@ -684,20 +574,8 @@ def library_cmd(args) -> None:
         print(json.dumps(library.stats(db), indent=1))
 
 
-def run_date(value: str, today=None) -> str:
-    from datetime import date, timedelta
-
-    today = today or date.today()
-    if value == "yesterday":
-        return (today - timedelta(days=1)).isoformat()
-    if value == "today":
-        return today.isoformat()
-    return date.fromisoformat(value).isoformat()
-
-
 def add_fetch_args(f) -> None:
     f.add_argument("--sources", default=str(DATA / "sources.yaml"))
-    f.add_argument("--db", default=str(DATA / "podcast_signals.sqlite"))
     f.add_argument("--runs", default=str(DATA / "runs"))
     f.add_argument("--only", help="comma-separated source ids")
     f.add_argument("--per-source", type=int, default=6, help="episodes kept per source in the window; the rest are listed in manifest sources.<id>.capped")
@@ -706,7 +584,6 @@ def add_fetch_args(f) -> None:
     f.add_argument("--run-name", help="run folder name (default: today's date)")
     f.add_argument("--whisper-minutes", type=float, help="whisper minutes inside fetch (default 0; transcribe does the whispering)")
     f.add_argument("--whisper-per-episode", type=float, help="cap per episode in minutes (default: whole episode)")
-    f.add_argument("--refetch", action="store_true", help="include episodes already in the dedupe DB")
     f.add_argument("--min-transcript-chars", type=int, default=5000, help="shorter text is flagged fallback, not a transcript")
     f.add_argument("--include-reruns", action="store_true", help="keep replays and re-airs")
     f.add_argument("--youtube-mirror", action="store_true",
@@ -751,7 +628,6 @@ def _main(argv=None):
     tr.add_argument("--language", required=True, help="source language code, for example zh")
     tr.add_argument("--out", required=True, help="new translation file; does not replace a source transcript")
     t.add_argument("--per-episode", type=float)
-    t.add_argument("--db", help="also record transcript_source in this SQLite DB")
     t.add_argument("--force", action="store_true", help="ignore a stale transcribe.lock")
     t.add_argument("--retry-errors", action="store_true", help="retry episodes that failed before")
     t.add_argument("--include-reruns", action="store_true")
@@ -783,33 +659,9 @@ def _main(argv=None):
     cr.add_argument("--note", help="why this run exists; stored in the manifest")
     cr.add_argument("--runs", default=str(DATA / "runs"))
     cr.add_argument("--sources", default=str(DATA / "sources.yaml"), help="gives a pick the tier of its show (empty string: tier 2)")
-    d = sub.add_parser("daily", help="people first, then channels, for the last --hours; queues transcribe in the background")
-    add_fetch_args(d)
-    d.add_argument("--hours", type=float, default=72)
-    d.add_argument("--minutes", type=float, default=DEFAULT_AUDIO_MINUTES,
-                   help="source-audio minutes for the queued transcribe (default: 3600; not wall-clock time)")
-    d.add_argument("--no-transcribe", action="store_true")
-    d.add_argument("--news", action="store_true", help="queued transcribe also whispers news shows, last (default: skip)")
-    d.add_argument("--top", type=int, default=DEFAULT_TOP, help="queued transcribe whispers only the top N by triage score, plus core people")
-    d.add_argument("--no-tier1-floor", action="store_true", help="queued transcribe: no extra whisper floor for tier-1 episodes")
-    c = sub.add_parser("check", help="validate selected.json or report.json")
-    c.add_argument("kind", help="selected|report, or just the file (schema inferred from selected*.json / report*.json)")
-    c.add_argument("file", nargs="?")
-    c.add_argument("--captions", action="store_true",
-                   help="report only, network: compare cite numbers/timestamps with the linked YouTube video's captions")
-    r = sub.add_parser("report", help="validate report.json, render report.md and export data/published/<run>/")
-    r.add_argument("report")
-    r.add_argument("--out")
-    lk = sub.add_parser("links", help="resolve youtube_url (verified) and listen_url (Apple/Spotify/episode page) into selected.json")
+    lk = sub.add_parser("links", help="look up again the listen links of every episode of a run already in data/published/<run>/ and update it in place")
     lk.add_argument("run")
-    lk.add_argument("--ytsearch", action="store_true",
-                    help="last resort when no YouTube video was found: yt-dlp ytsearch5 (run from a Mac/residential IP; results still oEmbed-verified)")
-    lk.add_argument("--published", action="store_true",
-                    help="instead: look links up for every published episode of the run (not only the picks) and update published/<run>/ in place; no selected.json needed")
-    lk.add_argument("--name", help="with --published: the folder under data/published/ (default: the run folder's name)")
-    tl = sub.add_parser("transcript-links", help="record the hosted transcript URL for older manifests (re-reads the feeds)")
-    tl.add_argument("run")
-    tl.add_argument("--sources", default=str(DATA / "sources.yaml"))
+    lk.add_argument("--name", help="the folder under data/published/ (default: the run folder's name)")
     sk = sub.add_parser("speakers", help="record who speaks in each episode of a run (the readers' speakers, checked against the text, with people.yaml profiles attached) in manifest.json")
     sk.add_argument("run")
     sk.add_argument("--read", action="store_true", help="first have Codex read each episode's description and transcript (prompts/speakers.md) into rank/speakers-<id>-out.json; the ones already read are skipped")
@@ -828,9 +680,8 @@ def _main(argv=None):
     rp.add_argument("--batches", type=int, default=4)
     rp.add_argument("--rescore", action="store_true", help="score every episode again, ignoring stored scores")
     rp.add_argument("--eval", type=int, default=0, metavar="N", help="also write rank/eval-in.json: N stored episodes to re-score blind")
-    rm = sub.add_parser("rank-merge", help="merge reader outputs and stored scores into scores.json (daily) or ranked.json")
+    rm = sub.add_parser("rank-merge", help="merge reader outputs and stored scores into ranked.json")
     rm.add_argument("run")
-    rm.add_argument("--out", choices=["scores.json", "ranked.json"], help="default: ranked.json for weekly and custom runs")
     rm.add_argument("--ranked-by", default="Claude")
     rm.add_argument("--week-of", help="YYYY-MM-DD (default: earliest published date in the run)")
     from .stance import BATCH
@@ -912,7 +763,7 @@ def _main(argv=None):
     p.add_argument("--out")
     p.add_argument("--top-claims", type=int, default=3)
     p.add_argument("--top", type=int, help="digest only the top N ranked episodes (ranked.json keeps all)")
-    stp = sub.add_parser("status", help="where is this run, and what is the single next action (daily, weekly or custom; read-only)")
+    stp = sub.add_parser("status", help="where is this run, and what is the single next action (read-only)")
     stp.add_argument("run")
     stp.add_argument("--json", action="store_true", help="machine-readable output (schema/status.schema.json)")
     stp.add_argument("--weekly", action="store_true", help="force the weekly (rank) flow instead of auto-detecting")
@@ -930,11 +781,6 @@ def _main(argv=None):
     ed.add_argument("--limit", type=int, help="write at most this many episodes, best score first")
     ed.add_argument("--jobs", type=int, default=3, help="episodes written at the same time")
     ed.add_argument("--fixes", type=int, default=3, help="rewrites of a draft that fails the check, before giving up on it")
-    tdp = sub.add_parser("today",help="start today's daily run if it does not exist, else show its status and next action")
-    tdp.add_argument("--hours", type=float, default=48)
-    tdp.add_argument("--run-name", help="override the run name (default: today's local date)")
-    tdp.add_argument("--runs", default=str(DATA / "runs"))
-    tdp.add_argument("--json", action="store_true")
     si = sub.add_parser("site", help="build the site from the configured data root",
                         description="Reads published output from SIGMA_DATA_ROOT (default: repo/data). Research posts are selected by research/index.json, which lists slugs for research/posts/<slug>.json. Posts must match schema/research-post.schema.json and pass privacy checks; an invalid post stops the build before output is replaced.")
     si.add_argument("--out", default="dist")
@@ -1019,7 +865,7 @@ def _main(argv=None):
     vf.add_argument("--run", help="the run just published: home and /runs/<run>/ must load, and where that address redirects must exist")
     vf.add_argument("--signals", metavar="DATE", help="the Signals index of DATE must be served at /signals/DATE.json, valid, and listed in /signals/index.json")
     vf.add_argument("--expect", action="append", default=[], help="text the page (with --run, the page that shows the run) must contain; repeatable")
-    for sp in (t, d, tr):
+    for sp in (t, tr):
         sp.add_argument("--backend", choices=BACKEND_CHOICES, help="whisper backend (env SIGMA_WHISPER_BACKEND; default auto)")
     args = ap.parse_args(argv)
     if wt := other_worktree(Path.cwd()):
@@ -1032,7 +878,7 @@ def _main(argv=None):
         os.environ["SIGMA_WHISPER_LANGUAGE"] = args.language
     if getattr(args, "backend", None):
         os.environ["SIGMA_WHISPER_BACKEND"] = args.backend  # the queued transcribe child inherits it
-    own ={"status": status_cmd, "score-audit": score_audit_cmd, "transcript": transcript_cmd, "translate-audio": translate_audio_cmd, "edit": edit_cmd,"find": find_cmd, "custom-run": custom_run_cmd, "today": today_cmd, "doctor": doctor_cmd,
+    own ={"status": status_cmd, "score-audit": score_audit_cmd, "transcript": transcript_cmd, "translate-audio": translate_audio_cmd, "edit": edit_cmd,"find": find_cmd, "custom-run": custom_run_cmd, "doctor": doctor_cmd,
            "entities": entities_cmd,
            "calls": calls_cmd,
            "source": source_cmd,
@@ -1050,12 +896,11 @@ def _main(argv=None):
         from . import site
 
         return site.main(["--out", args.out, "--published", args.published] + (["--base-url", args.base_url] if args.base_url else []))
-    if args.cmd in ("fetch", "daily"):
+    if args.cmd == "fetch":
         from . import heavy
 
         heavy.nice()
-    {"fetch": fetch, "daily": daily, "transcribe": transcribe_run, "publish": publish, "check": check,
-     "report": render_report, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "transcript-links": transcript_links_cmd, "speakers": speakers_cmd, "export-published": export_published, "dedupe-published": dedupe_published, "check-claims": check_claims, "mark": mark, "stats": stats, "library": library_cmd}[args.cmd](args)
+    {"fetch": fetch, "transcribe": transcribe_run, "publish": publish, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "export-published": export_published, "dedupe-published": dedupe_published, "check-claims": check_claims, "mark": mark, "stats": stats, "library": library_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":

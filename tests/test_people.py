@@ -1,10 +1,9 @@
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 
 import pytest
 
 from sigma.ingest import Episode, canonical_id
 from sigma.people import Person, dedupe, is_clip, load_people, mentions, parse_itunes, youtube_candidates
-from sigma.store import Store
 
 NOW = datetime(2026, 10, 21, 12, tzinfo=timezone.utc)
 JH = Person("Jensen Huang", "NVIDIA CEO", "core")
@@ -101,7 +100,3 @@ def test_itunes_hits_and_the_same_episode_found_twice(tmp_path, monkeypatch):
     kept = dedupe(channel, people)
     assert [e.id for e in kept] == ["yt:3"]
     assert kept[0].source_id == "person:Jensen Huang,person:Lisa Su"
-    s = Store(tmp_path / "db.sqlite")  # what the channel dedupe compares against never includes people hits
-    s.add_episode(ep("yt:a", "Channel ep", "bg2"), None)
-    s.add_episode(ep("rss:b", "Person ep"), None)
-    assert [k.id for k in s.known_since(NOW - timedelta(days=1))] == ["yt:a"]

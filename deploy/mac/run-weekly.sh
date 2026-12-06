@@ -1,10 +1,9 @@
 #!/bin/bash
-# Weekly Mac run (time set by the launchd plist): fetch the last 7 days and whisper every episode (MLX). The agent task that ranks,
-# writes themes and publishes. --refetch because the weekday runs already marked most episodes as seen;
-# transcribe reuses their transcripts, so only the rest is whispered.
+# Weekly Mac run (time set by the launchd plist): fetch the last 7 days and whisper every episode (MLX) before the agent task that
+# ranks, writes themes and publishes. transcribe reuses transcripts other runs already made, so only the rest is whispered.
 # Usage: run-weekly.sh [run-name]   (default: this week's Monday + -weekly). Safe to rerun; transcribe is resumable.
 set -uo pipefail
-# One function so the git pull below cannot rewrite this file under the running shell (as run-daily.sh does).
+# One function: bash reads a script as it runs, so the git pull below would otherwise rewrite this file under the running shell.
 main() {
 REPO="${SIGMA_REPO:-$HOME/projects/sigma}"
 cd "$REPO" || exit 1
@@ -26,7 +25,7 @@ ev --status start
 
 caffeinate -dimsu -w $$ &
 git checkout -q develop && git pull --ff-only -q || { echo "warn: git pull failed; running current checkout"; ev --status warn --warn "git pull failed; ran the current checkout"; }
-[ -f "$RUN_DIR/manifest.json" ] || "$PA" fetch --days 7 --refetch --run-name "$RUN" \
+[ -f "$RUN_DIR/manifest.json" ] || "$PA" fetch --days 7 --run-name "$RUN" \
   || fail "fetch"
 "$PA" transcribe "$RUN_DIR" --top 0 --minutes 6000 --backend "$SIGMA_WHISPER_BACKEND" || fail "transcribe"
 ev --status ok --dur "$SECONDS"

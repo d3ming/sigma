@@ -15,7 +15,6 @@ from pathlib import Path
 
 import jsonschema
 
-DAILY_STAGES = ("fetch", "transcribe", "rank_prep", "readers", "rank_merge", "select", "links", "report", "render", "publish")
 EVAL_SAMPLE = 6  # stored episodes the weekly re-scores blind to measure drift
 WEEKLY_STAGES = ("fetch", "rank_prep", "readers", "rank_merge", "edit", "publish")
 CUSTOM_STAGES = ("fetch", "transcribe")
@@ -103,24 +102,6 @@ def transcribe_state(run: Path, manifest: dict) -> dict:
             "skipped_fixable": len(fixable), "skipped_deliberate": len(deliberate)}
 
 
-def _check(kind: str, path: Path, run: Path):
-    """(data|None, errors) using the same validators as `sigma check`."""
-    from . import ranked, report
-
-    data = _json(path)
-    if data is None:
-        return None, [f"{path.name} is not valid JSON"]
-    try:
-        data = report.validate(data, kind)
-    except ranked.RankedError as exc:
-        return None, [str(exc)]
-    return data, report.verify(kind, data, run)
-
-
-def _links_missing(sel: dict) -> list[str]:
-    return [e["episode_id"] for e in sel["episodes"] if not e.get("listen_url")]
-
-
 def _mtime(p: Path) -> float:
     return p.stat().st_mtime
 
@@ -130,18 +111,16 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
     arg = arg or str(run)
     env = os.environ if env is None else env
     manifest = _json(run / "manifest.json") if (run / "manifest.json").exists() else None
-    kind = run_kind(run, manifest) if manifest is not None else "weekly" if weekly else "daily"
+    kind = run_kind(run, manifest) if manifest is not None else "weekly"
     custom = kind == "custom"
     picks = [row for row in manifest.get("episodes", []) if row.get("user_pick")] if custom else []
-    wk = False if custom else kind == "weekly" if weekly is None else weekly
-    out = {"run": arg, "name": run.name, "kind": "custom" if custom else "weekly" if wk else "daily", "exists": run.is_dir(),
-           "stages": {}, "blockers": [], "notes": []}
+    out = {"run": arg, "name": run.name, "kind": kind, "exists": run.is_dir(), "stages": {}, "blockers": [], "notes": []}
     st = out["stages"]
-    if weekly is True and wk:
+    if weekly is True and kind == "weekly":
         from . import scoreaudit
 
         out["notes"].append(scoreaudit.summary(scoreaudit.audit(run.resolve().parent.parent)))
-    stages = PICK_STAGES if picks else CUSTOM_STAGES if custom else WEEKLY_STAGES if wk else DAILY_STAGES
+    stages = PICK_STAGES if picks else CUSTOM_STAGES if custom else WEEKLY_STAGES if kind == "weekly" else ()
     for s in stages:
         st[s] = "pending"
 
@@ -152,10 +131,9 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
 
     if manifest is None:
         out["stages"]["fetch"] = "pending"
-        name = run.name
-        cmd = (f"sigma fetch --days 7 --run-name {name}" if wk else
-               f"sigma daily --hours 48 --run-name {name}")
-        return finish("fetch", "command", "No manifest.json: fetch the episodes.", cmd)
+        return finish("fetch", "command", "No manifest.json: fetch the episodes.", f"sigma fetch --days 7 --run-name {run.name}")
+    if kind == "daily":
+        return _retired_daily(run, out, finish)
     st["fetch"] = "done"
     tm = manifest.get("timing") or {}
     errs = [f"{k} ({v['error']})" for k, v in (manifest.get("sources") or {}).items() if v.get("error")]
@@ -164,14 +142,23 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
     out["episodes"] = {"total": len(manifest.get("episodes", [])),
                        "transcribed": sum(1 for e in manifest.get("episodes", []) if e.get("has_transcript"))}
     out["timing"] = {k: {kk: vv for kk, vv in tm[k].items() if kk in ("start", "end", "seconds")}
-                     for k in ("fetch", "transcribe", "select", "report", "publish") if k in tm}
+                     for k in ("fetch", "transcribe") if k in tm}
     if custom:
         return _custom(run, arg, manifest, out, finish, picks)
-    return (_weekly(run, arg, manifest, out, finish, env) if wk else _daily(run, arg, manifest, out, finish, env))
+    return _weekly(run, arg, manifest, out, finish, env)
+
+
+def _retired_daily(run, out, finish):
+    """The daily edition is retired; its runs stay because their published output is still on the site."""
+    from . import published
+
+    if (published.ROOT / run.name).is_dir():
+        return finish("done", "done", f"A daily issue of the retired daily edition, exported to {published.ROOT / run.name}.")
+    return finish("retired", "agent", "A run of the retired daily edition that was never exported; nothing more is done with it.")
 
 
 def restart_command(arg: str) -> str:
-    """Detached restart using the interpreter `daily` pins (bare `sigma` may be a shim without whisper); appends to the log."""
+    """Detached restart using the interpreter a queued transcribe would use (bare `sigma` may be a shim without whisper); appends to the log."""
     try:
         from .fetch import whisper_python
 
@@ -257,79 +244,9 @@ def _owner_picks(run, arg, out, finish, ids):
                   "skills/ingest-request/SKILL.md")
 
 
-def _daily(run, arg, manifest, out, finish, env):
-    st = out["stages"]
-    tr = transcribe_state(run, manifest)
-    out["transcribe"] = tr
-    if tr["state"] == "running":
-        st["transcribe"] = "running"
-        out["blockers"].append(f"transcribe still running (pid {tr['pid']}), {tr['transcribed']}/{tr['total']} transcribed, "
-                               f"{tr['whisper_pending']} queued, ~{tr['audio_minutes_pending']} min of audio left")
-        return finish("transcribe", "wait", "Wait for transcribe to finish, then run status again (check every ~5 min; "
-                      f"log: {arg}/transcribe.log).", f"sigma status {arg}")
-    if tr["state"] == "starting":
-        st["transcribe"] = "running"
-        out["blockers"].append("transcribe was just queued and has not taken its lock yet")
-        return finish("transcribe", "wait", "Transcribe is starting: wait, then run status again "
-                      f"(log: {arg}/transcribe.log).", f"sigma status {arg}")
-    if tr["state"] in ("not_started", "interrupted"):
-        st["transcribe"] = "failed" if tr["state"] == "interrupted" else "pending"
-        why = "was interrupted (no live process, no end recorded)" if tr["state"] == "interrupted" else "has not started"
-        out["blockers"].append(f"transcribe {why}; {tr['whisper_pending']} episodes to whisper")
-        return finish("transcribe", "command", f"Transcribe {why}: (re)start it detached; it is resumable.",
-                      restart_command(arg))
-    st["transcribe"] = "done"
-    if tr["whisper_pending"]:
-        out["notes"].append(f"transcribe finished with {tr['whisper_pending']} eligible episodes still without a transcript")
-    if tr["errors"]:
-        out["notes"].append(f"{tr['errors']} episode(s) failed to transcribe (whisper_error)")
-    if tr["skipped_deliberate"]:
-        out["notes"].append(f"{tr['skipped_deliberate']} episode(s) skipped by transcription policy (see transcribe_skip in manifest.json)")
-    if tr["skipped_fixable"]:
-        out["notes"].append(f"{tr['skipped_fixable']} episode(s) have no transcript for a fixable reason (see transcribe_skip in manifest.json); "
-                            "they cannot be scored until `sigma transcribe --top 0` runs")
-    if (done := _score(run, arg, out, finish, "scores.json")) is not True:
-        return done
-    sel_p, rep_p, md_p = run / "selected.json", run / "report.json", run / "report.md"
-    if not sel_p.exists():
-        return finish("select", "agent", "Pick every episode scored 6 or more (at least 3 picks a day: fill with the best 5s as lower_confidence) and write selected.json, then run check.",
-                      f"sigma check selected {arg}/selected.json", "prompts/select.md")
-    sel, errors = _check("selected", sel_p, run)
-    if errors:
-        out["blockers"] += errors
-        return finish("select", "agent", "selected.json fails check: fix the errors listed under blockers.",
-                      f"sigma check selected {arg}/selected.json", "prompts/select.md")
-    st["select"] = "done"
-    missing = _links_missing(sel)
-    if missing:
-        return finish("links", "agent", f"Set youtube_url/youtube_published in selected.json for each pick only on a title-or-guest "
-                      f"and date match (web search), then resolve links. {len(missing)} of {len(sel.get('episodes') or [])} picks have no listen_url.",
-                      f"sigma links {arg}", "prompts/report.md")
-    st["links"] = "done"
-    if not rep_p.exists():
-        return finish("report", "agent", "Write report.json from the picks, then render it.",
-                      f"sigma check report {arg}/report.json", "prompts/report.md")
-    _, errors = _check("report", rep_p, run)
-    if errors:
-        out["blockers"] += errors
-        return finish("report", "agent", "report.json fails check: fix the errors listed under blockers.",
-                      f"sigma check report {arg}/report.json", "prompts/report.md")
-    st["report"] = "done"
-    if not md_p.exists() or _mtime(md_p) < _mtime(rep_p):
-        return finish("render", "command", "Render report.md and export into data/published/.",
-                      f"sigma report {arg}/report.json")
-    st["render"] = "done"
-    pub = (manifest.get("timing") or {}).get("publish", {})
-    if pub.get("end"):
-        st["publish"] = "done"
-        return finish("done", "done", f"Finished. Report: {arg}/report.md")
-    return finish("publish", "agent", f"Check the export under data/published/{run.name}/, then record it.",
-                  f"sigma mark publish end --run {arg}")
-
-
 def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
-    """Shared by daily (target scores.json) and weekly (ranked.json): score what the library has not scored, reuse the
-    rest, and re-score a blind sample when eval_n is set. Returns True when `target` exists and passes its checks."""
+    """Score what the library has not scored, reuse the rest, and re-score a blind sample when eval_n is set. Returns True
+    when `target` exists and passes its checks."""
     st = out["stages"]
     rank = run / "rank"
     ins = sorted(rank.glob("batch-*-in.json")) if rank.is_dir() else []

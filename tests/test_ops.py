@@ -37,17 +37,17 @@ def test_stage_times_split_idle_from_active_and_stats_prints_the_trend(tmp_path,
 
 def test_event_log_leaves_a_failing_command_unchanged_and_two_writers_never_interleave(tmp_path, monkeypatch):
     """Stated rules: logging never changes a command's result; concurrent appends leave whole lines only."""
-    argv = ["check", "no-such-kind", "x.json"]
+    argv = ["links", str(tmp_path / "no-such-run")]
     with pytest.raises(SystemExit) as plain:
         main(argv)  # SIGMA_NO_EVENTS is on here (conftest): the result without the log
     monkeypatch.delenv("SIGMA_NO_EVENTS")
     monkeypatch.setenv("SIGMA_EVENTS_DIR", str(tmp_path))
     with pytest.raises(SystemExit) as logged:
         main(argv)
-    assert logged.value.code == plain.value.code and "unknown schema" in plain.value.code
+    assert logged.value.code == plain.value.code and plain.value.code.startswith("[links] need ")
     (day,) = tmp_path.glob("*.jsonl")
     (line,) = [json.loads(x) for x in day.read_text().splitlines()]
-    assert (line["step"], line["status"], line["err"]) == ("check", "fail", plain.value.code)
+    assert (line["step"], line["status"], line["err"]) == ("links", "fail", plain.value.code)
 
     code = "import sys; from sigma import events\nfor i in range(200): events.emit('t', n={'w': sys.argv[1], 'i': i}, warn='x' * 3000)"
     env = {**os.environ, "SIGMA_EVENTS_DIR": str(tmp_path / "two"), "PYTHONPATH": str(Path(__file__).parent.parent)}

@@ -11,7 +11,6 @@ import requests
 
 from sigma import feedcache, fetch as fetch_mod, transcribe, whisper
 from sigma.cli import main
-from sigma.store import Store
 from tests.helpers import LONG, ep, make_run, targs
 
 NOW = datetime.now(timezone.utc)
@@ -74,12 +73,12 @@ def web(monkeypatch):
 def fetch(tmp_path, name, *extra):
     (tmp_path / "sources.yaml").write_text(SOURCES)
     main(["fetch", "--sources", str(tmp_path / "sources.yaml"), "--runs", str(tmp_path / "runs"), "--run-name", name, "--people", "",
-          "--db", str(tmp_path / "db.sqlite"), "--days", "7", "--per-source", "3", *extra])
+          "--days", "7", "--per-source", "3", *extra])
     run = tmp_path / "runs" / name
     return run, json.loads((run / "manifest.json").read_text())
 
 
-def test_fetch_keeps_what_the_rules_keep_and_remembers_it(tmp_path, web):
+def test_fetch_keeps_what_the_rules_keep_and_covers_its_whole_window_every_time(tmp_path, web):
     run, m = fetch(tmp_path, "day1")
     titles = {e["title"]: e for e in m["episodes"]}
     # window 7 days, 3 per show, tier-3 shows share a cap of 2 (t3_weekly_cap), a replay is set aside, a dead feed is recorded
@@ -103,18 +102,18 @@ def test_fetch_keeps_what_the_rules_keep_and_remembers_it(tmp_path, web):
     assert md.startswith("---\nepisode_id: " + good["episode_id"] + "\n") and "transcript_source: podcast:transcript" in md
     assert "[0:00:30] spoken words" in md and "_No transcript found._" in (run / titles["Low A one"]["file"]).read_text()
     assert m["timing"]["fetch"]["end"] and not (run / "transcribe.lock").exists()
-    # the same command again adds nothing; on another day the episodes already seen are skipped, not fetched twice
+    # the same command again adds nothing; another run over the same window holds the same episodes, not only unseen ones
     _, again = fetch(tmp_path, "day1")
     assert len(again["episodes"]) == 4
     _, next_day = fetch(tmp_path, "day2")
-    assert not next_day["episodes"] and len(next_day["skipped_seen"]) == 4
+    assert sorted(e["title"] for e in next_day["episodes"]) == sorted(titles) and not next_day["skipped_seen"]
     assert next_day["excluded"][0]["why"] == "rerun"
-    _, refetched = fetch(tmp_path, "day3", "--refetch", "--include-reruns")
-    assert len(refetched["episodes"]) == 5 and not refetched["excluded"]
+    _, reruns = fetch(tmp_path, "day3", "--include-reruns")
+    assert len(reruns["episodes"]) == 5 and not reruns["excluded"]
 
 
-def test_a_failing_transcript_lookup_keeps_the_episode_and_is_retried_next_time(tmp_path, web, monkeypatch):
-    """One episode's lookup (timeout, yt-dlp missing, blocked IP) never aborts the fetch; it is not recorded as done."""
+def test_a_failing_transcript_lookup_keeps_the_episode(tmp_path, web, monkeypatch):
+    """One episode's lookup (timeout, yt-dlp missing, blocked IP) never aborts the fetch."""
     def hang(*a, **k):
         raise subprocess.TimeoutExpired("yt-dlp", 120)
 
@@ -122,11 +121,9 @@ def test_a_failing_transcript_lookup_keeps_the_episode_and_is_retried_next_time(
     monkeypatch.setattr(subprocess, "run", hang)
     monkeypatch.setattr(transcribe, "YT_BLOCKED", transcribe.threading.Event())
     run, m = fetch(tmp_path, "day1", "--only", "lowa", "--youtube-mirror")
-    assert [e["title"] for e in m["episodes"]] == ["Low A one", "Low A two"]
-    assert not m["skipped_seen"] and not Store(tmp_path / "db.sqlite").db.execute("SELECT 1 FROM episodes").fetchall()
+    assert [e["title"] for e in m["episodes"]] == ["Low A one", "Low A two"] and not m["skipped_seen"]
+    assert all(e["transcript_source"] is None and not e["has_transcript"] for e in m["episodes"])
     monkeypatch.setattr(subprocess, "run", real_run)
-    _, retry = fetch(tmp_path, "day2", "--only", "lowa")
-    assert len(retry["episodes"]) == 2 and not retry["skipped_seen"]  # the failed lookups were not remembered, so day 2 tries again
 
 
 def test_youtube_mirror_rules(monkeypatch):
@@ -180,9 +177,6 @@ def test_transcribe_is_resumable_prefetches_and_records_failures(tmp_path, monke
     rows_.append(fetch_mod.write_episode(run, eps[3], [{"start": 0.0, "speaker": None, "text": "x" * 300}], "podcast:transcript", min_chars=100))
     assert rows_[3]["has_transcript"]
     (run / "manifest.json").write_text(json.dumps({"episodes": rows_}))
-    db = tmp_path / "db.sqlite"
-    for e in eps:
-        Store(db).add_episode(e, None)
     calls, files = [], []
     monkeypatch.setattr(whisper, "PREFETCH", True)  # download the next episode while the current one transcribes
     monkeypatch.setattr(whisper, "available", lambda: True)
@@ -201,7 +195,7 @@ def test_transcribe_is_resumable_prefetches_and_records_failures(tmp_path, monke
 
     monkeypatch.setattr(whisper, "download", download)
     monkeypatch.setattr(whisper, "transcribe_file", transcribe_file)
-    fetch_mod.transcribe_run(targs(run, top=0, people=None, db=str(db)))
+    fetch_mod.transcribe_run(targs(run, top=0, people=None))
     man = json.loads((run / "manifest.json").read_text())
     a, b, c, d = man["episodes"]
     assert a["has_transcript"] and a["transcript_source"] == "whisper base.en (2 min)" and c["has_transcript"]
@@ -212,7 +206,6 @@ def test_transcribe_is_resumable_prefetches_and_records_failures(tmp_path, monke
     assert fetch_mod.transcriber(run) is None and not any(os.path.exists(f) for f in files)  # downloaded audio is removed
     text = (run / a["file"]).read_text()
     assert "transcript_source: whisper base.en (2 min)" in text and "[0:10:00] bye b" in text and "_No transcript" not in text
-    assert Store(db).db.execute("SELECT transcript_source FROM episodes WHERE id='rss:a'").fetchone()[0] == "whisper base.en (2 min)"
     calls.clear()
     fetch_mod.transcribe_run(targs(run, top=0, people=None))
     assert calls == []  # the rerun retries nothing that finished or failed
@@ -287,20 +280,6 @@ def test_fetch_duplicate_identity_preserves_episode_numbers_and_transcript_filen
     year_left.url, year_right.url = "https://example.invalid/left", "https://example.invalid/right"
     assert not fetch_mod.same_episode(year_right, year_left)
 
-    import sqlite3
-
-    old_db = tmp_path / "old.sqlite"
-    con = sqlite3.connect(old_db)
-    con.execute("CREATE TABLE episodes (id TEXT PRIMARY KEY, source_id TEXT, title TEXT, url TEXT, "
-                "published_at TEXT, transcript_source TEXT, processed_at REAL)")
-    original = ("rss:old", "show", "Original title", "https://publisher.invalid/original", NOW.isoformat(), "publisher", 42.0)
-    con.execute("INSERT INTO episodes VALUES (?,?,?,?,?,?,?)", original)
-    con.commit()
-    con.close()
-    migrated = Store(old_db)
-    assert migrated.db.execute("SELECT * FROM episodes").fetchone() == (*original, None)
-    assert migrated.known_since(NOW - timedelta(days=1))[0].url == original[3]
-
     shared = "An exceptionally long shared episode title that extends past the filename limit and ends in "
     long_a = ep("rss:long-a", shared + "twenty one", "show")
     long_b = ep("rss:long-b", shared + "twenty two", "show")
@@ -344,7 +323,7 @@ def test_rss_and_supplemental_youtube_keep_rss_and_skip_verified_copies_across_r
 
     def run(name):
         main(["fetch", "--sources", str(source), "--runs", str(tmp_path / "runs"), "--run-name", name,
-              "--db", str(tmp_path / "seen.sqlite"), "--people", "", "--days", "7", "--per-source", "2"])
+              "--people", "", "--days", "7", "--per-source", "2"])
         return json.loads((tmp_path / "runs" / name / "manifest.json").read_text())
 
     first = run("first")
@@ -352,11 +331,7 @@ def test_rss_and_supplemental_youtube_keep_rss_and_skip_verified_copies_across_r
     published = next(row for row in first["episodes"] if row["episode_id"] == rss.id)
     assert (published["url"], published["audio_url"], published["youtube_id"]) == (rss.url, rss.audio_url, "abcdefghijk")
     assert first["sources"]["show"]["found"] == 2
-    known = Store(tmp_path / "seen.sqlite").known_since(NOW - timedelta(days=7))
-    assert next(row for row in known if row.id == rss.id).url == rss.url
-    assert not run("second")["episodes"]
-    monkeypatch.setitem(ingest.FINDERS, "rss", lambda *a: [])
-    assert not run("youtube-later")["episodes"]
+    assert {r["episode_id"] for r in run("second")["episodes"]} == {rss.id, exclusive.id}
     monkeypatch.setitem(ingest.FINDERS, "rss", lambda *a: [rss])
     monkeypatch.setitem(ingest.FINDERS, "ytdlp", lambda *a: (_ for _ in ()).throw(OSError("channel unavailable")))
     partial = run("partial")

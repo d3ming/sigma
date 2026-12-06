@@ -8,9 +8,7 @@ from pathlib import Path
 
 import jsonschema
 
-from . import links as _links
-from .digest import ts_link
-from .grounding import PARAPHRASE_WORDS, TS_SLACK, load_transcript, longest_copy, norm_name, speaker_error, stream
+from .grounding import PARAPHRASE_WORDS, TS_SLACK, load_transcript, longest_copy, speaker_error, stream
 from .ranked import RankedError, forbidden_key, private_hits
 
 SCHEMA = Path(__file__).resolve().parent.parent / "schema"
@@ -36,10 +34,6 @@ def validate(data: dict, kind: str) -> dict:
         raise RankedError(f"{kind}: holdings-like fields are not allowed")
     if hits := private_hits(data):
         raise RankedError(f"{kind}: private text is not allowed: {hits}")
-    if kind == "selected":
-        bad = [e["episode_id"] for e in data["episodes"] if e.get("fallback_text") and "fallback" not in e["why"].lower()]
-        if bad:
-            raise RankedError(f"selected: fallback_text picks must say 'fallback' in why: {bad}")
     if kind == "report":
         ids = [e["episode_id"] for e in data["essential"]]
         if [e["episode_id"] for e in data["episodes"]] != ids:
@@ -49,90 +43,6 @@ def validate(data: dict, kind: str) -> dict:
             if e.get("listen_url") and (why := bad_url(e["listen_url"])):
                 raise RankedError(f"report: {e['episode_id']} listen_url is {why}: {e['listen_url']}")
     return data
-
-
-MIN_PICKS = 3  # a day surfaces at least this many episodes when the scores allow it, and every 6+ with no upper limit
-HARD_REJECTS = {"news_show", "recap", "clip", "hosts_only", "speaker_other", "duplicate_person", "rerun"}  # rules that leave a candidate unpickable
-
-
-def _verify_floor(data: dict, by_id: dict, scores: dict) -> list[str]:
-    """The selection floor, against scores.json (id -> score of a podcast episode): every 6+ is picked or has a stated reason;
-    fewer than MIN_PICKS picks are filled from the best 5s, flagged lower_confidence; nothing below 5 is picked."""
-    from .fetch import is_news
-
-    errs, picks = [], {e["episode_id"]: e for e in data["episodes"]}
-    left = {x["episode_id"]: x["reason"] for x in data.get("left_out", [])}
-    for eid in left:
-        if eid in picks:
-            errs.append(f"selected: left_out lists {eid}, which is also picked")
-    from .rank import is_influencer
-
-    n = sum(1 for i in picks if not is_influencer(by_id.get(i) or {}))  # the floor counts podcast interviews only, never Social/influencer videos
-    low = [i for i, e in picks.items() if e.get("lower_confidence")]
-    for eid, e in picks.items():
-        s = scores.get(eid)
-        if s is None and e.get("fallback_text"):
-            continue  # a description-only pick is never read or scored (select.md allows it, labeled)
-        if s is None:
-            errs.append(f"selected: {eid} is not in scores.json (only scored episodes can be picked)")
-        elif s < 5:
-            errs.append(f"selected: {eid} scored {s}; nothing below 5 is picked, even to reach {MIN_PICKS}")
-        elif s >= 6 and e.get("lower_confidence"):
-            errs.append(f"selected: {eid} scored {s}: lower_confidence is only for a 5 (a 6+ is a full pick)")
-        elif s == 5 and not e.get("lower_confidence"):
-            errs.append(f"selected: {eid} scored 5: set lower_confidence: true (a 5 is picked only to fill up to {MIN_PICKS})")
-    if low and n > MIN_PICKS:
-        errs.append(f"selected: {len(low)} lower_confidence pick(s) with {n} picks; a 5 is added only to reach {MIN_PICKS}, so drop it")
-    live = {i: s for i, s in scores.items() if i in by_id and not by_id[i].get("rerun") and not is_news(by_id[i])}
-    for eid in sorted((i for i, s in live.items() if s >= 6 and i not in picks and i not in left)):
-        errs.append(f"selected: {eid} scored {live[eid]} but is neither picked nor in left_out (every 6+ is picked unless a rule rejects it)")
-    pool = [i for i, s in sorted(live.items(), key=lambda kv: -kv[1]) if s >= 5 and i not in picks and left.get(i) not in HARD_REJECTS]
-    if n < MIN_PICKS and pool:
-        errs.append(f"selected: {n} pick(s), minimum {MIN_PICKS}: add the best of {pool[:5]} as lower_confidence (score 5) "
-                    "or list each in left_out with a rule that rejects it (news_show, recap, clip, hosts_only, speaker_other, duplicate_person, rerun)")
-    return errs
-
-
-def _verify_selected(data: dict, by_id: dict, scores: dict | None = None) -> list[str]:
-    errs, seen, owner = [], set(), {}
-    for i, e in enumerate(data["episodes"]):
-        eid, where = e["episode_id"], f"selected: episodes[{i}] {e['episode_id']}"
-        if eid in seen:
-            errs.append(f"{where}: duplicate episode_id (picks must be distinct)")
-        seen.add(eid)
-        row = by_id.get(eid)
-        if row is None:
-            errs.append(f"{where}: not in manifest.json")
-            continue
-        if row.get("rerun"):
-            errs.append(f"{where}: manifest marks it rerun: true (replay/re-air)")
-        from .rank import is_influencer
-
-        if is_influencer(row):
-            errs.append(f"{where}: an influencer (Social) episode is not a podcast pick; the daily issue and its floor of {MIN_PICKS} count podcast interviews only")
-        if "has_transcript" in e and bool(e["has_transcript"]) != bool(row.get("has_transcript")):
-            errs.append(f"{where}: has_transcript is {e['has_transcript']} but manifest says {bool(row.get('has_transcript'))}")
-        if bool(e.get("fallback_text")) != bool(row.get("fallback_text")):
-            errs.append(f"{where}: fallback_text is {bool(e.get('fallback_text'))} but manifest says {bool(row.get('fallback_text'))}")
-        for g in e["guests"]:
-            if "host" in (g.get("role") or "").lower() or not norm_name(g["name"]):
-                continue
-            key = norm_name(g["name"])
-            if key in owner and owner[key] != eid:
-                errs.append(f"{where}: guest {g['name']!r} also picked in {owner[key]} (one pick per person)")
-            owner.setdefault(key, eid)
-    if scores:
-        errs += _verify_floor(data, by_id, scores)
-    return errs
-
-
-def _podcast_scores(run_dir: Path) -> dict:
-    """{episode_id: score} from the run's scores.json; {} when it is absent or unreadable (the floor then cannot be checked)."""
-    try:
-        rows = json.loads((run_dir / "scores.json").read_text()).get("episodes") or []
-        return {r["episode_id"]: r["score"] for r in rows if isinstance(r, dict) and isinstance(r.get("score"), int)}
-    except (OSError, ValueError, KeyError, AttributeError):
-        return {}
 
 
 def cites(ep: dict):
@@ -194,7 +104,7 @@ def _verify_report(data: dict, by_id: dict, run_dir: Path) -> list[str]:
 
 
 def verify(kind: str, data: dict, run_dir: Path) -> list[str]:
-    """Check a schema-valid selected/report against the run folder. Deterministic, no network.
+    """Check a schema-valid report against the run folder. Deterministic, no network.
     Returns every problem found. A report with claims needs a readable manifest; unclaimed data can still be checked
     without one."""
     man_p = Path(run_dir) / "manifest.json"
@@ -205,8 +115,6 @@ def verify(kind: str, data: dict, run_dir: Path) -> list[str]:
         if kind == "report" and any(any(True for _ in cites(e)) for e in data.get("episodes", [])):
             return [f"report: cannot ground claims; manifest.json is missing or unreadable ({exc})"]
         return []
-    if kind == "selected":
-        return _verify_selected(data, by_id, _podcast_scores(run_dir))
     if kind == "report":
         return _verify_report(data, by_id, run_dir)
     return []
@@ -552,141 +460,3 @@ def ranked_check(data: dict, run_dir: Path) -> tuple[list[tuple[str, int | None,
                 errs.append((eid, i, f"ranked: {eid} claims[{i}]: {len(run)} consecutive words copied verbatim from the transcript"))
         warns += _number_warnings(_ranked_cites(e), _number_index(run_dir, row))
     return errs, dedupe_warnings([w.replace("report: ", "ranked: ", 1).replace(" signal[", " claims[") for w in warns])
-
-
-OFFSET_MIN_SECONDS = 45  # median cite-vs-video drift that is reported
-OFFSET_MIN_NUMBERS = 3
-OFFSET_MAX_PAIR = 600  # a caption mention further than this from the cite is a different mention, not drift
-
-
-def estimate_offset(ep: dict, index: list[tuple[float, str]]) -> tuple[float, int] | None:
-    """Median of (cited - spoken) seconds over cite numbers, using each number's nearest mention. (median, samples)."""
-    deltas = []
-    for _, c in cites(ep):
-        if c["timestamp"] is None:
-            continue
-        for key, _ in cite_numbers(c["text"]):
-            spoken = [t for t, k in index if k == key]
-            if not spoken:
-                continue
-            delta = c["timestamp"] - min(spoken, key=lambda t: abs(t - c["timestamp"]))
-            if abs(delta) <= OFFSET_MAX_PAIR:
-                deltas.append(delta)
-    if not deltas:
-        return None
-    deltas.sort()
-    mid = len(deltas) // 2
-    return (deltas[mid] if len(deltas) % 2 else (deltas[mid - 1] + deltas[mid]) / 2), len(deltas)
-
-
-def caption_warn(data: dict, run_dir: Path, fetch=None) -> list[str]:
-    """Opt-in, network: compare cites with the linked YouTube video's captions (youtube_url in the report or
-    selected.json). Same number-near-timestamp warnings plus a per-episode drift estimate. Never raises: a fetch
-    failure, empty captions or malformed caption segments give one "skipped:" line for that episode."""
-    from .links import yt_id
-
-    if fetch is None:
-        try:
-            from .transcribe import from_youtube as fetch
-        except Exception as exc:  # optional dependency missing
-            return [f"report: captions check skipped: cannot load the YouTube caption fetcher ({type(exc).__name__}: {exc})"]
-    sel = {}
-    try:
-        if (Path(run_dir) / "selected.json").exists():
-            sel = {e["episode_id"]: e for e in json.loads((Path(run_dir) / "selected.json").read_text())["episodes"]}
-    except (ValueError, KeyError, TypeError):
-        pass
-    out = []
-    for ep in data["episodes"]:
-        eid = ep["episode_id"]
-        url = ep.get("youtube_url") or next((e.get("youtube_url") for e in data["essential"] if e["episode_id"] == eid), None) \
-            or sel.get(eid, {}).get("youtube_url")
-        vid = yt_id(url)
-        if not vid:
-            continue
-        who = f"report: {eid}{_short(ep.get('headline'))}"
-        try:
-            segs = fetch(vid)
-        except Exception as exc:
-            out.append(f"{who}: skipped: could not fetch YouTube captions for {vid} ({type(exc).__name__}); "
-                       f"cites not checked against captions")
-            continue
-        if not segs:
-            out.append(f"{who}: skipped: no YouTube captions for {vid}; cites not checked against captions")
-            continue
-        try:
-            index = spoken_numbers(stream(segs))
-            lines = _number_warnings(ep, index, "captions")
-            est = estimate_offset(ep, index)
-        except Exception as exc:  # malformed caption segments
-            out.append(f"{who}: skipped: unusable YouTube captions for {vid} ({type(exc).__name__}); "
-                       f"cites not checked against captions")
-            continue
-        out += lines
-        if est and est[1] >= OFFSET_MIN_NUMBERS and abs(est[0]) >= OFFSET_MIN_SECONDS:
-            out.append(f"{who}: cite timestamps run {round(abs(est[0]))}s {'later' if est[0] > 0 else 'earlier'} "
-                       f"than the linked YouTube video (median over {est[1]} numbers); shift them to match the video")
-    return dedupe_warnings(out)
-
-
-def cite(c: dict, url: str) -> str:
-    where = ", ".join(x for x in (c["speaker"], ts_link(url, c["timestamp"]) if c["timestamp"] is not None else "") if x)
-    read = f" (our read: {c['our_read']})" if c.get("our_read") else ""
-    return f"- {c['text']} [{where}]{read}"
-
-
-def attach_links(data: dict, run_dir: Path | None) -> dict:
-    """Fill youtube_url / listen_url on essential and episodes from selected.json; never audio or tracking."""
-    from .links import bad_url
-    sel = {}
-    if run_dir and (run_dir / "selected.json").exists():
-        sel = {e["episode_id"]: e for e in json.loads((run_dir / "selected.json").read_text())["episodes"]}
-    eps = {e["episode_id"]: e for e in data["episodes"]}
-    man = {}
-    if run_dir and (run_dir / "manifest.json").exists():
-        man = {r["episode_id"]: r for r in json.loads((run_dir / "manifest.json").read_text()).get("episodes", [])}
-    for e in data["episodes"]:
-        if not e.get("transcript_url") and (u := _links.transcript_link(man.get(e["episode_id"], {}))):
-            e["transcript_url"] = u
-    for e in data["essential"] + data["episodes"]:
-        s, ep = sel.get(e["episode_id"], {}), eps.get(e["episode_id"], {})
-        for k in ("youtube_url", "listen_url"):
-            if not e.get(k) and (v := s.get(k) or ep.get(k)):
-                e[k] = v
-        if not e.get("listen_url") and ep.get("url") and not bad_url(ep["url"]):
-            e["listen_url"] = ep["url"]
-    return data
-
-
-def best_link(e: dict) -> str | None:
-    """YouTube first, then Apple/Spotify/episode page (listen_url), then a non-audio url."""
-    from .links import bad_url
-    for u in (e.get("youtube_url"), e.get("listen_url"), e.get("url")):
-        if u and not bad_url(u):
-            return u
-    return None
-
-
-def essential_line(i: int, e: dict) -> str:
-    head = f"[{e['headline']}]({u})" if (u := best_link(e)) else e["headline"]
-    return f"{i}. **{head}** {e['show']}, with {e['guests']}" + (" (lower confidence)" if e.get("lower_confidence") else "")
-
-
-def render(data: dict) -> str:
-    lines = [f"# {data['title']}", "", "## Key Insights", ""] + [f"- {k}" for k in data["key_insights"]]
-    lines += ["", "## Essential Episodes", ""]
-    lines += [essential_line(i, e) for i, e in enumerate(data["essential"], 1)]
-    for ep in data["episodes"]:
-        head = f"[{ep['headline']}]({u})" if (u := best_link(ep)) else ep["headline"]
-        lines += ["", "---", "", f"## {head}"]
-        if (tu := ep.get("transcript_url")):
-            lines += ["", f"Transcript: [{_links.transcript_label(tu)}]({tu})"]
-        lines += ["", "### THE SIGNAL", ""]
-        lines += [cite(c, best_link(ep) or ep["url"]) for c in ep["signal"]]
-        if ep.get("interests"):
-            lines += ["", f"**Interests to note:** {ep['interests']}"]
-        for n, s in enumerate(ep["sections"], 1):
-            lines += ["", f"### {n:02d} {s['title']}", "", s["body"]]
-            lines += [cite(c, best_link(ep) or ep["url"]) for c in s.get("claims", [])]
-    lines += ["", "_AI-assisted summaries of public episodes. Verify before relying on them. Not investment advice._"]
-    return "\n".join(lines) + "\n"

@@ -24,7 +24,7 @@ def run(runs, name, *items):
     d = runs / name
     d.mkdir(parents=True)
     rows = [fetch_mod.write_episode(d, e, s, label) for e, s, label in items]
-    (d / "manifest.json").write_text(json.dumps({"kind": "daily", "episodes": rows}))
+    (d / "manifest.json").write_text(json.dumps({"kind": "custom", "episodes": rows}))
     return d
 
 

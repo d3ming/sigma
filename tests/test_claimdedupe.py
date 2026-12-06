@@ -208,23 +208,16 @@ def test_export_includes_reused_score_claims_without_assigning_them_to_a_new_lib
     assert not any(c["episode_id"] == "ep1" and "NVDA" in c["tickers"] for c in stored)
 
 
-def test_report_command_refuses_a_number_not_supported_by_its_transcript(tmp_path, monkeypatch):
-    from sigma.cli import main
-
+def test_a_published_report_with_a_number_not_supported_by_its_transcript_fails_the_release_check(tmp_path):
     run = publishable_run(tmp_path / "runs")
     data = json.loads((run / "report.json").read_text())
     data["episodes"][0]["signal"][0]["text"] = "Revenue increased 91%."
     (run / "report.json").write_text(json.dumps(data))
-    monkeypatch.setenv("SIGMA_NO_PUBLISHED", "1")
-    monkeypatch.setenv("SIGMA_NO_LIBRARY", "1")
-    with pytest.raises(SystemExit, match="number 91 not spoken"):
-        main(["report", str(run / "report.json")])
-    assert not (run / "report.md").exists()
+    with pytest.raises(ValueError, match="number 91 not spoken"):
+        published.validate_claim_inputs(run)
 
 
-def test_report_command_refuses_a_speaker_that_conflicts_with_the_cited_transcript_segment(tmp_path, monkeypatch):
-    from sigma.cli import main
-
+def test_a_published_report_whose_speaker_conflicts_with_the_cited_segment_fails_the_release_check(tmp_path):
     run = publishable_run(tmp_path / "runs")
     transcript = run / "ep1.md"
     transcript.write_text(transcript.read_text().replace(
@@ -232,11 +225,8 @@ def test_report_command_refuses_a_speaker_that_conflicts_with_the_cited_transcri
     data = json.loads((run / "report.json").read_text())
     data["episodes"][0]["signal"][0]["speaker"] = "Wrong speaker"
     (run / "report.json").write_text(json.dumps(data))
-    monkeypatch.setenv("SIGMA_NO_PUBLISHED", "1")
-    monkeypatch.setenv("SIGMA_NO_LIBRARY", "1")
-    with pytest.raises(SystemExit, match="speaker 'Wrong speaker' does not match transcript label 'Actual speaker'"):
-        main(["report", str(run / "report.json")])
-    assert not (run / "report.md").exists()
+    with pytest.raises(ValueError, match="speaker 'Wrong speaker' does not match transcript label 'Actual speaker'"):
+        published.validate_claim_inputs(run)
 
 
 @pytest.mark.parametrize("a, b", [

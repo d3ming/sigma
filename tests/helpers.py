@@ -14,18 +14,10 @@ NOW = datetime(2026, 10, 22, 12, tzinfo=timezone.utc)
 LONG = [{"start": i * 10, "speaker": None, "text": "word " * 100} for i in range(20)]
 _SCHEMA = json.loads((Path(__file__).parent.parent / "schema" / "status.schema.json").read_text())
 STATUS_SHAPE = jsonschema.validators.validator_for(_SCHEMA)(_SCHEMA)  # built once: jsonschema.validate re-checks the schema on every call
-SIG = {"text": "t", "speaker": "Jane Placeholder", "timestamp": 75, "our_read": "r"}
-REPORT = {"date": "2026-10-21", "title": "Podcast Intel: test", "run_dir": "runs/x", "key_insights": ["k1", "k2", "k3"],
-          "essential": [{"episode_id": f"yt:{k}", "headline": "Jane on robots", "show": "Widget Show", "guests": "Host and Jane, CEO"}
-                        for k in "abc"],
-          "episodes": [{"episode_id": f"yt:{k}", "headline": "Jane on robots", "url": f"https://www.youtube.com/watch?v={k}",
-                        "signal": [SIG, SIG, {**SIG, "timestamp": None}],
-                        "sections": [{"title": "Demand", "body": "b", "claims": [{"text": "c", "speaker": "host", "timestamp": 3}]}]}
-                       for k in "abc"]}
 
 
 def targs(run, **kw):
-    return SimpleNamespace(**{"run": str(run), "minutes": 600, "per_episode": None, "db": None, "force": False, "retry_errors": False,
+    return SimpleNamespace(**{"run": str(run), "minutes": 600, "per_episode": None, "force": False, "retry_errors": False,
                               "include_reruns": False, "min_transcript_chars": 5000, "news": True, **kw})
 
 
