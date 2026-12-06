@@ -7,6 +7,7 @@ import json
 import os
 import re
 import shutil
+import tempfile
 import unicodedata
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
@@ -2819,7 +2820,23 @@ def build(published: Path, out: Path, base_url: str | None = None, entities_file
     BASE_URL, SITE, MAKER, X_PROFILE = identity.base_url, identity.name, identity.maker, identity.x_profile
     try:
         research_posts = public_research.load()
-        return _build(published, out, entities_file or ENTITIES_FILE, research_posts)
+        out = Path(out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+        try:
+            stage.chmod(0o755)
+            result = _build(published, stage, entities_file or ENTITIES_FILE, research_posts)
+            if out.exists():
+                gone = stage.with_name(stage.name + ".old")
+                out.rename(gone)
+                stage.rename(out)
+                shutil.rmtree(gone)
+            else:
+                stage.rename(out)
+            return result
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
     finally:
         BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON = old
 
@@ -2898,9 +2915,6 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
             path = f"/transcripts/{digest}.txt"
             hosted[path] = text
             episode["hosted_transcript_url"] = absu(path)
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
     for path, text in hosted.items():
         write(out / file_of(path), text)
     from .show_art import cache_root, copy_show_art, show_sources
