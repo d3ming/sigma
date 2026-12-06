@@ -391,14 +391,14 @@ def is_homepage(url: str | None, site: str | None = None) -> bool:
 
 
 def itunes_episodes(collection_id: str, get=_get, cache: dict | None = None) -> list[dict]:
-    """Episodes of one Apple collection (free iTunes Lookup, up to 200). Cached per collection in `cache`; a failed
-    lookup is cached as empty so one run does not retry it for every episode."""
+    """Episodes of one Apple collection (free iTunes Lookup, up to 200), or none when the lookup fails. An answer is cached
+    per collection in `cache`; a failure is not, so each episode that needs it sees the failure."""
     if cache is not None and collection_id in cache:
         return cache[collection_id]
     try:
         res = get(f"https://itunes.apple.com/lookup?id={collection_id}&entity=podcastEpisode&limit=200").get("results", [])
     except Exception:
-        res = []
+        return []
     eps = [r for r in res if r.get("wrapperType") == "podcastEpisode"]
     if cache is not None:
         cache[collection_id] = eps
@@ -478,25 +478,6 @@ def apple_show_episode(title: str, published: str | None, apple_url: str | None,
     """Episode page on Apple Podcasts via the show's collection id from show_links.yaml."""
     cid = apple_collection_id(apple_url)
     return match_itunes_episode(title, published, itunes_episodes(cid, get, cache), ident=ident) if cid else None
-
-
-def episode_urls(episodes: list[dict], shows: dict, manifest: dict | None = None, get=_get) -> list[tuple]:
-    """For ranked-digest rows: when `url` is missing, a tracking/audio link or just the show homepage, replace it in place
-    with the manifest's listen_url, else the Apple episode page matched through the iTunes lookup. Returns [(rank, old, new)]."""
-    cache, changed = {}, []
-    for e in episodes:
-        row = shows.get((e.get("source") or "").lower(), {})
-        url = e.get("url") or ""
-        if url and not bad_url(url) and not is_homepage(url, row.get("site")):
-            continue
-        lu = ((manifest or {}).get(e.get("episode_id"), {}) or {}).get("listen_url")
-        if not (lu and not bad_url(lu) and not is_homepage(lu, row.get("site"))):
-            ident = {**((manifest or {}).get(e.get("episode_id"), {}) or {}), "episode_id": e.get("episode_id")}
-            lu = apple_show_episode(e.get("title", ""), e.get("published"), row.get("apple"), get, cache, ident)
-        if lu and lu != url:
-            e["url"] = lu
-            changed.append((e.get("rank"), url, lu))
-    return changed
 
 
 def resolve(ep: dict, feed: str | None = None, get=_get) -> str | None:
@@ -596,41 +577,92 @@ def cached_run(run):
     return cached
 
 
+def _answered(exc: Exception) -> bool:
+    """The host replied, only not with what was asked (a 4xx other than 429): an answer, not a network failure."""
+    import urllib.error
+
+    return isinstance(exc, urllib.error.HTTPError) and 400 <= exc.code < 500 and exc.code != 429
+
+
+def _watched(fn, failures: list):
+    def call(*a, **k):
+        try:
+            return fn(*a, **k)
+        except Exception as exc:
+            if not _answered(exc):
+                failures.append(exc)
+            raise
+    return call
+
+
+LOOKUP_WORKERS = 4
+
+
 def listen_links(rows: list[dict], shows: dict, srcs: dict | None = None, *, get=_get, fetch=_text, ytsearch: bool = True,
-                 run=None, spotify_fetch=_spotify_page) -> dict:
+                 run=None, spotify_fetch=_spotify_page, failed: set | None = None) -> dict:
     """Per-episode listen links for publishing: {episode_id: {youtube_url, apple_url, spotify_url, spotify_kind}}, only keys
     that were found. `rows` carry title, show/source, published and whatever the manifest knows (youtube_id, url, description,
     guid, audio_url); `shows` is show_links by lower-case name, `srcs` sources.yaml by lower-case name. Every link is strict:
     YouTube needs oEmbed title-or-guest plus date, Apple a guid/enclosure or near-exact title and date, a Spotify episode the
     embed page's title and date. A show link from show_links.yaml stands in for Spotify only (spotify_kind "show").
-    Best effort: a network error drops that link, never the others."""
-    srcs, cache, out = srcs or {}, {}, {}
-    run = cached_run(run or ytdlp_run)
-    for ep in rows:
+    Best effort: a network error drops that link, never the others, and puts the episode in `failed`, so a caller can tell
+    "nothing found" from "could not ask". LOOKUP_WORKERS episodes are looked up at once; yt-dlp runs one call at a time."""
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    srcs, cache, gone = srcs or {}, {}, {}
+    cached, lock = cached_run(run or ytdlp_run), threading.Lock()
+
+    def serial_run(cmd: list[str]) -> str:
+        with lock:
+            return cached(cmd)
+
+    def get_once(url: str, *a, **k):
+        if url in gone:
+            raise gone[url]
+        try:
+            return get(url, *a, **k)
+        except Exception as exc:
+            if not _answered(exc):
+                gone[url] = exc
+            raise
+
+    def one(ep: dict) -> tuple[dict, bool]:
+        failures: list = []
+        get_, fetch_, run_, spotify_ = (_watched(f, failures) for f in (get_once, fetch, serial_run, spotify_fetch))
         name = (ep.get("show") or ep.get("source") or "").lower()
         sl, src, res = shows.get(name, {}), srcs.get(name, {}), {}
         # Apple: the show page in show_links.yaml, else the source's itunes_id (an exact collection, no search)
         show_apple = sl.get("apple") or (f"https://podcasts.apple.com/podcast/id{src['itunes_id']}" if src.get("itunes_id") else None)
         steps = {
-            "youtube_url": lambda: youtube(ep, src.get("youtube_channel_id"), fetch, ytsearch, run, sl.get("youtube") or src.get("youtube") or None),
-            "apple_url": lambda: apple_episode_link(ep, show_apple, get, cache),
+            "youtube_url": lambda: youtube(ep, src.get("youtube_channel_id"), fetch_, ytsearch, run_, sl.get("youtube") or src.get("youtube") or None),
+            "apple_url": lambda: apple_episode_link(ep, show_apple, get_, cache),
         }
         for key, fn in steps.items():
             try:
                 if (u := fn()):
                     res[key] = u
-            except Exception:
-                pass
+            except Exception as exc:
+                failures.append(exc)
         try:
-            u = spotify_episode(ep, sl.get("spotify"), spotify_fetch)
-        except Exception:
+            u = spotify_episode(ep, sl.get("spotify"), spotify_)
+        except Exception as exc:
+            failures.append(exc)
             u = None
         if u:
             res["spotify_url"], res["spotify_kind"] = u, "episode"
         elif sl.get("spotify"):
             res["spotify_url"], res["spotify_kind"] = sl["spotify"], "show"
+        return res, bool(failures)
+
+    with ThreadPoolExecutor(LOOKUP_WORKERS) as pool:
+        results = list(pool.map(one, rows))
+    out = {}
+    for ep, (res, broke) in zip(rows, results):
         if res:
             out[ep["episode_id"]] = res
+        if broke and failed is not None:
+            failed.add(ep["episode_id"])
     return out
 
 

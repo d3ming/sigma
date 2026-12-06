@@ -6,7 +6,7 @@ list and a claims.jsonl. Transcripts and show descriptions stay in the run folde
 What a published/<run>/ folder holds, for the programs and agents that read it (the site and `sigma stance-prep`):
   FILES and digest-*.md   the run's outputs as the agent wrote them, in the schemas under schema/; one over MAX_BYTES is skipped
   episodes.json           one row per episode with EPISODE_KEYS (metadata and `speakers` only; `style` is "influencer" for creators who pick
-                          stocks) and the listen links LINK_KEYS found at export
+                          stocks) and the listen links LINK_KEYS the run's manifest holds (resolve_links)
   claims.jsonl            one claim per line, the shape of `library export` (schema/library-claim.schema.json) with `run` and
                           without `transcript_path`
   themes.json             a weekly with themes only: the resolved form (themes.resolve)
@@ -75,32 +75,77 @@ def has_episode_link(links: dict) -> bool:
     return bool(links.get("youtube_url") or links.get("apple_url") or (links.get("spotify_url") and links.get("spotify_kind") != "show"))
 
 
-def default_resolver(rows: list[dict]) -> dict:
-    """Network lookup (YouTube through yt-dlp, Apple through iTunes, Spotify's public pages). Best effort."""
+def default_resolver(rows: list[dict], failed: set) -> dict:
+    """Network lookup (YouTube through yt-dlp, Apple through iTunes, Spotify's public pages). Best effort; the episodes a
+    network failure kept from an answer go into `failed`."""
     from . import links, showlinks
 
-    return links.listen_links(rows, showlinks.by_name(DATA / "show_links.yaml"), links.sources_by_name(DATA / "sources.yaml"))
+    return links.listen_links(rows, showlinks.by_name(DATA / "show_links.yaml"), links.sources_by_name(DATA / "sources.yaml"),
+                              failed=failed)
 
 
-def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=None) -> dict:
-    """{episode_id: {youtube_url, apple_url, spotify_url, spotify_kind}} for the episodes the run publishes (listed_ids). Anything
-    an earlier export already had is kept when the lookup finds nothing, so a network failure never loses a link, and an episode
-    that already has a YouTube and an Apple link is not looked up again. Episodes still without a link of their own are printed
-    as a warning, never an error. `resolver` is a function(rows) -> dict; None means the real lookup unless SIGMA_NO_LINK_LOOKUP is
-    set; False skips it."""
-    found = {e["episode_id"]: {k: e[k] for k in LINK_KEYS if e.get(k)} for e in previous if e.get("episode_id")}
-    if resolver is False or (resolver is None and os.environ.get("SIGMA_NO_LINK_LOOKUP")):
-        return found
+MANIFEST_LINKS = "listen_links"
+RECHECK_DAYS = 14
+
+
+def _due(links: dict, today) -> bool:
+    if links.get("youtube_url") and links.get("apple_url"):
+        return False
+    try:
+        return (today - datetime.strptime(links["checked"], "%Y-%m-%d").date()).days >= RECHECK_DAYS
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
+def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=None, recheck: bool = False) -> dict:
+    """{episode_id: {youtube_url, apple_url, spotify_url, spotify_kind}} for the episodes the run publishes (listed_ids).
+    The run's manifest row owns the result (MANIFEST_LINKS: the links plus `checked`, the UTC day of the last lookup that got
+    an answer, "nothing found" included); a row that has none yet starts from what an earlier export published. Only rows
+    without a YouTube and an Apple link whose last check is missing or RECHECK_DAYS old are looked up (`recheck` asks for
+    every row without both). A lookup keeps what was already known, so a network failure never loses a link, and a row the
+    network failed for is not stamped. Episodes still without a link of their own are printed as a warning, never an error.
+    `resolver` is a function(rows) -> dict; None means the real lookup unless SIGMA_NO_LINK_LOOKUP is set; False skips it."""
+    from datetime import timezone
+
+    from .manifest import update as update_manifest
+
+    published = {e["episode_id"]: {k: e[k] for k in LINK_KEYS if e.get(k)} for e in previous if e.get("episode_id")}
     ids = set(listed_ids(run_dir))
     rows = [{**e, "show": e.get("source")} for e in manifest.get("episodes", []) if e.get("episode_id") in ids]
-    todo = [r for r in rows if not (found.get(r["episode_id"], {}).get("youtube_url") and found[r["episode_id"]].get("apple_url"))]
+    owned = {r["episode_id"]: r[MANIFEST_LINKS] for r in rows if isinstance(r.get(MANIFEST_LINKS), dict)}
+    found = dict(published)
+    for r in rows:
+        eid = r["episode_id"]
+        found[eid] = {k: v for k, v in owned.get(eid, published.get(eid, {})).items() if k in LINK_KEYS}
+    if resolver is False or (resolver is None and os.environ.get("SIGMA_NO_LINK_LOOKUP")):
+        return found
+    today = datetime.now(timezone.utc).date()
+    todo = [r for r in rows if _due({**found[r["episode_id"]], **({} if recheck else
+                                     {"checked": owned.get(r["episode_id"], {}).get("checked")})}, today)]
+    failed: set = set()
     try:
-        new = (resolver or default_resolver)(todo)
+        new = default_resolver(todo, failed) if resolver is None else resolver(todo)
     except Exception as exc:
         print(f"[published] warning: listen links not looked up ({type(exc).__name__}: {exc})")
-        new = {}
+        new, failed = {}, {r["episode_id"] for r in todo}
     for eid, links in new.items():
         found.setdefault(eid, {}).update({k: v for k, v in links.items() if k in LINK_KEYS and v})
+    answered = {r["episode_id"] for r in todo} - failed
+    write = {}
+    for r in rows:
+        eid, old = r["episode_id"], owned.get(r["episode_id"])
+        checked = today.isoformat() if eid in answered else (old or {}).get("checked")
+        value = {**found[eid], **({"checked": checked} if checked else {})}
+        if value != old and (value or old is not None):
+            write[eid] = value
+    if write and (run_dir / "manifest.json").is_file():
+        def apply(m: dict) -> None:
+            for row in m.get("episodes", []):
+                if row.get("episode_id") in write:
+                    row[MANIFEST_LINKS] = write[row["episode_id"]]
+
+        update_manifest(run_dir / "manifest.json", apply)
+    print(f"[published] listen links: looked up {len(todo)} of {len(rows)} episodes, {len(answered)} answered")
     bare = [r for r in rows if not has_episode_link({**found.get(r["episode_id"], {}), **({"youtube_url": "y"} if r.get("youtube_id") else {})})]
     if bare:
         print(f"[published] warning: {len(bare)} of {len(rows)} episodes have no Apple, Spotify or YouTube link: "
@@ -109,9 +154,10 @@ def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=
 
 
 def relink(run_dir: str | Path, root: str | Path | None = None, name: str | None = None, resolver=None) -> dict:
-    """Look the links up again for a run that is already in published/<name>/ and write only them, into episodes.json and the
-    youtube_url/link of claims.jsonl. Nothing else in the folder changes. The run folder supplies what a lookup needs (guid,
-    audio url, length, show notes). Returns {"episodes": n listed, "before": n without a link, "after": n without a link}."""
+    """Look the links up again, however recently checked, for a run that is already in published/<name>/ and write only them,
+    into the manifest rows, episodes.json and the youtube_url/link of claims.jsonl. Nothing else in the folder changes. The run
+    folder supplies what a lookup needs (guid, audio url, length, show notes). Returns {"episodes": n listed, "before": n
+    without a link, "after": n without a link}."""
     run_dir = Path(run_dir).resolve()
     dest = Path(root or ROOT) / (name or run_dir.name)
     try:
@@ -123,7 +169,7 @@ def relink(run_dir: str | Path, root: str | Path | None = None, name: str | None
     own = lambda rows: sum(1 for e in rows if e.get("episode_id") in ids and not has_episode_link(
         {**e, **({"youtube_url": "y"} if e.get("youtube_id") else {})}))
     before = own(previous)
-    found = resolve_links(run_dir, manifest, previous, resolver)
+    found = resolve_links(run_dir, manifest, previous, resolver, recheck=True)
     for row in previous:
         links = dict(found.get(row.get("episode_id"), {}))
         if row.get("youtube_id") and not links.get("youtube_url"):

@@ -64,8 +64,6 @@ def publish(args) -> None:
     from . import showlinks
 
     shows = showlinks.by_name(DATA / "show_links.yaml")
-    for rank, old_url, new_url in links_mod.episode_urls(data["episodes"][:args.top] if args.top else data["episodes"], shows, man):
-        print(f"[publish] #{rank} link: {old_url or '(none)'} -> {new_url}")
     md = render(data, top_claims=args.top_claims, top=args.top, show_links=shows)
     out = Path(args.out or Path(args.ranked).with_name(f"digest-{data['week_of']}.md"))
     out.write_text(md)
