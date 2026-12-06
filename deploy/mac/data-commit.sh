@@ -110,7 +110,9 @@ tgit add -A -- "$REL"
 while IFS= read -r -d '' owned_path; do
   base="${owned_path:t}"
   lower="${owned_path:l}"
-  if [[ "$base" == .env* || "$base" == .private-words || "$lower" == *secret* || "$lower" == *credential* ||
+  title_slug=0
+  [[ "$lower" == runs/*/*.md || "$lower" == */runs/*/*.md ]] && title_slug=1
+  if [[ "$base" == .env* || "$base" == .private-words || ( $title_slug == 0 && ( "$lower" == *secret* || "$lower" == *credential* ) ) ||
         "$lower" == *.sqlite || "$lower" == *.sqlite-* || "$lower" == *.sqlite3 || "$lower" == *.sqlite3-* || "$lower" == *.db || "$lower" == *.db-* || "$lower" == *.pem || "$lower" == *.key || "$lower" == *.p12 ||
         "$lower" == *feedcache* || "$lower" == *feed-cache* || "$lower" == *feed_cache* || "$lower" == */.cache/* || "$lower" == */cache/* || "$lower" == */caches/* ]]; then
     tgit reset -q "$BASE" -- "$owned_path" 2>/dev/null || true
