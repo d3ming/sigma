@@ -8,13 +8,12 @@ from pathlib import Path
 from .paths import data_root
 
 DEFAULT_SITE = "Sigma"
-DEFAULT_BASE_URL = "https://example.invalid"
 
 
 @dataclass(frozen=True)
 class SiteIdentity:
+    base_url: str
     name: str = DEFAULT_SITE
-    base_url: str = DEFAULT_BASE_URL
     maker: str = ""
     x_profile: str = ""
     picks_label: str = "User picks"
@@ -22,7 +21,8 @@ class SiteIdentity:
     analytics: bool = False
 
 
-def load(path: Path | None = None) -> SiteIdentity:
+def load(path: Path | None = None, base_url: str | None = None) -> SiteIdentity:
+    """The site identity in site.json. The public origin comes from `base_url`, SIGMA_BASE_URL or the file, and must be set."""
     config_path = Path(path) if path else Path(os.environ.get("SIGMA_SITE_CONFIG") or data_root() / "site.json")
     try:
         values = json.loads(config_path.read_text(encoding="utf-8"))
@@ -30,7 +30,9 @@ def load(path: Path | None = None) -> SiteIdentity:
         values = {}
     if not isinstance(values, dict) or set(values) - {"site_name", "base_url", "maker", "x_profile", "picks_label", "operator", "analytics"}:
         raise ValueError(f"invalid site identity config: {config_path}")
-    base_url = str(os.environ.get("SIGMA_BASE_URL") or values.get("base_url") or DEFAULT_BASE_URL).rstrip("/")
+    base_url = str(base_url or os.environ.get("SIGMA_BASE_URL") or values.get("base_url") or "").rstrip("/")
+    if not base_url:
+        raise ValueError(f"no site base_url: set base_url in {config_path} or SIGMA_BASE_URL")
     if not base_url.startswith(("https://", "http://localhost")):
         raise ValueError("site base_url must use HTTPS or localhost")
     x_profile = str(values.get("x_profile") or "")

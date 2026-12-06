@@ -33,7 +33,7 @@ X_PROFILE = ""
 X_LOGO = ('<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 '
           '11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>')
 MAKER = ""
-BASE_URL = "https://example.invalid"
+BASE_URL = ""
 SITE = "Sigma"
 PICKS_LABEL = "User picks"
 OPERATOR = ""
@@ -2814,9 +2814,9 @@ def research_post_pages(posts: list[dict], emit, out: Path, sitemap: list[tuple]
 def build(published: Path, out: Path, base_url: str | None = None, entities_file: Path | None = None) -> dict:
     global BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON
     old = (BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON)
-    identity = load_site_identity()
+    identity = load_site_identity(base_url=base_url)
     PICKS_LABEL, OPERATOR, ANALYTICS_ON = identity.picks_label, identity.operator, identity.analytics
-    BASE_URL, SITE, MAKER, X_PROFILE = (base_url or identity.base_url).rstrip("/"), identity.name, identity.maker, identity.x_profile
+    BASE_URL, SITE, MAKER, X_PROFILE = identity.base_url, identity.name, identity.maker, identity.x_profile
     try:
         research_posts = public_research.load()
         return _build(published, out, entities_file or ENTITIES_FILE, research_posts)
@@ -2829,18 +2829,7 @@ def show_styles(path: Path = SOURCES_FILE) -> dict[str, str]:
     so changing it moves past episodes too. A show not listed keeps the kind it was scored as."""
     if not path.exists():
         return {}
-    try:
-        from .config import load_sources
-    except ImportError:  # the site host builds with the standard library only; every source is one flow-style line
-        out = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if m := re.match(r"\s*- \{.*?\bname: (\"[^\"]*\"|[^,}]+)", line):
-                st = re.search(r"\bstyle: (\w+)", line)
-                al = re.search(r"\baliases: \[([^\]]*)\]", line)
-                names = re.findall(r'"([^"]*)"|([^,"]+)', al[1]) if al else []
-                for n in [json.loads(m[1]) if m[1].startswith('"') else m[1], *(q or b for q, b in names)]:
-                    out[norm_show(n.strip().strip('"'))] = st[1] if st else "interview"
-        return out
+    from .config import load_sources
 
     return {norm_show(n): s.style for s in load_sources(path)[0] for n in [s.name, *s.aliases]}
 
@@ -3093,7 +3082,7 @@ def main(argv=None) -> None:
     ap.add_argument("--out", default="dist")
     ap.add_argument("--published", default=str(data_root() / "published"))
     ap.add_argument("--base-url", default=os.environ.get("SIGMA_BASE_URL") or None,
-                    help=f"public origin used in absolute URLs (env SIGMA_BASE_URL; default {BASE_URL})")
+                    help="public origin used in absolute URLs (env SIGMA_BASE_URL; default: base_url in site.json)")
     args = ap.parse_args(argv)
     s = build(Path(args.published), Path(args.out), args.base_url)
     print(f"[site] built {s['runs']} runs, {s['tickers']} tickers, {s['people']} people, {s['episodes']} episodes, "

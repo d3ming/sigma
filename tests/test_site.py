@@ -577,7 +577,7 @@ def test_the_analytics_script_is_requested_only_when_site_config_turns_it_on(tmp
     monkeypatch.setenv("SIGMA_SITE_CONFIG", str(cfg))
     for body, wanted in (("{}", False), ('{"analytics": true}', True)):
         cfg.write_text(body)
-        site.build(pub, tmp_path / f"dist{wanted}")
+        site.build(pub, tmp_path / f"dist{wanted}", "https://example.invalid")
         assert ("/_vercel/insights/script.js" in (tmp_path / f"dist{wanted}" / "index.html").read_text()) is wanted
 
 
@@ -687,7 +687,7 @@ def test_research_posts_are_allowlisted_safe_and_fail_before_replacing_site(tmp_
         post["body"] = text
         (posts_dir / "agent-workflows.json").write_text(json.dumps(post))
         with pytest.raises(ValueError, match="not publishable") as exc:
-            site.build(tmp_path / "published", out)
+            site.build(tmp_path / "published", out, "https://example.invalid")
         assert "DATABASE_PASSWORD" not in str(exc.value) and "synthetic-example-123" not in str(exc.value)
         assert (out / "index.html").read_text() == "previous valid site"
 
