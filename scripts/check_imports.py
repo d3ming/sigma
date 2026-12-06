@@ -6,7 +6,7 @@ Imports inside functions count: a cycle hidden behind a lazy import is still a c
 - Only sigma.cli imports sigma.site: the site renders, and the published-data model other tools read is sigma.catalog.
 - No module imports another module's underscore-private name, as `from .m import _x` or as `m._x`, except ALLOWED_PRIVATE.
 - No `except ImportError` (or ModuleNotFoundError) in sigma/: a dependency is declared, not guessed at.
-- Only sigma/clock.py builds the Pacific zone (ZoneInfo("America/Los_Angeles")), except the modules in PACIFIC_PENDING.
+- Only sigma/clock.py builds the Pacific zone (ZoneInfo("America/Los_Angeles")).
 - No module calls paths.data_root() at import time (module body, class body, default argument or decorator): a path captured
   then ignores a later SIGMA_DATA_ROOT, as the publication freeze sets one in-process.
 Every allowlist entry must still be needed: one that no longer matches fails, so the lists only shrink.
@@ -22,7 +22,6 @@ from pathlib import Path
 
 ALLOWED_CYCLES = [{"cli", "doctor"}, {"fetch", "triage"}]
 ALLOWED_PRIVATE = {("links", "_get"), ("links", "_text")}
-PACIFIC_PENDING = {"events"}
 SITE_IMPORTERS = {"cli"}
 PACIFIC_OWNER = "clock"
 PACIFIC = re.compile(r"""ZoneInfo\(\s*["']America/Los_Angeles""")
@@ -105,7 +104,7 @@ def check(root: Path) -> list[str]:
     files = {p.stem: p for p in sorted(pkg.glob("*.py")) if p.stem != "__init__"}
     mods = set(files)
     graph: dict[str, set[str]] = {m: set() for m in mods}
-    problems, private_seen, pacific_seen = [], set(), set()
+    problems, private_seen = [], set()
     for mod, path in files.items():
         rel = path.relative_to(root)
         source = path.read_text(encoding="utf-8")
@@ -140,9 +139,7 @@ def check(root: Path) -> list[str]:
         if mod != PACIFIC_OWNER:
             for i, text in enumerate(source.splitlines(), 1):
                 if PACIFIC.search(text):
-                    pacific_seen.add(mod)
-                    if mod not in PACIFIC_PENDING:
-                        problems.append(f"{rel}:{i}: builds the Pacific zone; use sigma/{PACIFIC_OWNER}.py")
+                    problems.append(f"{rel}:{i}: builds the Pacific zone; use sigma/{PACIFIC_OWNER}.py")
     found_cycles = cycles(graph)
     for scc in found_cycles:
         if scc not in ALLOWED_CYCLES:
@@ -150,7 +147,6 @@ def check(root: Path) -> list[str]:
     me = Path(__file__).name
     problems += [f"{me}: ALLOWED_CYCLES entry {sorted(c)} is no longer a cycle; delete it" for c in ALLOWED_CYCLES if c not in found_cycles]
     problems += [f"{me}: ALLOWED_PRIVATE entry {m}.{n} is no longer used; delete it" for m, n in sorted(ALLOWED_PRIVATE - private_seen)]
-    problems += [f"{me}: PACIFIC_PENDING entry {m} no longer builds the zone; delete it" for m in sorted(PACIFIC_PENDING - pacific_seen)]
     return problems
 
 

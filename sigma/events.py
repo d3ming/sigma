@@ -24,6 +24,7 @@ import time
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import clock
 from .paths import data_root
 
 VERSION = 1
@@ -48,15 +49,6 @@ def events_dir() -> Path:
     return Path(os.environ.get("SIGMA_EVENTS_DIR") or data_root() / "events")
 
 
-def _pacific_date(now: datetime) -> str:
-    try:
-        from zoneinfo import ZoneInfo
-
-        return now.astimezone(ZoneInfo("America/Los_Angeles")).strftime("%Y-%m-%d")
-    except Exception:
-        return now.strftime("%Y-%m-%d")
-
-
 def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, by=None, ref=None) -> None:
     """Append one event line, stamped now. Never raises and prints nothing."""
     try:
@@ -77,7 +69,7 @@ def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, b
                            default=str) + "\n").encode()
         d = events_dir()
         d.mkdir(parents=True, exist_ok=True)
-        fd = os.open(d / f"{_pacific_date(now)}.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
+        fd = os.open(d / f"{now.astimezone(clock.PACIFIC).date().isoformat()}.jsonl", os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)  # one locked write per line, so two processes never interleave
             while line:
@@ -91,7 +83,7 @@ def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, b
 def last(step, run=None) -> dict | None:
     """The newest event of `step` (for `run`, if given) in today's file, or None. Never raises."""
     try:
-        for line in reversed((events_dir() / f"{_pacific_date(datetime.now(timezone.utc))}.jsonl").read_text().split("\n")):
+        for line in reversed((events_dir() / f"{clock.pacific_today().isoformat()}.jsonl").read_text().split("\n")):
             if not line.strip():
                 continue  # the file ends in a newline: the last piece is empty
             rec = json.loads(line)
