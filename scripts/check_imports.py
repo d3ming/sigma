@@ -18,9 +18,9 @@ import re
 import sys
 from pathlib import Path
 
-ALLOWED_CYCLES = [{"cli", "doctor"}, {"custom", "xlinks"}, {"fetch", "triage"}, {"ingest", "links", "showlinks"}]
+ALLOWED_CYCLES = [{"cli", "doctor"}, {"fetch", "triage"}]
 ALLOWED_PRIVATE = {("links", "_get"), ("links", "_text")}
-PACIFIC_PENDING = {"events", "steplog"}
+PACIFIC_PENDING = {"events"}
 SITE_IMPORTERS = {"cli"}
 PACIFIC_OWNER = "clock"
 PACIFIC = re.compile(r"""ZoneInfo\(\s*["']America/Los_Angeles""")
