@@ -18,7 +18,7 @@ def apply(manifest: dict, stage: str, event: str, at: str | None = None) -> dict
     if event == "start":
         done, ended = s.pop("seconds", None), s.pop("end", None)
         if ended and done is not None:
-            s["earlier_seconds"] = s.get("earlier_seconds", 0) + done
+            s["earlier_seconds"] = done
     elif s.get("start"):
         s["seconds"] = s.get("earlier_seconds", 0) + round(
             (datetime.fromisoformat(s["end"]) - datetime.fromisoformat(s["start"])).total_seconds())

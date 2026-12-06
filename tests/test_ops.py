@@ -11,13 +11,17 @@ from sigma.cli import main
 
 
 def test_a_restarted_transcribe_keeps_the_minutes_of_its_first_attempt():
-    """Failure seen: the 2026-10-30 run lost its first 37 minutes when transcribe restarted. 10 + 5 minutes by hand."""
+    """Failures seen: the 2026-10-30 run lost its first 37 minutes when transcribe restarted, and review found a third pass
+    counting the first twice. 10 + 5 + 5 minutes by hand."""
     m = {}
     timing.apply(m, "transcribe", "start", "2026-10-23T04:05:00+00:00")
     timing.apply(m, "transcribe", "end", "2026-10-23T04:15:00+00:00")
     timing.apply(m, "transcribe", "start", "2026-10-23T10:00:00+00:00")
     timing.apply(m, "transcribe", "end", "2026-10-23T10:05:00+00:00")
     assert m["timing"]["transcribe"]["seconds"] == 15 * 60
+    timing.apply(m, "transcribe", "start", "2026-10-23T11:00:00+00:00")
+    timing.apply(m, "transcribe", "end", "2026-10-23T11:05:00+00:00")
+    assert m["timing"]["transcribe"]["seconds"] == 20 * 60
 
 
 def test_event_log_leaves_a_failing_command_unchanged_and_two_writers_never_interleave(tmp_path, monkeypatch):
