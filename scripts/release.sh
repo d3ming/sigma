@@ -8,7 +8,7 @@ if [ -z "$PY" ]; then
   MAIN_CHECKOUT=$(CDPATH= cd -- "$COMMON_DIR/.." && pwd)
   if [ -x "$ROOT/.venv/bin/python" ]; then PY="$ROOT/.venv/bin/python"; elif [ -x "$MAIN_CHECKOUT/.venv/bin/python" ]; then PY="$MAIN_CHECKOUT/.venv/bin/python"; else PY=python3; fi
 fi
-exec "$PY" - "$ROOT" "$@" <<'PY'
+exec "$PY" -u - "$ROOT" "$@" <<'PY'
 import hashlib
 import json
 import os
