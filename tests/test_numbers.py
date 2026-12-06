@@ -96,3 +96,9 @@ def test_spoken_numbers_ground_the_figures_a_claim_cites():
     bare_units = report_mod.spoken_numbers(grounding.stream([{"start": 284, "text": "35 of their shares grew by 1368"}]))
     unsupported_percent = {"episode_id": "synthetic", "signal": [{"text": "Insiders own 35% and growth reached 1368%", "timestamp": 284}], "sections": []}
     assert len(report_mod._number_warnings(unsupported_percent, bare_units)) == 2
+
+
+def test_model_names_and_decades_are_not_cited_numbers():
+    """failure-seen: 'a 2150i' and 'the 2030s' in ranked claims were checked as 215 and 203, blocking the run."""
+    assert report_mod.cite_numbers("a pricier 2150i, not a 1980i, early in the 2030s") == []
+    assert report_mod.cite_numbers("a pricier 2150i and $777 million") == [("777000000", "777")]

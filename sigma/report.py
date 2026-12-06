@@ -133,7 +133,7 @@ _MAGNITUDE_SCALE.update({f"{unit}s": scale for unit, scale in tuple(_MAGNITUDE_S
 _MAGNITUDES = set(_MAGNITUDE_SCALE)
 _PERCENT_WORDS = {"percent", "percentage", "%"}
 _CITE_NUMBER = re.compile(
-    r"(?<![A-Za-z\d.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
+    r"(?<![A-Za-z\d.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)(?!\d|\.\d)"
     r"(?P<volume>\s*(?:bcf|billion\s+cubic\s+(?:feet|foot))\b)?"
     r"(?P<suffix>\s*(?:%|bn\b|[bmktx]\b))?(?:[\s-]plus\b)?"
     r"(?:(?:\s+|-)(?P<unit>thousands?|millions?|billions?|trillions?|percent(?:age)?))?(?![A-Za-z])", re.I)
