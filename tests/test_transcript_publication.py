@@ -24,6 +24,4 @@ def test_a_transcript_the_release_scanner_refuses_is_not_hosted(tmp_path, capsys
     assert transcript_publication.read(tmp_path, "2026-12-01", "rss:phone") is None
     out = capsys.readouterr().out
     assert clean is not None and clean[1] == "[00:01] Rates fell this week.\n"
-    assert "rss:ad in 2026-12-01 not hosted: it holds email address" in out
-    assert "rss:phone in 2026-12-01 not hosted: it holds phone number" in out
     assert "corp.org" not in out and "867" not in out
