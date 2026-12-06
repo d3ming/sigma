@@ -10,7 +10,6 @@ import argparse
 import http.server
 import mimetypes
 import os
-import shutil
 import subprocess
 import sys
 import threading
@@ -26,7 +25,6 @@ OUT = ROOT / ".preview"
 DIST = OUT / "dist"
 WATCH = [ROOT / w for w in ("sigma", "site-assets", "web", "schema")]
 WATCH += [DATA_ROOT / w for w in ("published", "research", "entities.json", "people.yaml", "creators.json", "show_links.yaml", "us-tickers.json", "x-accounts.json", "sources.yaml")]
-LOCK = threading.Lock()
 
 
 def log(msg: str) -> None:
@@ -48,23 +46,14 @@ def signature() -> tuple:
 
 
 def build() -> bool:
-    """Build into dist.new and swap it in, so a visitor never sees a half-written site and a failed build keeps the last good one."""
-    new = OUT / "dist.new"
-    shutil.rmtree(new, ignore_errors=True)
-    OUT.mkdir(exist_ok=True)
+    """Build into dist. The site build writes a sibling folder and swaps it in whole, so a visitor never sees a half-written site
+    and a failed build keeps the last good one."""
     py = ROOT / ".venv" / "bin" / "python"
     t = time.time()
-    r = subprocess.run([str(py if py.exists() else sys.executable), "-m", "sigma.site", "--out", str(new)], cwd=ROOT, capture_output=True, text=True)
+    r = subprocess.run([str(py if py.exists() else sys.executable), "-m", "sigma.site", "--out", str(DIST)], cwd=ROOT, capture_output=True, text=True)
     if r.returncode:
         log("BUILD FAILED, still serving the last good build:\n" + (r.stdout + r.stderr)[-1500:])
         return False
-    with LOCK:
-        old = OUT / "dist.old"
-        shutil.rmtree(old, ignore_errors=True)
-        if DIST.exists():
-            DIST.rename(old)
-        new.rename(DIST)
-        shutil.rmtree(old, ignore_errors=True)
     log(f"built in {time.time() - t:.1f}s: {(r.stdout.strip().splitlines() or [''])[-1]}")
     return True
 
@@ -98,15 +87,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return None
 
     def do_GET(self, head: bool = False):
-        with LOCK:
-            f = self.resolve()
-            code = 200
-            if f is None:
-                f, code = DIST / "404.html", 404
-            try:
-                data = f.read_bytes() if f.is_file() else b"not found\n"
-            except OSError:
-                data, code = b"not found\n", 404
+        f = self.resolve()
+        code = 200
+        if f is None:
+            f, code = DIST / "404.html", 404
+        try:
+            data = f.read_bytes() if f.is_file() else b"not found\n"
+        except OSError:
+            data, code = b"not found\n", 404
         ctype = mimetypes.guess_type(str(f))[0] or "application/octet-stream"
         if f.suffix in (".md", ".txt", ".jsonl"):
             ctype = "text/plain" if f.suffix != ".md" else "text/markdown"
