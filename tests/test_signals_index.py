@@ -170,3 +170,12 @@ def test_the_index_never_waits_names_what_is_missing_and_every_published_file_is
     (standalone_scan / "posts.jsonl").write_bytes(source_posts)
     assert (standalone_scan / "posts.jsonl").read_bytes() == source_posts
     assert (frozen / "published" / "signals" / day_file.name).read_bytes() == accepted
+
+    # failure-seen (2026-12-05 audit probe): changing one account's type after the day was built refused every release
+    (data / "x-accounts.json").write_text(json.dumps({"accounts": [{"handle": "reader", "type": "calls"}]}))
+    published.freeze_publication_inputs(data, tmp_path / "follow-list-edit")
+    stored = json.loads(day_file.read_text())
+    stored["signals"][0]["reason"] = "A reason no label gave"
+    day_file.write_text(json.dumps(stored))
+    with pytest.raises(ValueError, match="Signals differ from source labels"):
+        published.freeze_publication_inputs(data, tmp_path / "ungrounded")

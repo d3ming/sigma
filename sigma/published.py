@@ -422,14 +422,16 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
         day = f.stem
         try:
             actual = json.loads(f.read_text(encoding="utf-8"))
-            generated = datetime.fromisoformat(actual["generated_at"])
-            expected = signals_index.build(day, published_root, now=generated)
-        except (KeyError, OSError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             raise ValueError(f"[published] Signals source check failed for {day}") from exc
         if problems := signals_index.check(actual, published_root):
             raise ValueError(f"[published] Signals validation failed for {day}: {problems[0]}")
-        if actual != expected:
-            raise ValueError(f"[published] Signals differ from source labels for {day}")
+        try:
+            problems = signals_index.source_problems(actual, published_root)
+        except (KeyError, OSError, ValueError) as exc:
+            raise ValueError(f"[published] Signals source check failed for {day}") from exc
+        if problems:
+            raise ValueError(f"[published] Signals differ from source labels for {day}: {problems[0]}")
         if any(row.get("source_kind") == "x" for row in actual.get("signals", [])):
             scans.add(day)
 

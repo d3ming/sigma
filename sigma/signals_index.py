@@ -310,14 +310,51 @@ def build(day: str, published: Path = PUBLISHED, us: dict | None = None, now: da
         left = _x_unlabelled(published, day, labels, us)
         if left:
             missing.append({"source": "x", "reason": f"{left} scanned posts of {day} have no stance label yet"})
-    signals = sorted(pod + xs, key=lambda r: (-abs(r["stance"]), r["origin"] != "primary", r["ticker"], r["id"]))
+    signals = sorted(pod + xs, key=_order)
     now = now or datetime.now(board.pacific_tz())
-    neutral = x_neutral(published, day, labels) if (published / "x" / "stances" / f"{day}.jsonl").exists() else {}
     return {"schema_version": SCHEMA_VERSION, "date": day, "generated_at": now.isoformat(timespec="minutes"),
             "complete": not missing, "missing": missing,
-            "counts": _counts(signals),
-            **sentiment(signals, neutral),
+            **_summary(signals, published, day, labels),
             "signals": signals}
+
+
+def _order(r: dict) -> tuple:
+    return -abs(r["stance"]), r["origin"] != "primary", r["ticker"], r["id"]
+
+
+def _summary(signals: list[dict], published: Path, day: str, labels: dict) -> dict:
+    neutral = x_neutral(published, day, labels) if (published / "x" / "stances" / f"{day}.jsonl").exists() else {}
+    return {"counts": _counts(signals), **sentiment(signals, neutral)}
+
+
+def _of_the_day(row: dict) -> set[str]:
+    """Fields a stored row took from the follow lists of the day it was built (x-accounts.json types, people.yaml roles):
+    the role always, origin and horizon_days where the label had none (`inferred`)."""
+    return {"role", *row.get("inferred", [])}
+
+
+def source_problems(doc: dict, published: Path = PUBLISHED) -> list[str]:
+    """A stored day checked against its sources without re-deriving it from today's follow lists: the same rows as a rebuild,
+    equal in every field the labels and scans decide, and counts, aggregates and order that follow from the stored rows.
+    A row's role, and its origin and horizon where the label gave none, belong to the day (_of_the_day)."""
+    day, published = doc["date"], Path(published)
+    fresh = build(day, published, now=datetime.fromisoformat(doc["generated_at"]))
+    problems = [f"`{k}` differs from a rebuild" for k in sorted(set(doc) | set(fresh))
+                if k not in ("signals", "counts", "tickers", "markets") and doc.get(k) != fresh.get(k)]
+    stored, rebuilt = {r["id"]: r for r in doc["signals"]}, {r["id"]: r for r in fresh["signals"]}
+    if stored.keys() != rebuilt.keys():
+        problems.append(f"signals differ from source labels: {len(stored.keys() - rebuilt.keys())} without a source, "
+                        f"{len(rebuilt.keys() - stored.keys())} missing")
+    for rid in sorted(stored.keys() & rebuilt.keys()):
+        keep = _of_the_day(stored[rid])
+        if keep != _of_the_day(rebuilt[rid]) or {k: v for k, v in stored[rid].items() if k not in keep} != \
+                {k: v for k, v in rebuilt[rid].items() if k not in keep}:
+            problems.append(f"{rid}: differs from its source label")
+    if doc["signals"] != sorted(doc["signals"], key=_order):
+        problems.append("signals are out of order")
+    if {k: doc.get(k) for k in ("counts", "tickers", "markets")} != _summary(doc["signals"], published, day, stance.labelled(published)):
+        problems.append("counts or aggregates do not follow from the stored signals")
+    return problems
 
 
 def write_index(published: Path = PUBLISHED) -> Path:
