@@ -71,7 +71,7 @@ Everything else is yours to decide. Be bold with reversible work.
 
 ## Commands
 
-- `make check`: private words, agent docs, rubric version, full suite; the pre-push hook runs it. `make test-fast` for quick feedback.
+- `make check`: private words, agent docs, imports, rubric version, full suite; the pre-push hook runs it. `make test-fast` for quick feedback.
 
 ## Verification
 
