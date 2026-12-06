@@ -273,15 +273,24 @@ def test_fetch_duplicate_identity_preserves_episode_numbers_and_transcript_filen
     next_episode = ep("rss:22", "Episode 22: The AI infrastructure outlook", "show")
     known = SimpleNamespace(id=first.id, title=first.title, source_id=first.source_id, url=first.url,
                             published_at=first.published_at.isoformat())
-    assert not fetch_mod.same_episode(next_episode, known)
-    assert fetch_mod.same_episode(first, known)
+    assert not fetch_mod.same_episode(next_episode, known, set())
+    assert fetch_mod.same_episode(first, known, set())
     datetime_copy = ep("rss:copy", first.title, "show")
     datetime_copy.url = ""
-    assert fetch_mod.same_episode(datetime_copy, first)
+    assert fetch_mod.same_episode(datetime_copy, first, set())
     year_left = ep("rss:year-left", "2026 AI Outlook", "show-left")
     year_right = ep("rss:year-right", "2026 AI Outlook", "show-right")
     year_left.url, year_right.url = "https://example.invalid/left", "https://example.invalid/right"
-    assert not fetch_mod.same_episode(year_right, year_left)
+    assert not fetch_mod.same_episode(year_right, year_left, set())
+    briefing = ep("rss:briefing-a", "Why Digital Price Tags Are Spooking Shoppers", "show")
+    other_day = ep("rss:briefing-b", "The First Folding iPhone Is On Sale", "show")
+    homepage = ep("rss:home-a", "Countdown to the Fed Decision", "show")
+    other_show = ep("rss:home-b", "California Tax and Global Hot Spots", "show")
+    briefing.url = other_day.url = "https://example.invalid/podcasts/briefing"
+    homepage.url = other_show.url = "https://example.invalid"
+    shared_links = fetch_mod.shared_urls([briefing, other_day, homepage, other_show])
+    assert not fetch_mod.same_episode(other_day, briefing, shared_links)  # failure-seen: 2026-10-27 scan skipped a distinct episode
+    assert not fetch_mod.same_episode(other_show, homepage, set())
 
     shared = "An exceptionally long shared episode title that extends past the filename limit and ends in "
     long_a = ep("rss:long-a", shared + "twenty one", "show")
@@ -356,9 +365,9 @@ def test_rss_and_supplemental_youtube_keep_rss_and_skip_verified_copies_across_r
     part_two = ep("yt:parttwo1111", "An unusually detailed interview on the future of enterprise computing Part 2", "show")
     part_one.duration, part_two.duration = 3600, 3600
     part_two.youtube_id = "parttwo1111"
-    assert not fetch_mod.same_episode(part_two, part_one)
+    assert not fetch_mod.same_episode(part_two, part_one, set())
 
     extended = ep("yt:zyxwvutsrqp", rss.title + " extended Q and A", "show")
     extended.youtube_id, extended.duration = "zyxwvutsrqp", 5400
-    assert not fetch_mod.same_episode(extended, rss)
-    assert not fetch_mod.same_episode(exclusive, video)
+    assert not fetch_mod.same_episode(extended, rss, set())
+    assert not fetch_mod.same_episode(exclusive, video, set())

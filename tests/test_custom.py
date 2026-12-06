@@ -133,7 +133,7 @@ def test_recurring_youtube_titles_keep_their_own_video_and_transcript(tmp_path):
     row = manifest(same)["episodes"][0]
     assert row["has_transcript"] and row["reused_from"].startswith(old_run.name + "/")
     assert "earlier evidence" in (same / row["file"]).read_text()
-    assert not fetch_mod.same_episode(old, yt_ep("yt:new-video", title, "Market Desk", days_ago=6))
+    assert not fetch_mod.same_episode(old, yt_ep("yt:new-video", title, "Market Desk", days_ago=6), set())
 
 
 def test_transcribe_a_custom_run_and_follow_it_with_status(monkeypatch, tmp_path):
