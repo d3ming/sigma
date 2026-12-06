@@ -4,7 +4,6 @@ Every step goes through sigma.cli.main. The readers (agents) are played by the t
 from each batch-N-in.json the way prompts/rank.md says."""
 import io
 import json
-import os
 import shutil
 from contextlib import redirect_stdout
 from datetime import datetime, timezone

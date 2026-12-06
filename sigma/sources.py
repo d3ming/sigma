@@ -17,7 +17,7 @@ from datetime import date
 from pathlib import Path
 
 from .config import Source, load_sources
-from .entities import ENTITIES_FILE, slug
+from .entities import slug
 from .links import _get, similar
 from .publication_policy import MIN_SCORE
 from .showlinks import fill, name_like

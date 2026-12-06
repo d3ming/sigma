@@ -21,7 +21,7 @@ import hashlib
 import json
 import re
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
 from . import signals_sentiment, board, clock, manifest, stance, tickers
@@ -424,7 +424,6 @@ def check(doc: dict, published: Path = PUBLISHED) -> list[str]:
     `published` holds the labels) an X row whose post was pruned."""
     import jsonschema
 
-    from . import xdaily
     from .ranked import private_hits
 
     schema = json.loads((ROOT / "schema" / "signals-index.schema.json").read_text(encoding="utf-8"))

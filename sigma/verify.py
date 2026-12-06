@@ -30,7 +30,6 @@ def get(url: str, timeout: float = 20) -> tuple[int, str, int, str]:
 def signals_problems(base: str, day: str, counts: dict) -> list[str]:
     """The Signals index of `day` and the list of days, as the live site serves them (sigma signals-index; schema/signals-index.schema.json)."""
     import json
-    from pathlib import Path
 
     out = []
     for key, url in (("signals", f"{base}/signals/{day}.json"), ("signals_list", f"{base}/signals/index.json")):
