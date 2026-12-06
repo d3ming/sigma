@@ -9,17 +9,31 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
-from . import signals_sentiment, site
-from .site import esc, human_date, mlink, ml, mt, absu, page, doc, plural, fmt_ts, safe_url
+from . import signals_sentiment
+from .markup import doc, esc, file_of, human_date, md_of, ml, mlink, mt, plural, safe_url, write
 
 ROOT = Path(__file__).resolve().parent.parent
 SCHEMA = ROOT / "schema" / "signals-index.schema.json"
 SIGNALS_NAME, RESEARCH_PATH = "Signals", "/research/"
 MIN_PICKS, MAX_PICKS = 3, 12
+NOT_ADVICE = "What the sources lean toward, not investment advice."
 SUMMARY = ("Every day's market calls from the people who move markets: who said it, how strongly, over what horizon, "
            "with a link to the post or the exact moment.")
+
+
+@dataclass(frozen=True)
+class Shell:
+    """What the site build hands these pages: the site's name, its public origin and its page frame (sigma.site.page)."""
+    name: str
+    base_url: str
+    page: Callable[..., str]
+
+    def absu(self, path: str) -> str:
+        return self.base_url.rstrip("/") + path
 
 
 def day_path(d: str) -> str:
@@ -347,11 +361,11 @@ def rest_cards(day: dict) -> str:
     return "".join(card(r, day_posts(day, r["ticker"]), sent_id(r)) for r in rest_rows(day, pt))
 
 
-def more_page(day: dict) -> str:
+def more_page(day: dict, shell: Shell) -> str:
     d = day["date"]
     body = (f'<h1>{SIGNALS_NAME}: more from today</h1><p class="meta">{esc(human_date(d, True))} · the tickers that are not in the daily picks. '
             f'<a href="{day_path(d)}">Back to the day</a></p><div class="cards">{rest_cards(day)}</div>{HASH_JS}{EMBED_JS}')
-    return page(f"{SIGNALS_NAME} · more from {human_date(d)} · {site.SITE}", body, "signals", f"The rest of {human_date(d)}'s tickers.", md=site.md_of(day_path(d)), updated=d)
+    return shell.page(f"{SIGNALS_NAME} · more from {human_date(d)} · {shell.name}", body, "signals", f"The rest of {human_date(d)}'s tickers.", md=md_of(day_path(d)), updated=d)
 
 
 # 'More from today' is not in the page. The static link becomes a toggle (no script: the link stays and opens the same cards as a page). The
@@ -375,7 +389,7 @@ def day_body(day: dict, days: list[str]) -> str:
     pt = pick_tickers(day)
     rows = ticker_rows(day)
     mk = market_order(day)
-    head = (f'<h1>{SIGNALS_NAME}</h1><p class="lede">{esc(SUMMARY)} {esc(site.NOT_ADVICE)}</p>'
+    head = (f'<h1>{SIGNALS_NAME}</h1><p class="lede">{esc(SUMMARY)} {esc(NOT_ADVICE)}</p>'
             f'<p class="meta">{esc(human_date(day["date"], True))} · {plural(c.get("signals", len(day["signals"])), "signal")} '
             f'· <a href="/signals/{day["date"]}.json">this day as JSON</a> · '
             f'<a href="/signals/index.json">all days</a> · <a href="/llms.txt">for agents</a></p>{banner(day)}')
@@ -399,19 +413,19 @@ def day_body(day: dict, days: list[str]) -> str:
     return body
 
 
-def day_page(day: dict, days: list[str], home: bool) -> str:
+def day_page(day: dict, days: list[str], home: bool, shell: Shell) -> str:
     desc = f"{SUMMARY} {human_date(day['date'])}."
-    title = f"{SIGNALS_NAME} · {site.SITE}" if home else f"{SIGNALS_NAME} · {human_date(day['date'])} · {site.SITE}"
-    return page(title, day_body(day, days), "signals", desc, md="/signals.md" if home else site.md_of(day_path(day["date"])), updated=day["date"])
+    title = f"{SIGNALS_NAME} · {shell.name}" if home else f"{SIGNALS_NAME} · {human_date(day['date'])} · {shell.name}"
+    return shell.page(title, day_body(day, days), "signals", desc, md="/signals.md" if home else md_of(day_path(day["date"])), updated=day["date"])
 
 
-def day_md(day: dict, days: list[str], home: bool) -> str:
+def day_md(day: dict, days: list[str], home: bool, shell: Shell) -> str:
     c = day.get("counts", {})
-    day_json = absu(f"/signals/{day['date']}.json")
-    out = [f"# Signals, {human_date(day['date'], True)}" if not home else "# Sigma: Signals", "", "> " + SUMMARY, "", site.NOT_ADVICE, ""]
+    day_json = shell.absu(f"/signals/{day['date']}.json")
+    out = [f"# Signals, {human_date(day['date'], True)}" if not home else "# Sigma: Signals", "", "> " + SUMMARY, "", NOT_ADVICE, ""]
     out += [f"{plural(c.get('signals', len(day['signals'])), 'signal')}. "
-            f"This day as JSON: [{day['date']}.json]({day_json}); all days: [index.json]({absu('/signals/index.json')}); "
-            f"schema: [schema.json]({absu('/signals/schema.json')}); index of the whole site: [llms.txt]({absu('/llms.txt')}).", ""]
+            f"This day as JSON: [{day['date']}.json]({day_json}); all days: [index.json]({shell.absu('/signals/index.json')}); "
+            f"schema: [schema.json]({shell.absu('/signals/schema.json')}); index of the whole site: [llms.txt]({shell.absu('/llms.txt')}).", ""]
     if not day.get("complete"):
         out += ["**Incomplete day.** " + "; ".join(f"{mt(m.get('source'))}: {mt(m.get('reason'))}" for m in day.get("missing", [])), ""]
     pt, rows = pick_tickers(day), ticker_rows(day)
@@ -428,34 +442,34 @@ def day_md(day: dict, days: list[str], home: bool) -> str:
             out += cards_md(r, day_posts(day, r["ticker"]), "###")
     older = [d for d in days if d != day["date"]]
     if older:
-        out += ["## Earlier days", ""] + [f"- {mlink(d, absu(site.md_of(day_path(d))))}" for d in older] + [""]
-    out += [f"More: [Podcasts]({absu('/index.md')}), [Research]({absu(site.md_of(RESEARCH_PATH))}).", ""]
+        out += ["## Earlier days", ""] + [f"- {mlink(d, shell.absu(md_of(day_path(d))))}" for d in older] + [""]
+    out += [f"More: [Podcasts]({shell.absu('/index.md')}), [Research]({shell.absu(md_of(RESEARCH_PATH))}).", ""]
     return doc(out)
 
 
-def llms_section(days: dict) -> list[str]:
+def llms_section(days: dict, shell: Shell) -> list[str]:
     last = max(days)
     d = days[last]
     return ["## Signals (start here for market questions)", "",
-            f"- [Signals today]({absu('/signals.md')}): {plural(len(d['signals']), 'signal')} for {last}, daily picks first, each with speaker, role, "
+            f"- [Signals today]({shell.absu('/signals.md')}): {plural(len(d['signals']), 'signal')} for {last}, daily picks first, each with speaker, role, "
             "origin (primary or recap), horizon in days and a link to the post or the moment",
-            f"- [index.json]({absu('/signals/index.json')}): every day, newest first, with its path, signal count and whether the day is complete",
-            f"- [/signals/YYYY-MM-DD.json]({absu(f'/signals/{last}.json')}): one day's full signal list, validated by [schema.json]({absu('/signals/schema.json')}). "
+            f"- [index.json]({shell.absu('/signals/index.json')}): every day, newest first, with its path, signal count and whether the day is complete",
+            f"- [/signals/YYYY-MM-DD.json]({shell.absu(f'/signals/{last}.json')}): one day's full signal list, validated by [schema.json]({shell.absu('/signals/schema.json')}). "
             "Each signal has a stable `id`, `ticker` (an @ ticker such as @MARKET is a market-wide view), `direction`, `stance` (±1 lean, ±2 strong), "
             "`origin`, `horizon_days`. Signals are what sources said, not advice",
             "- The same day file carries `tickers[]` (and `markets[]`): the day's X signals added up per ticker, one vote per speaker, with `label` "
             "(Strongly bearish, Bearish, Neutral, Bullish, Strongly bullish, or Mixed), `net`, `bull`/`bear`/`neutral` speaker counts, `agreement`, "
             "`dispersion`, `confidence` and a one-line `reason`. The Sentiment page shows it as its X column",
-            f"- [Research]({absu(site.md_of(RESEARCH_PATH))}): opinions and articles; posts are listed at {absu('/research/index.json')}", ""]
+            f"- [Research]({shell.absu(md_of(RESEARCH_PATH))}): opinions and articles; posts are listed at {shell.absu('/research/index.json')}", ""]
 
 
-def lead(days: dict, date: str) -> tuple[str, str]:
+def lead(days: dict, date: str, shell: Shell) -> tuple[str, str]:
     """The Signals view a /x/ page opens with: that date's Signals day as (HTML, Markdown), or ("", "") when it has none."""
     if date not in days:
         return "", ""
     order = sorted(days, reverse=True)
     return (day_body(days[date], order).replace("<h1>", '<h1 class="lead">', 1) + '<hr class="lead">',
-            day_md(days[date], order, False) + "\n---\n\n")
+            day_md(days[date], order, False, shell) + "\n---\n\n")
 
 
 PANEL_JS = """<script>(()=>{const d=document.getElementById('signals-panel');if(!d)return;const K='sigma-signals-panel';let v=null;
@@ -526,39 +540,39 @@ def panel(days: dict) -> str:
             f'<div class="ap-body"><p class="meta">{esc(human_date(d["date"], True))}</p>{warn}'
             f'<div class="cards">{rows}</div>{mline}'
             f'<p class="ap-more"><a href="/signals/">All of today\'s Signals</a> (X and podcasts) · <a href="/signals/{d["date"]}.json">JSON</a></p>'
-            f'<p class="meta">{esc(site.NOT_ADVICE)}</p></div></details>{PANEL_JS}{EMBED_JS}')
+            f'<p class="meta">{esc(NOT_ADVICE)}</p></div></details>{PANEL_JS}{EMBED_JS}')
 
 
-def build(published: Path, out: Path, emit, sm: list, newest: str) -> bool:
+def build(published: Path, out: Path, emit, sm: list, newest: str, shell: Shell) -> bool:
     """Write the Signals pages and files; return whether daily data exists."""
     days, _ = load(published)
     if not days:
         body = '<h1>Signals</h1><p>No signals are published yet.</p>'
         md = doc(["# Sigma: Signals", "", "No signals are published yet."])
-        emit("/signals/", page(f"Signals · {site.SITE}", body, "signals", md="/signals.md"), md)
-        index = {"schema_version": 1, "base_url": site.BASE_URL, "schema": absu("/signals/schema.json"),
+        emit("/signals/", shell.page(f"Signals · {shell.name}", body, "signals", md="/signals.md"), md)
+        index = {"schema_version": 1, "base_url": shell.base_url, "schema": shell.absu("/signals/schema.json"),
                  "about": "One file per day with every Signals signal. Newest first.", "days": []}
-        site.write(out / "signals" / "index.json", json.dumps(index, indent=1, ensure_ascii=False) + "\n")
+        write(out / "signals" / "index.json", json.dumps(index, indent=1, ensure_ascii=False) + "\n")
         if SCHEMA.exists():
-            site.write(out / "signals" / "schema.json", SCHEMA.read_text(encoding="utf-8"))
+            write(out / "signals" / "schema.json", SCHEMA.read_text(encoding="utf-8"))
             sm.append(("/signals/schema.json", newest))
         sm.append(("/signals/index.json", newest))
         return False
     order = sorted(days, reverse=True)
     for d in order:
-        emit(day_path(d), day_page(days[d], order, False), day_md(days[d], order, False), d)
-        site.write(out / "signals" / f"{d}.json", json.dumps(days[d], indent=1, ensure_ascii=False) + "\n")
+        emit(day_path(d), day_page(days[d], order, False, shell), day_md(days[d], order, False, shell), d)
+        write(out / "signals" / f"{d}.json", json.dumps(days[d], indent=1, ensure_ascii=False) + "\n")
         sm.append((f"/signals/{d}.json", d))
         if rest_rows(days[d], set(pick_tickers(days[d]))):  # the fragment the day page fetches, and its no-script page (not in the sitemap)
-            site.write(out / "signals" / d / "rest.html", rest_cards(days[d]) + "\n")
-            site.write(out / site.file_of(more_path(d)), more_page(days[d]))
-    emit("/signals/", day_page(days[order[0]], order, True), day_md(days[order[0]], order, True), order[0])
-    rows = [{"date": d, "path": f"/signals/{d}.json", "url": absu(f"/signals/{d}.json"), "page": absu(day_path(d)), "signals": len(days[d]["signals"]),
+            write(out / "signals" / d / "rest.html", rest_cards(days[d]) + "\n")
+            write(out / file_of(more_path(d)), more_page(days[d], shell))
+    emit("/signals/", day_page(days[order[0]], order, True, shell), day_md(days[order[0]], order, True, shell), order[0])
+    rows = [{"date": d, "path": f"/signals/{d}.json", "url": shell.absu(f"/signals/{d}.json"), "page": shell.absu(day_path(d)), "signals": len(days[d]["signals"]),
              "complete": bool(days[d].get("complete")), "generated_at": days[d].get("generated_at")} for d in order]
-    site.write(out / "signals" / "index.json", json.dumps({"schema_version": 1, "base_url": site.BASE_URL, "schema": absu("/signals/schema.json"),
+    write(out / "signals" / "index.json", json.dumps({"schema_version": 1, "base_url": shell.base_url, "schema": shell.absu("/signals/schema.json"),
                "about": "One file per day with every Signals signal. Newest first.", "days": rows}, indent=1, ensure_ascii=False) + "\n")
     sm.append(("/signals/index.json", order[0]))
     if SCHEMA.exists():
-        site.write(out / "signals" / "schema.json", SCHEMA.read_text(encoding="utf-8"))
+        write(out / "signals" / "schema.json", SCHEMA.read_text(encoding="utf-8"))
         sm.append(("/signals/schema.json", order[0]))
     return True

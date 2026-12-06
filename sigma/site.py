@@ -2,270 +2,56 @@
 from __future__ import annotations
 
 import argparse
-import html
 import json
 import os
 import re
 import shutil
-import unicodedata
+import tempfile
 from collections import Counter
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import quote, unquote
+from urllib.parse import quote
 
-from . import board, claimdedupe, creators, speakers as spk, stance
+from . import board, clock, creators, speakers as spk, stance
 from . import entities as ents
 from .creators import norm_show
-from .links import yt_id
 from .tickers import normalize as norm_ticker
-from . import signals_sentiment
+from . import signals_sentiment, signals_site
 from .publication_policy import MIN_SCORE
 from . import article, trading
 from . import research as public_research
 from .paths import data_root
 from .site_config import load as load_site_identity
+from .catalog import (LINK_FIELDS, build_episodes, claim_date, claim_ts, enrich, episode_path, evidence_of, is_private, load_runs,
+                      merge_same_episodes, person_path, person_slug, public_tickers, slug, social_listed, ticker_path, ts_link,
+                      uniq_claims)
+from .markup import MONTHS, doc, esc, file_of, fmt_ts, human_date, md_of, ml, mlink, mt, plural, safe_url, write
 
 ROOT = Path(__file__).resolve().parent.parent
-NOT_ADVICE = "What the sources lean toward, not investment advice."
 X_PROFILE = ""
 X_LOGO = ('<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path fill="currentColor" d="M18.244 2.25h3.308l-7.227 8.26 8.502 '
           '11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>')
 MAKER = ""
-BASE_URL = "https://example.invalid"
+BASE_URL = ""
 SITE = "Sigma"
 PICKS_LABEL = "User picks"
 OPERATOR = ""
 ANALYTICS_ON = False
-TOKENS = ROOT / "web" / "tokens.css"  # the shared visual base (see web/WEB_DESIGN.md); the build puts it in front of CSS in style.css
+WEB = ROOT / "web"
+TOKENS = WEB / "tokens.css"  # the shared visual base (see web/WEB_DESIGN.md); the build puts it in front of site.css in style.css
+STYLE = WEB / "site.css"
 ASSETS = ROOT / "site-assets"  # favicon.svg, favicon.ico, apple-touch-icon.png, icon-192.png: copied to the site root
 ICONS = ('<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48">'
          '<link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#080a11">')
-CREATORS_FILE = data_root() / "creators.json"
-SOURCES_FILE = data_root() / "sources.yaml"
-ENTITIES_FILE = data_root() / "entities.json"
+
+
+def script(name: str) -> str:
+    """An inline script whose code is web/js/<name>; the file's final newline is not part of it."""
+    return "<script>" + (WEB / "js" / name).read_text(encoding="utf-8").removesuffix("\n") + "</script>"
+
+
 FONTS = ("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600"
          "&family=Unbounded:wght@500;600&display=swap")
-MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
-
-CSS = """\
-/* Sigma: a signal board. Colors, fonts, type, spacing, radii and line weights come from web/tokens.css (prepended at build);
-   this file is Sigma's own layout and components, and the lens and platform hues that only Sigma uses. */
-:root{--signals:light-dark(#b7740c,#f2b84b);--on-signals:light-dark(#fff,#1a1204);--yt:light-dark(#d4102b,#ff5a6e);--ap:light-dark(#8f3fd1,#c58cf5);--sp:light-dark(#12843c,#3ddc84)}
-@supports not (color:light-dark(#000,#fff)){:root{--signals:#b7740c;--on-signals:#fff;--yt:#d4102b;--ap:#8f3fd1;--sp:#12843c}@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--signals:#f2b84b;--on-signals:#1a1204;--yt:#ff5a6e;--ap:#c58cf5;--sp:#3ddc84}}:root[data-theme="dark"]{--signals:#f2b84b;--on-signals:#1a1204;--yt:#ff5a6e;--ap:#c58cf5;--sp:#3ddc84}}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-html{-webkit-text-size-adjust:100%;background:var(--base)}
-body{position:relative;isolation:isolate;margin:0;background:var(--base);color:var(--text);font:16px/1.6 var(--font-sans);overflow-x:hidden}
-body::before{content:"";position:absolute;inset:0 0 auto;height:640px;z-index:-1;pointer-events:none;
-background:radial-gradient(720px 260px at 50% -40px,var(--glow),transparent),radial-gradient(var(--grid) 1.2px,transparent 1.7px) 0 0/24px 24px;
--webkit-mask-image:linear-gradient(#000 30%,transparent);mask-image:linear-gradient(#000 30%,transparent)}
-.wrap{max-width:760px;margin:0 auto;padding:0 20px}
-header.site{padding:22px 0 0;border-top:var(--line-2) solid transparent;border-image:linear-gradient(90deg,var(--accent),transparent 55%) 1}
-header.site .wrap{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4)}
-.id{display:flex;align-items:baseline;gap:var(--space-3)}
-.maker{display:inline-flex;align-items:center;gap:5px;font:500 11.5px var(--font-mono);letter-spacing:.04em;color:var(--text-muted);text-decoration:none}
-.maker svg{width:11px;height:11px;display:block}
-.maker:hover{color:var(--accent)}
-.brand{display:inline-flex;align-items:center;gap:11px;font:600 1.3rem/1 var(--font-display);letter-spacing:-.01em;color:var(--text);text-decoration:none}
-.brand::before{content:"";width:24px;height:24px;background:url("__MARK__") center/contain no-repeat}
-.bar{display:flex;align-items:center;gap:18px}
-nav{display:flex;flex-wrap:wrap;gap:6px 14px}
-nav a{font:500 var(--text-caption) var(--font-mono);color:var(--text-muted);text-decoration:none;letter-spacing:.06em;text-transform:uppercase}
-nav a:hover,nav a[aria-current]{color:var(--accent)}
-@media(max-width:600px){header.site .wrap{flex-wrap:wrap;gap:var(--space-4)}.bar{width:100%;justify-content:space-between;gap:var(--space-3)}nav{flex-wrap:nowrap;gap:var(--space-4)}}
-.theme-switch{position:relative;display:inline-flex}
-.theme-switch summary{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;color:var(--text-muted);border:var(--line-1) solid var(--border);border-radius:var(--radius-md);cursor:pointer;list-style:none}
-.theme-switch summary::-webkit-details-marker{display:none}
-.theme-switch summary svg{width:16px;height:16px;display:block}
-.theme-switch summary:hover,.theme-switch[open] summary{color:var(--accent)}
-.theme-switch summary:focus-visible{outline:var(--line-2) solid var(--accent);outline-offset:2px}
-.theme-switch-popover{position:absolute;top:calc(100% + 8px);right:0;z-index:30;min-width:148px;margin:0;padding:var(--space-1);background:var(--surface-2);border:var(--line-1) solid var(--border);border-radius:var(--radius-md);box-shadow:0 8px 24px rgb(0 0 0/.18)}
-.theme-switch-popover button{display:flex;align-items:center;gap:var(--space-3);width:100%;min-height:40px;padding:0 var(--space-3);color:var(--text-muted);background:none;border:0;border-radius:var(--radius-md);font:500 var(--text-caption) var(--font-mono);text-align:left;cursor:pointer}
-.theme-switch-popover button svg{width:16px;height:16px}
-.theme-switch-popover button:hover{background:var(--surface-3);color:var(--text)}
-.theme-switch-popover button[aria-pressed=true]{color:var(--text);font-weight:600}
-.theme-switch-popover button[aria-pressed=true] svg{color:var(--accent)}
-main{padding:56px 0 80px}
-h1{font:500 var(--text-title)/1.2 var(--font-display);letter-spacing:-.01em;margin:0 0 .6em;text-wrap:balance}
-h2{display:flex;align-items:center;gap:var(--space-3);font:500 var(--text-caption) var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-muted);margin:3.4em 0 1.1em}
-h2::before{content:"";width:6px;height:6px;background:var(--accent);flex:none}
-h2::after{content:"";flex:1;height:1px;background:var(--border)}
-p{margin:.6em 0}
-a{color:inherit;text-decoration-color:var(--border);text-underline-offset:4px;text-decoration-thickness:1px}
-a:hover{color:var(--accent);text-decoration-color:var(--accent)}
-a:focus-visible,button:focus-visible{outline:var(--line-2) solid var(--accent);outline-offset:3px;border-radius:var(--radius-xs)}
-.date{font:500 var(--text-caption) var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:0 0 .6em}
-.entry{display:grid;grid-template-columns:2.6rem 1fr;padding:28px 0;border-top:var(--line-1) solid var(--border)}
-.n{font:500 var(--text-caption)/2.6 var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
-.entry h3{font:600 var(--text-heading)/1.28 var(--font-sans);letter-spacing:-.02em;margin:0;text-wrap:balance}
-.entry h3 a{text-decoration:none}
-.meta{font:400 var(--text-detail) var(--font-mono);color:var(--text-muted);margin:.5em 0 0}
-.listen{display:inline-flex;flex-wrap:wrap;gap:0;margin-left:6px;vertical-align:middle}
-.lk{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin:-8px 0;color:var(--brand);border-radius:var(--radius-md);opacity:.85}
-.lk svg{width:20px;height:20px;fill:currentColor;display:block}
-.lk .cut{fill:none;stroke:var(--base);stroke-width:1.9;stroke-linecap:round}
-.lk .ln{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
-.lk:hover,.lk:focus-visible{opacity:1;background:var(--surface-2)}
-.lk.tx{--brand:var(--text-muted);width:auto;gap:4px;padding:0 6px;white-space:nowrap}.lk.yt{--brand:var(--yt)}.lk.ap{--brand:var(--ap)}.lk.sp{--brand:var(--sp)}
-.take{color:var(--text-muted);margin:.8em 0 0;font-size:.98rem;max-width:62ch}
-.claims{list-style:none;padding:0;margin:1.1em 0 0}
-.claims li{padding:.6em 0 .6em 14px;border-left:var(--line-1) solid var(--border)}
-.claims p{margin:0}
-.by{font:400 var(--text-detail) var(--font-mono);color:var(--text-muted);margin-top:.25em;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center}
-.by b{font-weight:500;color:var(--text)}
-.ts{font-variant-numeric:tabular-nums;color:var(--accent);text-decoration:none;font-weight:500}
-a.ts::before{content:"\\25B8\\00a0"}
-a.ts:hover{text-decoration:underline}
-.xtabs{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1) var(--space-5);margin:0 0 var(--space-6);font:500 var(--text-caption) var(--font-mono);letter-spacing:.09em;text-transform:uppercase}
-.xtabs a{padding:var(--space-2) 0 6px;border-bottom:var(--line-2) solid transparent;color:var(--text-muted);text-decoration:none}
-.xtabs a:hover{color:var(--accent)}.xtabs a[aria-current]{color:var(--text);border-bottom-color:var(--accent)}
-.mark.x{background:var(--text);color:var(--base)}.mark.x svg{width:11px;height:11px}
-.lensname,h2.lensname{display:flex;align-items:center;margin:var(--space-8) 0 0;font:500 var(--text-caption) var(--font-mono);letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted)}
-.lensname::before,.lensname::after,.day-title::before,.day-title::after{display:none}
-.lensname .mark{margin-right:var(--space-2)}
-.blurb{list-style:none;margin:var(--space-2) 0 0;padding:0}
-.blurb li{padding:var(--space-3) 0;border-top:var(--line-1) solid var(--border);font-size:var(--text-section);line-height:1.55}
-.cite{display:inline-block;min-width:24px;margin-left:var(--space-1);padding:0 5px;text-align:center;font:500 var(--text-caption)/1.7 var(--font-mono);color:var(--accent);
-border:var(--line-1) solid var(--border);border-radius:var(--radius-xs);text-decoration:none;vertical-align:1px}
-.cite:hover{border-color:var(--accent);background:var(--accent-soft)}
-.note{margin-top:var(--space-6)}
-.theme{margin-top:var(--space-6);scroll-margin-top:var(--space-4)}
-.thead{display:flex;align-items:flex-start;gap:var(--space-3)}
-.thead h3,.thead h4{flex:1;margin:0 0 var(--space-2);font:600 var(--text-heading)/1.3 var(--font-sans);letter-spacing:-.015em;text-wrap:balance}
-.done{flex:none;width:32px;height:32px;border:var(--line-1) solid var(--border);border-radius:50%;background:none;color:var(--text-muted);cursor:pointer;font-size:15px}
-.done:hover{border-color:var(--accent);color:var(--accent)}.done[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--base)}
-.theme.read p.blurb,.theme.read .tposts{display:none}.theme.read .thead h3,.theme.read .thead h4{color:var(--text-muted)}
-.tposts>summary{cursor:pointer;color:var(--accent);font:500 var(--text-caption) var(--font-mono);padding:var(--space-1) 0;list-style:none}
-.tposts>summary::before{content:"▸ "}.tposts[open]>summary::before{content:"▾ "}.tposts>summary::-webkit-details-marker{display:none}
-p.blurb{margin:0 0 var(--space-2);font-size:var(--text-section);line-height:1.6;max-width:68ch}
-.posts{list-style:none;padding:0;margin:0}
-.more .post{grid-template-columns:1fr}
-.post{display:grid;grid-template-columns:2.6rem 1fr;padding:var(--space-6) 0;border-top:var(--line-1) solid var(--border);scroll-margin-top:var(--space-4)}
-.post:target{box-shadow:inset var(--line-2) 0 0 var(--accent);background:linear-gradient(90deg,var(--accent-soft),transparent 60%)}
-.day{padding:var(--space-6) 0 var(--space-3);border-top:var(--line-1) solid var(--border)}
-.day .date{margin:0}
-h2.day-title{display:block;margin:var(--space-1) 0 0;font:600 var(--text-heading)/1.28 var(--font-sans);letter-spacing:-.02em;text-transform:none;color:var(--text);text-wrap:balance}
-h2.day-title a{text-decoration:none}
-.day .lensname{margin-top:var(--space-4)}
-.archive{list-style:none;padding:0;margin:0}
-.archive li{display:grid;grid-template-columns:12rem 1fr;gap:var(--space-4);padding:var(--space-3) 0;border-top:var(--line-1) solid var(--border)}
-.archive a{text-decoration:none}.archive .d{font:400 var(--text-detail) var(--font-mono);color:var(--text-muted)}
-.archive a:hover{color:var(--accent)}
-.chip{font:500 11.5px/1.7 var(--font-mono);letter-spacing:.04em;padding:0 7px;border:var(--line-1) solid var(--border);border-radius:var(--radius-xs);
-color:var(--text);text-decoration:none;background:var(--surface-2)}
-a.chip:hover{border-color:var(--accent);color:var(--accent)}
-.lede{font:400 var(--text-lede)/1.5 var(--font-sans);color:var(--text-muted);margin:0 0 .4em;max-width:60ch}
-.theme{padding:30px 0;border-top:var(--line-1) solid var(--border)}
-.theme h3{font:600 var(--text-heading)/1.28 var(--font-sans);letter-spacing:-.02em;margin:0;text-wrap:balance}
-.stance{font:500 11.5px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
-.read{border-left:var(--line-2) solid var(--accent);padding-left:14px;margin:.8em 0}
-.cites{list-style:none;padding:0;margin:.9em 0 0;font:400 var(--text-detail) var(--font-mono)}
-.cites li{padding:2px 0}
-.cites a{color:var(--text-muted)}
-.cites a:hover{color:var(--accent)}
-.more{margin-top:1.6em;font:500 var(--text-detail) var(--font-mono);letter-spacing:.04em}
-.more a{color:var(--accent);text-decoration:none}
-.more a:hover{text-decoration:underline}
-.issues{list-style:none;padding:0;margin:0}
-.issues li{padding:13px 0;border-top:var(--line-1) solid var(--border);font-size:1.05rem}
-.issues li:first-child{border-top:0;padding-top:0}
-.issues a{text-decoration:none}
-.tickers{display:flex;flex-wrap:wrap;gap:var(--space-2);padding:0;list-style:none}
-.tickers .chip{font-size:var(--text-detail);padding:2px 10px}
-.tickers .ct{font:400 var(--text-micro) var(--font-mono);color:var(--text-muted);margin-left:5px}
-.top-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3) var(--space-5)}
-.top-head h2{margin:0}
-.top-head h2::after{display:none}
-.windows{display:flex;gap:0;border:var(--line-1) solid var(--border);border-radius:var(--radius-md);overflow:hidden}
-.windows button{font:500 var(--text-caption) var(--font-mono);letter-spacing:.04em;color:var(--text-muted);background:none;border:0;border-right:var(--line-1) solid var(--border);
-min-height:34px;padding:6px 13px;cursor:pointer}
-.windows button:last-child{border-right:0}
-.windows button:hover{color:var(--accent)}
-.windows button[aria-pressed=true]{color:var(--text-on-accent);background:var(--accent)}
-.top{list-style:none;padding:0;margin:1.6em 0 0}
-.top .entry{padding:24px 0;grid-template-columns:1fr}
-.meter{position:relative;display:inline-block;vertical-align:middle;margin-right:10px;width:50px;height:10px;background:repeating-linear-gradient(90deg,var(--border) 0 3px,transparent 3px 5px)}
-.meter::after{content:"";position:absolute;inset:0;width:calc(var(--n) * 10%);background:repeating-linear-gradient(90deg,var(--accent) 0 3px,transparent 3px 5px)}
-.top-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
-.fresh{margin:var(--space-3) 0 0;font:500 var(--text-small)/1.4 var(--font-mono)}
-.fresh::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--accent)}
-.fresh .meta{margin-left:.35em}
-.top .entry[data-new]{border-left:3px solid var(--accent);padding-left:14px;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 7%,transparent),transparent 70%)}
-.top .entry.hit{outline:2px solid var(--accent);outline-offset:4px}
-.top.js .entry.fold{cursor:pointer}.top.js .entry.fold .epb,.top.js .entry.fold .eps{cursor:auto}.top.js .entry.fold a{cursor:pointer}
-.entry.fold h3{position:relative;padding-right:2em}
-.epc-t{position:absolute;right:0;top:50%;display:none;width:1.6em;height:1.6em;transform:translateY(-50%);padding:0;border:0;background:none;color:inherit;cursor:pointer}
-.top.js .entry.fold .epc-t{display:inline-flex;align-items:center;justify-content:center}
-.epc-t::after{content:"";width:.5em;height:.5em;border:solid var(--text-muted);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s}
-.epc-t[aria-expanded=true]::after{transform:rotate(45deg)}
-.epc-t:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
-.copy-llm{display:inline-flex;align-items:center;min-height:36px;margin:.9em 0 0;padding:0 12px;color:var(--text);background:var(--surface-2);border:var(--line-1) solid var(--border);border-radius:var(--radius-md);font:500 var(--text-caption) var(--font-mono);cursor:pointer}.copy-llm:hover{color:var(--accent);border-color:var(--accent)}.copy-status{display:inline;margin-left:10px;color:var(--text-muted);font:400 var(--text-detail) var(--font-mono)}
-.episode-image-link{display:block;margin:0 0 14px}.episode-image{display:block;max-width:160px;height:90px;object-fit:cover;border-radius:6px}.episode-head{display:grid;grid-template-columns:160px minmax(0,1fr);gap:16px;align-items:start}.episode-head .episode-image-link{margin:0}.episode-head.show-identity{grid-template-columns:90px minmax(0,1fr)}.show-identity .episode-image{width:90px;height:90px;object-fit:contain}.episode-image-link.hero{max-width:640px}.hero .episode-image{width:100%;max-width:100%;height:auto;aspect-ratio:16/9}@media(max-width:600px){.episode-head{grid-template-columns:96px minmax(0,1fr);gap:12px}.episode-head .episode-image{width:96px;height:54px}.episode-head.show-identity{grid-template-columns:64px minmax(0,1fr)}.show-identity .episode-image{width:64px;height:64px}}.key-insights,.dense-summary,.episode-references{clear:both;margin-top:1.8em}.key-insights li,.episode-references li{margin-bottom:1.5em}.dense-summary>section{margin:1.8em 0}.dense-summary h3 .ts{white-space:nowrap;font:500 var(--text-small)/1.4 var(--font-mono)}.epb{clear:both;margin-top:.2em}.epb .claims{margin-top:.6em}.epb .meta{margin-top:.8em}
-.eps{margin-top:.6em}.eps:empty{margin:0}
-.eps.busy::before{content:"";display:inline-block;width:.9em;height:.9em;margin-right:.5em;vertical-align:-.12em;border:2px solid var(--border);border-top-color:var(--text-muted);border-radius:50%;animation:epspin .8s linear infinite}
-@keyframes epspin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.eps.busy::before{animation:none}}
-.new{font:500 10.5px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent);border:var(--line-1) solid var(--accent);border-radius:var(--radius-xs);padding:0 5px;margin-right:8px}
-.mark{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:20px;margin-right:7px;vertical-align:middle;
-font:700 var(--text-micro)/1 var(--font-mono);letter-spacing:.03em;color:var(--text-on-accent);background:var(--accent);border-radius:var(--radius-sm);cursor:default}
-.mark.signals{background:var(--signals);color:var(--on-signals);font:700 14px/1 var(--font-sans)}
-.mark.social{background:#e00;color:#fff}
-.mark svg{width:14px;height:14px;display:block}
-.claims.influencer li{border-left-style:dashed;border-left-color:var(--border-strong)}
-[data-tip]{position:relative}
-[data-tip]::before{content:attr(data-tip);display:none;position:absolute;left:0;bottom:calc(100% + 8px);z-index:20;width:max-content;max-width:min(260px,80vw);padding:7px 10px;
-font:400 var(--text-caption)/1.45 var(--font-sans);letter-spacing:0;text-transform:none;white-space:normal;text-align:left;color:var(--base);background:var(--text);border-radius:var(--radius-md);pointer-events:none;
-animation:tip .12s ease-out}
-[data-tip]:hover::before,[data-tip]:focus-visible::before{display:block}
-@keyframes tip{from{opacity:0;transform:translateY(3px)}}
-.lensbar{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:14px 0 0}
-.lensbar button{--c:var(--accent);display:inline-flex;align-items:center;gap:var(--space-2);min-height:34px;font:500 var(--text-caption) var(--font-mono);letter-spacing:.06em;color:var(--text-muted);
-background:none;border:var(--line-1) solid var(--border);border-radius:var(--radius-md);padding:4px 12px 4px 6px;cursor:pointer}
-.lensbar button:first-child{padding-left:11px}
-.lensbar button .mark{margin:0;pointer-events:none}
-.lensbar [data-lens=signals]{--c:var(--signals)}
-.lensbar button:hover{color:var(--text);border-color:var(--c)}
-.lensbar button[aria-pressed=true]{color:var(--text);border-color:var(--c);background:var(--surface-2);box-shadow:inset 0 -2px 0 var(--c)}
-.lens-off,.topic-off{display:none!important}
-.seg{display:flex;flex-wrap:nowrap;gap:var(--space-1);margin:0 0 var(--space-5)}
-.seg a,.seg button{--c:var(--bucket-valuation);display:inline-flex;align-items:center;gap:6px;min-height:28px;font:500 var(--text-micro) var(--font-mono);letter-spacing:.06em;color:var(--text-muted);
-background:none;border:var(--line-1) solid var(--border);border-radius:var(--radius-md);padding:2px 9px;text-decoration:none;cursor:pointer}
-.seg a{padding-left:5px}
-.seg a:hover,.seg button:hover{color:var(--text);border-color:var(--c)}
-.seg a[aria-current],.seg button[aria-pressed=true]{color:var(--text);border-color:var(--c);background:var(--surface-2)}
-.seg .mark{margin:0;width:22px;height:16px;pointer-events:none}.seg .mark svg{width:11px;height:11px}
-.seg.sort{margin:var(--space-3) 0 0}.seg.sort button{--c:var(--accent)}
-.embed .open{font:500 12.5px var(--font-mono);color:var(--accent);text-decoration:none}
-.embed{max-width:550px;min-height:2.4em;margin-top:.9em}
-.facets{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:14px 0 0}
-.facets select,.facets input{font:400 var(--text-detail) var(--font-mono);color:var(--text);background:var(--surface-2);border:var(--line-1) solid var(--border);border-radius:var(--radius-md);padding:6px 9px;max-width:100%}
-.facets input{flex:1 1 100%;font-size:15px;padding:10px 12px}
-.facets select{flex:1 1 150px;min-width:0}
-.topics{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0;padding:0;list-style:none}
-.topics button{font:500 var(--text-caption) var(--font-mono);letter-spacing:.04em;color:var(--text-muted);background:var(--surface-2);border:var(--line-1) solid var(--border);border-radius:var(--radius-xs);padding:2px 9px;cursor:pointer}
-.topics button:hover{color:var(--accent);border-color:var(--accent)}
-.topics button[aria-pressed=true]{color:var(--text-on-accent);background:var(--accent);border-color:var(--accent)}
-.topics .grp{font:500 var(--text-micro) var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-muted);align-self:center;margin:0 2px 0 0}
-.cos{display:inline-flex;flex-wrap:wrap;gap:var(--space-1);margin-left:8px;vertical-align:middle}
-.why{font:400 11.5px var(--font-mono);color:var(--text-muted)}
-.more-btn{font:500 var(--text-detail) var(--font-mono);color:var(--accent);background:none;border:var(--line-1) solid var(--border);border-radius:var(--radius-md);padding:8px 14px;cursor:pointer;margin-top:1.4em}
-footer{border-top:var(--line-1) solid var(--border);padding:26px 0 40px;color:var(--text-muted);font:400 var(--text-caption) var(--font-mono);letter-spacing:.03em}
-footer a{color:var(--text-muted)}
-footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px var(--space-5)}
-footer .upd{flex:1 0 100%;margin:0;font-size:var(--text-micro);letter-spacing:.04em}
-@media (max-width:480px){h1{font-size:1.4rem}.wrap{padding:0 16px}header.site .wrap{flex-wrap:wrap;row-gap:var(--space-3);position:relative}.bar{display:contents}.id{width:100%}.theme-switch{position:absolute;top:0;right:16px}nav{order:3;flex:1 1 auto;gap:6px 10px}nav a{font-size:var(--text-micro);letter-spacing:.03em}.menu{order:4;position:static}.menu ul{left:16px;right:16px;top:calc(100% + 8px)}.entry{grid-template-columns:1.9rem 1fr;padding:24px 0}.post{grid-template-columns:1.9rem 1fr}.archive li{grid-template-columns:1fr;gap:0}
-.entry h3,.theme h3{font-size:1.2rem}.lede{font-size:1.08rem}main{padding-top:40px}.listen{display:flex;margin:4px 0 0 -7px}}
-"""
-
-
-def esc(v) -> str:
-    return html.escape("" if v is None else str(v), quote=True)
-
-
-def safe_url(u) -> str:
-    u = str(u or "").strip()
-    return u if re.match(r"^https?://", u, re.I) else ""
 
 
 def ext_link(u, text: str, cls: str = "") -> str:
@@ -276,37 +62,14 @@ def ext_link(u, text: str, cls: str = "") -> str:
     return f'<a{c} href="{esc(u)}" rel="noopener noreferrer">{esc(text)}</a>'
 
 
-def fmt_ts(sec) -> str:
-    if not isinstance(sec, int) or sec < 0:
-        return ""
-    h, r = divmod(sec, 3600)
-    m, s = divmod(r, 60)
-    return f"{h}:{m:02d}:{s:02d}" if h else f"{m}:{s:02d}"
-
-
-def slug(sym: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]", "_", sym)
-
-
-def is_private(t: str) -> bool:
-    return t.startswith("private:")
-
-
-def human_date(iso: str, weekday: bool = False) -> str:
-    try:
-        d = date.fromisoformat(str(iso)[:10])
-    except ValueError:
-        return str(iso or "")
-    out = f"{MONTHS[d.month - 1]} {d.day}, {d.year}"
-    return f"{DAYS[d.weekday()]}, {out}" if weekday else out
-
-
 def issue_title(r: dict) -> str:
-    if r["kind"] == "special":
+    if r["title"]:
         return r["title"]
     if r["kind"] == "weekly":
         return f"Week of {human_date(r['date'])}"
-    return human_date(r["date"], weekday=True)
+    if r["kind"] == "scan":
+        return f"Scan from {human_date(r['date'])}"
+    return human_date(r["date"], weekday=r["kind"] == "daily")
 
 
 THEME_BOOT = "try{var t=localStorage.getItem('sigma-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}"
@@ -319,10 +82,7 @@ MODE_BUTTON = ('<details class="theme-switch"><summary aria-label="Theme" title=
                f'<button type="button" data-theme-choice="system" aria-pressed="true" aria-label="System theme">{_ICON}<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>System</span></button>'
                f'<button type="button" data-theme-choice="light" aria-pressed="false" aria-label="Light theme">{_ICON}<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg><span>Light</span></button>'
                f'<button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="Dark theme">{_ICON}<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg><span>Dark</span></button></div></details>'
-               "<script>(()=>{const r=document.documentElement,d=document.querySelector('.theme-switch'),bs=d.querySelectorAll('[data-theme-choice]'),icons=d.querySelectorAll('[data-theme-icon]');"
-               "const set=m=>{m==='system'?r.removeAttribute('data-theme'):r.dataset.theme=m;bs.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeChoice===m)));icons.forEach(i=>i.hidden=i.dataset.themeIcon!==m)};"
-               "let m='system';try{m=localStorage.getItem('sigma-theme')}catch(e){}set(m==='light'||m==='dark'?m:'system');"
-               "bs.forEach(b=>b.addEventListener('click',()=>{const m=b.dataset.themeChoice;set(m);try{m==='system'?localStorage.removeItem('sigma-theme'):localStorage.setItem('sigma-theme',m)}catch(e){}d.removeAttribute('open')}))})()</script>")
+               + script("theme-switch.js"))
 
 
 # Display names and routes of the sections. /tickers/ is the ticker board; /tags/ lists every ticker, person and company.
@@ -335,7 +95,6 @@ TAGS_NAME, TAGS_PATH = "Tags", "/tags/"
 OLD_BOARD_PATHS = ("/board/", "/tickers/")  # the board's earlier routes: now redirects (noindex) to SENTIMENT_PATH
 NAV_PRIMARY = (("/", "Podcasts & video", "podcasts"), ("/x/", X_NAME, "social"), (SENTIMENT_PATH, SENTIMENT_NAME, "sentiment"), ("/research/", "Research", "research"))
 
-DAILY_RUNS: set[str] = set()  # names of the daily issues, set by build(): a claim never links one as an issue page (see run_redirect)
 SITE_YEAR = 0  # the year of the newest data; set by build(). A date in that year is shown without it.
 
 
@@ -345,7 +104,7 @@ def updated_text(v: str) -> str:
     if len(v) > 10:
         try:
             dt = datetime.fromisoformat(v.replace("Z", "+00:00"))
-            dt = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(board.pacific_tz())
+            dt = (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(clock.PACIFIC)
             yr = "" if dt.year == SITE_YEAR else f", {dt.year}"
             return f"Updated {MONTHS[dt.month - 1]} {dt.day}{yr}, {dt.hour % 12 or 12}:{dt.minute:02d} {'AM' if dt.hour < 12 else 'PM'} PT"
         except ValueError:
@@ -398,133 +157,8 @@ def page(title: str, body: str, depth_nav: str = "", desc: str = "", md: str = "
             f'<span>{operated}{x_link}<a href="{NOTICE_PATH}">Notice</a> · <a href="/llms.txt">llms.txt</a></span></div></footer></body></html>\n')
 
 
-# ---------------------------------------------------------------- loading
-
-def read_json(p: Path, default=None):
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return default
-
-
-def read_jsonl(p: Path) -> list[dict]:
-    rows = []
-    try:
-        for line in p.read_text(encoding="utf-8").split("\n"):
-            if line.strip():
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(r, dict):
-                    rows.append(r)
-    except OSError:
-        pass
-    return rows
-
-
-LINK_FIELDS = ("youtube_url", "apple_url", "spotify_url", "spotify_kind")
-
-
-def link_fields(meta: dict, claims: list[dict] | None = None) -> dict:
-    """Listen links of an episode: episodes.json first, a YouTube link carried by its claims as the fallback."""
-    out = {k: meta.get(k) for k in LINK_FIELDS if meta.get(k)}
-    if not out.get("youtube_url"):
-        out["youtube_url"] = next((c["youtube_url"] for c in claims or [] if c.get("youtube_url")), None)
-    return {k: v for k, v in out.items() if v}
-
-
-def load_themes(d: Path) -> dict | None:
-    """published/<run>/themes.json (the resolved file themes.py writes), or None when absent or unusable."""
-    t = read_json(d / "themes.json")
-    items = [x for x in t.get("themes") or [] if isinstance(x, dict) and x.get("title")] if isinstance(t, dict) else []
-    return {**t, "themes": items} if items else None
-
-
-def scored_here(e: dict, run: str) -> bool:
-    """A score this run made, not one it reused (scored_in names another run): a reused score is shown with the run that made it."""
-    return e.get("scored_in") in (None, run)
-
-
-def run_date(name: str, ranked: dict | None, report: dict | None) -> str:
-    """The date a run is filed and ordered under: a weekly or special issue's week_of, else the report's date, else the name's."""
-    listed = (ranked or {}).get("title") or (ranked or {}).get("episodes")
-    return ((ranked or {}).get("week_of") if listed else None) or (report or {}).get("date") or (re.match(r"\d{4}-\d{2}-\d{2}", name) or [""])[0]
-
-
-def load_run(d: Path) -> dict | None:
-    name = d.name
-    ranked = read_json(d / "ranked.json")
-    report = read_json(d / "report.json")
-    scores = read_json(d / "scores.json")  # a daily run: every episode it scored, not only the picks
-    if not isinstance(ranked, dict):
-        ranked = None
-    if not isinstance(report, dict):
-        report = None
-    meta = {m.get("episode_id"): m for m in (read_json(d / "episodes.json", []) or []) if isinstance(m, dict)}
-    # Influencer episodes (creators who pick stocks) are scored apart, in scores-influencer.json. Everything about them is
-    # split off here, so no interview ranking, show, company, person or count below can see one.
-    iscores = read_json(d / "scores-influencer.json")
-    iep = [e for e in (iscores.get("episodes") if isinstance(iscores, dict) else None) or [] if isinstance(e, dict) and e.get("episode_id")]
-    iids = {e["episode_id"] for e in iep} | {k for k, m in meta.items() if m.get("style") == "influencer"}
-    imeta = {k: v for k, v in meta.items() if k in iids}
-    meta = {k: v for k, v in meta.items() if k not in iids}
-    claims = [c for c in read_jsonl(d / "claims.jsonl") if c.get("episode_id") not in iids]
-    if not (ranked or report or claims or iep):
-        return None
-    title = (ranked or {}).get("title")  # a one-off issue: a chosen set of episodes, titled instead of dated
-    weekly = bool((ranked or {}).get("episodes"))
-    kind = "special" if title else "weekly" if weekly else "daily"
-    date_ = run_date(name, ranked, report)
-    by_ep: dict[str, list[dict]] = {}
-    for c in claims:
-        by_ep.setdefault(c.get("episode_id", ""), []).append(c)
-    eps = []
-    if ranked:
-        for i, e in enumerate(ranked.get("episodes") or [], 1):
-            eid = e.get("episode_id", "")
-            cl = by_ep.get(eid) or [{"speaker": c.get("speaker"), "timestamp": c.get("timestamp"), "text": c.get("claim"),
-                                      "tickers": c.get("ticker") or [], "novelty": c.get("novelty"),
-                                      "verifiable": c.get("verifiable"), "link": ""} for c in e.get("claims") or []]
-            m = meta.get(eid, {})
-            eps.append({"id": eid, "rank": e.get("rank") or i, "score": e.get("score"), "title": e.get("title"),
-                        "show": e.get("source") or m.get("source"), "published": e.get("published"),
-                        "reason": None, "url": e.get("url"), "claims": cl, **link_fields(m, cl),
-                        "transcript_url": (by_ep.get(eid) or [{}])[0].get("transcript_url") or e.get("transcript_url")})
-    else:
-        titles = {e.get("episode_id"): e for e in (report or {}).get("essential") or []}
-        order = [e.get("episode_id") for e in (report or {}).get("episodes") or []] or list(by_ep)
-        for i, eid in enumerate(order, 1):
-            cl = by_ep.get(eid, [])
-            first = cl[0] if cl else {}
-            m = meta.get(eid, {})
-            rep = next((e for e in (report or {}).get("episodes") or [] if e.get("episode_id") == eid), {})
-            eps.append({"id": eid, "rank": i, "score": first.get("score"),
-                        "title": first.get("title") or m.get("title") or rep.get("headline"),
-                        "show": first.get("show") or m.get("show") or m.get("source") or titles.get(eid, {}).get("show"),
-                        "published": first.get("published") or m.get("published"),
-                        "reason": rep.get("headline") if first.get("title") else None,
-                        "url": first.get("url") or rep.get("url") or m.get("url"), "claims": cl, **link_fields(m, cl),
-                        "transcript_url": first.get("transcript_url") or rep.get("transcript_url")})
-    scored = [e for e in ((ranked or (scores if isinstance(scores, dict) else None) or {}).get("episodes") or [])
-              if isinstance(e, dict) and isinstance(e.get("score"), int) and scored_here(e, name)]
-    own = [e for e in iep if scored_here(e, name)]
-    influencer = {"name": name, "meta": imeta, "rubric": iscores.get("rubric") or 1 if isinstance(iscores, dict) else 1,
-                  "scored": [e for e in own if isinstance(e.get("score"), int)],
-                  "claims": [{"episode_id": e["episode_id"], "title": e.get("title"), "show": e.get("source"), "published": e.get("published"),
-                              "url": e.get("url"), "run": name, "speaker": c.get("speaker"), "timestamp": c.get("timestamp"),
-                              "text": c.get("claim"), "tickers": [t for t in c.get("ticker") or [] if isinstance(t, str) and t],
-                              "novelty": c.get("novelty"), "verifiable": c.get("verifiable"), "link": ""}
-                             for e in own for c in e.get("claims") or [] if isinstance(c, dict) and c.get("claim")]}
-    return {"name": name, "kind": kind, "title": title, "date": date_, "episodes": eps, "claims": claims, "dir": d, "meta": meta,
-            "influencer": influencer, "themes": load_themes(d) if ranked else None, "scored": scored,
-            "rubric": (ranked or (scores if isinstance(scores, dict) else None) or {}).get("rubric") or 1}
-
-
-def load_runs(published: Path) -> list[dict]:
-    runs = [r for d in sorted(published.iterdir()) if d.is_dir() and (r := load_run(d))] if published.is_dir() else []
-    runs.sort(key=lambda r: (r["date"], r["name"]), reverse=True)
-    return runs
+def signals_shell() -> signals_site.Shell:
+    return signals_site.Shell(SITE, BASE_URL, page)
 
 
 # ---------------------------------------------------------------- rendering
@@ -552,7 +186,7 @@ def claim_li(c: dict, show_ep: bool = False) -> str:
         if ttl and c.get("_ep_path"):
             ttl = f'<a href="{esc(c["_ep_path"])}">{ttl}</a>'
         bits = " · ".join(x for x in [show_name(c), ttl, esc(when) if when else ""] if x)
-        issue = f' · <a href="/runs/{esc(quote(str(run)))}/">Issue</a>' if run and run not in DAILY_RUNS else ""  # a daily issue is a day on the home page, not a page
+        issue = f' · <a href="{esc(c["_issue_path"])}">Issue</a>' if c.get("_issue_path") else ""
         ep = f'<div class="meta">{bits}{issue}</div>'
     return f'<li><p>{esc(c.get("text"))}</p><div class="by">{who}{stamp}{tk}</div>{ep}</li>'
 
@@ -594,7 +228,7 @@ def show_name(e: dict) -> str:
 
 def episode_entry(e: dict, i: int, n_claims: int | None = None) -> str:
     claims = e["claims"] if n_claims is None else e["claims"][:n_claims]
-    meta = " · ".join(x for x in [show_name(e), esc(human_date(board.publication_day(e["published"]))) if e.get("published") else ""] if x) + listen_icons(e)
+    meta = " · ".join(x for x in [show_name(e), esc(human_date(clock.publication_day(e["published"]))) if e.get("published") else ""] if x) + listen_icons(e)
     title = e.get("title") or e.get("id") or ""
     t = ext_link(e.get("url"), title) or esc(title)
     take = f'<p class="take">{esc(e["reason"])}</p>' if e.get("reason") and e["reason"] != title else ""
@@ -622,10 +256,6 @@ def came_up_text(t: dict) -> str:
     if isinstance(n, int) and isinstance(m, int):
         return f"Came up in {n} of {m} episodes"
     return ""
-
-
-def evidence_of(t: dict) -> list[dict]:
-    return [x for x in t.get("evidence") or [] if isinstance(x, dict)]
 
 
 def theme_anchor(i: int) -> str:
@@ -703,16 +333,7 @@ def themes_brief(r: dict) -> str:
             f'{lede}<ul class="issues">{items}</ul><p class="more"><a href="/themes/">All themes &rarr;</a></p>')
 
 
-LENS_JS = """<script>(()=>{const K='sigma-lens',bs=[...document.querySelectorAll('.lensbar button')],ok=new Set(bs.map(b=>b.dataset.lens));
-function get(){let l=new URLSearchParams(location.search).get('lens');if(l===null)try{l=localStorage.getItem(K)}catch(e){}return ok.has(l)?l:ok.has('')?'':bs[0].dataset.lens}
-function paint(l){const r=document.documentElement;l?r.dataset.lens=l:delete r.dataset.lens;bs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.lens===l));
-document.querySelectorAll('.lf').forEach(x=>x.classList.toggle('lens-off',!!l&&!(' '+x.dataset.l+' ').includes(' '+l+' ')));
-document.querySelectorAll('[data-sec]').forEach(x=>x.classList.toggle('lens-off',!x.querySelector('.lf:not(.lens-off)')));
-document.dispatchEvent(new CustomEvent('sigma-lens',{detail:l}))}
-window.sigmaLens={get,set(l){try{l?localStorage.setItem(K,l):localStorage.removeItem(K)}catch(e){}
-const u=new URL(location);if(u.searchParams.has('lens')){l?u.searchParams.set('lens',l):u.searchParams.delete('lens');history.replaceState(null,'',u)}paint(l)}};
-bs.forEach(b=>b.addEventListener('click',()=>sigmaLens.set(b.dataset.lens)));
-document.readyState==='loading'?document.addEventListener('DOMContentLoaded',()=>paint(get())):paint(get())})()</script>"""
+LENS_JS = script("lens.js")
 
 
 def lens_bar(ent: ents.Entities, everything: bool = True) -> str:
@@ -748,13 +369,7 @@ def social_switch(cur: str, has_x: bool = True) -> str:
 SORTS = (("rating", "Rating"), ("newest", "Newest"))
 # One list can be read two ways. The server writes it in its default order, so a page works without a script; the reader's other pick
 # reorders it here. Every row carries data-s (rating) and data-d (date); a tie keeps the row's place in the default order (data-i).
-SORT_JS = """<script>(()=>{const g=document.querySelector('.sort'),ol=g&&document.getElementById(g.dataset.list);if(!ol)return;
-const K='sigma-sort-'+(g.dataset.key||g.dataset.list),bs=[...g.querySelectorAll('button')],rows=[...ol.children];rows.forEach((r,i)=>r.dataset.i=i);
-function paint(s,save){bs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===s));
-rows.slice().sort((a,b)=>(s==='rating'?b.dataset.s-a.dataset.s:(a.dataset.published||a.dataset.d)<(b.dataset.published||b.dataset.d)?1:(a.dataset.published||a.dataset.d)>(b.dataset.published||b.dataset.d)?-1:0)||a.dataset.i-b.dataset.i).forEach(r=>ol.append(r));
-if(save)try{localStorage.setItem(K,s)}catch(e){}}
-g._paint=paint;bs.forEach(b=>b.addEventListener('click',()=>paint(b.dataset.s,1)));let s=g.dataset.default;try{const v=localStorage.getItem(K);if(v==='rating'||v==='newest')s=v}catch(e){}
-g.hidden=false;paint(s)})()</script>"""
+SORT_JS = script("sort.js")
 
 
 def sort_bar(list_id: str, default: str, key: str = "") -> str:
@@ -767,42 +382,14 @@ def sort_bar(list_id: str, default: str, key: str = "") -> str:
 
 
 WINDOWS = (("7", "Week"), ("30", "Month"), ("90", "3 months"), ("0", "All"))
-TOP_JS = """<script>(()=>{const rows=[...document.querySelectorAll('#top>li')],none=document.getElementById('top-none'),bs=[...document.querySelectorAll('.windows button')];
-bs.forEach(button=>button.dataset.label=button.textContent);
-function cutoff(days){if(!+days)return '';const parts=Object.fromEntries(new Intl.DateTimeFormat('en',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
-return new Date(Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T00:00:00Z')-(days-1)*864e5).toISOString().slice(0,10)}
-let cur='7';function show(days,save){cur=days;const cut=cutoff(days),lens=window.sigmaLens?sigmaLens.get():'';let count=0;
-const matches=row=>!lens||(' '+row.dataset.l+' ').includes(' '+lens+' ');
-rows.forEach(row=>{const on=(row.dataset.w||row.dataset.d)>=cut&&matches(row);row.hidden=!on;count+=on});none.hidden=count>0;
-bs.forEach(button=>{const start=cutoff(button.dataset.w),total=rows.filter(row=>(row.dataset.w||row.dataset.d)>=start&&matches(row)).length;
-button.textContent=button.dataset.label+' ('+total+')';button.setAttribute('aria-pressed',String(button.dataset.w===days))});
-if(save)try{localStorage.setItem('sigma-window-2',days)}catch(e){}}
-bs.forEach(button=>button.addEventListener('click',()=>show(button.dataset.w,1)));let days='7';try{days=localStorage.getItem('sigma-window-2')||days}catch(e){}
-document.addEventListener('sigma-lens',()=>show(cur));show(days);
-const hash=location.hash.match(/^#d-(\\d{4}-\\d{2}-\\d{2})$/);if(hash){const target=hash[1];show(target>=cutoff('7')?'7':target>=cutoff('30')?'30':target>=cutoff('90')?'90':'0');
-const sort=document.querySelector('.sort');sort&&sort._paint&&sort._paint('newest');
-const hit=[...document.querySelectorAll('#top>li')].find(row=>!row.hidden&&row.dataset.d<=target);if(hit){hit.classList.add('hit');hit.scrollIntoView()}}})()</script>"""
+TOP_JS = script("top.js")
 
 
-
-# The newest day's rows (at most EPC_AHEAD) are fetched one at a time when the browser is idle, any other row when a
+# The newest day's rows (at most eight) are fetched one at a time when the browser is idle, any other row when a
 # pointer, finger or the keyboard reaches it, so opening one is usually instant; if it is not in yet a loading line shows. Without a script the
 # title stays a link to the episode's page; the script turns it into a disclosure button (aria-expanded) and the whole card toggles on a click
 # that is not on a link or a control. A failed fragment says so, links the page, and is tried again on the next open, not on every hover.
-EPC_AHEAD = 8
-EPC_JS = """<script>(()=>{const top=document.getElementById('top');const rows=top&&[...top.querySelectorAll('li.fold')];if(!rows||!rows.length)return;const cache={},bad={};
-const get=(r,retry)=>{const u=r.querySelector('.epb').dataset.src;if(!u)return Promise.resolve('');if(retry)delete bad[u];return cache[u]||(cache[u]=fetch(u,{credentials:'same-origin'}).then(x=>{if(!x.ok)throw 0;return x.text()}).catch(e=>{delete cache[u];bad[u]=1;throw e}))};
-const load=r=>{const b=r.querySelector('.epb'),st=r.querySelector('.eps');if(r.dataset.done||!b.dataset.src)return;st.className='meta eps busy';st.textContent='Loading summaries\u2026';
-get(r,1).then(h=>{if(r.dataset.done)return;r.dataset.done='1';st.remove();b.insertAdjacentHTML('beforeend',h)}).catch(()=>{if(b.hidden)return;st.className='meta eps';st.textContent='Could not load the summaries. ';const a=document.createElement('a');a.href=b.dataset.page;a.textContent='Open the episode page';st.append(a,'.')})};
-const flip=r=>{const t=r.querySelector('.epc-t'),b=r.querySelector('.epb'),o=t.getAttribute('aria-expanded')!=='true';t.setAttribute('aria-expanded',o);b.hidden=!o;if(o)load(r);else{const st=r.querySelector('.eps');if(st&&!r.dataset.done){st.textContent='';st.className='meta eps'}}};
-top.classList.add('js');
-top.addEventListener('click',ev=>{const r=ev.target.closest&&ev.target.closest('li.fold');if(!r||!r.querySelector('.epc-t'))return;const t=ev.target;
-if(t.closest('.epb,.eps')||t.closest('a,input,select,textarea,[tabindex]')||(String(getSelection())&&!t.closest('.epc-t')))return;flip(r)});
-const near=ev=>{const r=ev.target.closest&&ev.target.closest('li.fold'),b=r&&r.querySelector('.epb');if(b&&b.dataset.src&&b.hidden&&!bad[b.dataset.src])get(r).catch(()=>{})};
-['pointerover','pointerdown','focusin'].forEach(n=>top.addEventListener(n,near));
-const q=rows.filter(r=>r.hasAttribute('data-new')).slice(0,%d);const idle=window.requestIdleCallback||(f=>setTimeout(f,300));
-const next=()=>{const r=q.shift();if(r)get(r).catch(()=>{}).then(()=>idle(next,{timeout:3000}))};idle(next,{timeout:3000});
-})()</script>""" % EPC_AHEAD
+EPC_JS = script("episode-fold.js")
 
 
 def rating_hint(n) -> str:
@@ -847,7 +434,7 @@ def episode_image(e: dict, large: bool = False) -> str:
 def editor_timestamp_url(e: dict, start: int) -> str:
     if "youtube" not in str(e.get("editor_source") or "").lower():
         return ""
-    return ts_link(safe_url(e.get("youtube_url")), start)
+    return ts_link(safe_url(e.get("_editor_youtube_url", e.get("youtube_url"))), start)
 
 
 def editor_stamp(e: dict, item: dict) -> str:
@@ -910,7 +497,7 @@ def top_entry(e: dict, newest_day: str = "", why: str = "", anchor: str = "", ex
     title = e.get("title") or e["id"]
     t = f'<a href="{esc(e["page"])}">{esc(title)}</a>' if e.get("page") else (ext_link(e.get("url"), title) or esc(title))
     fold = bool(expand)
-    meta = " · ".join(x for x in [show_name(e), esc(human_date(board.publication_day(e["published"]))) if e.get("published") else "", esc(why)] if x) + listen_icons(e)
+    meta = " · ".join(x for x in [show_name(e), esc(human_date(clock.publication_day(e["published"]))) if e.get("published") else "", esc(why)] if x) + listen_icons(e)
     take = f'<p class="take">{esc(e["reason"])}</p>' if e.get("reason") and not e.get("key_insights") else ""
     rated = rating_bar(e, influencer_hint(e["score"]) if e.get("influencer") and isinstance(e.get("score"), int) else "")
     picks = f'<ul class="claims influencer">{"".join(claim_li(c) for c in e["claims"][:5])}</ul>' if e.get("influencer") and e["claims"] else ""
@@ -945,17 +532,17 @@ def influencer_hint(n) -> str:
 
 
 def social_episodes(ireg: dict) -> list[dict]:
-    """The newest SOCIAL_MAX rated influencer episodes at the feed floor, newest first."""
-    eligible = (e for e in ireg.values() if isinstance(e.get("score"), int) and e["score"] >= MIN_SCORE)
-    return sorted(eligible, key=lambda e: (e["date"], e["id"]), reverse=True)[:SOCIAL_MAX]
+    """The newest SOCIAL_MAX listed influencer episodes, newest first."""
+    return sorted(filter(social_listed, ireg.values()), key=lambda e: (e["date"], e["id"]), reverse=True)[:SOCIAL_MAX]
 
 
 def run_redirect(r: dict, home_days: set[str]) -> str:
-    """Where a daily issue's address sends a reader: its day on the home page (/#d-DATE), or "" when the home page has no row
+    """Where the address of a daily issue, or of an issue with no episode of its own to show, sends a reader: its day on the
+    home page (/#d-DATE), or "" when the home page has no row
     that day (nothing that came out that day met the feed rating floor; the picks may be from the day before). The issue then
     keeps its own page, so its address never lands on an anchor that is not there."""
     day = r["date"][:10]
-    return f"/#d-{day}" if r["kind"] == "daily" and day in home_days else ""
+    return f"/#d-{day}" if (r["kind"] == "daily" or not shown(r)) and day in home_days else ""
 
 
 def publication_sort_value(episode: dict) -> str:
@@ -1002,12 +589,6 @@ def top_html(reg: dict, runs: list[dict] | None = None, ent: ents.Entities | Non
             f'<p class="meta" id="top-none" hidden>No items in this window.</p>{SORT_JS}{TOP_JS}{EPC_JS}')
 
 
-def latest_issue(runs: list[dict]) -> dict:
-    """The newest daily, or the newest issue when there is no daily."""
-    dated = [r for r in runs if r["kind"] == "daily"] or runs
-    return max(dated, key=lambda r: (r["date"], r["name"]))
-
-
 def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | None = None, md: str = "/index.md", side: str = "", ireg: dict | None = None) -> str:
     """`side` is the Signals panel: with it the page is two columns on a wide screen (podcasts, then the panel), stacked on a phone."""
     if not runs:
@@ -1018,15 +599,15 @@ def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | N
     if tr := latest_themes(runs):
         rest += f'<div style="margin-top:{"3.2em" if body else "0"}">{themes_brief(tr)}</div>'
     anchor = " id=issues"
-    for kind, heading in (("weekly", "Weekly issues"), ("special", "Special issues")):  # a daily issue is its day in the Newest list above
-        if same := [x for x in runs if x["kind"] == kind]:
+    for kind, heading in (("weekly", "Weekly issues"), ("scan", "Scans"), ("custom", "Special issues")):  # a daily issue is its day in the Newest list above
+        if same := [x for x in runs if x["kind"] == kind and shown(x)]:
             rest += f'<h2{anchor}>{heading}</h2>{run_list(same)}'
             anchor = ""
     main = body + rest
     if side:
         main = f'<div class="duo"><div class="duo-side">{side}</div><div class="duo-main">{main}</div></div>'
     return page(SITE, main, "podcasts", SUMMARY, md=md,
-                updated=latest_issue(runs)["date"])  # the newest daily, or the newest issue when there is no daily; a run holds a date, not a time
+                updated=runs[0]["date"])  # a run holds a date, not a time
 
 
 def social_page(ireg: dict, has_x: bool = True) -> str:
@@ -1059,35 +640,8 @@ def themes_page(runs: list[dict]) -> str:
 
 # ---------------------------------------------------------------- ticker board (the Tickers page)
 
-BOARD_CSS = """
-.board-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3);margin:var(--space-6) 0 var(--space-3)}
-.board-head h2{margin:0;flex:1}
-.board-cols,.board summary{display:grid;grid-template-columns:4.4rem minmax(0,1fr) 10rem 5rem 4rem;gap:var(--space-3);align-items:center;padding:var(--space-3) 0 var(--space-3) 18px}
-.board-cols{font:500 var(--text-caption) var(--font-mono);color:var(--text-muted)}
-.board{list-style:none;margin:0;padding:0}
-.board>li{border-top:var(--line-1) solid var(--border)}
-.board summary{position:relative;cursor:pointer;list-style:none}
-.board summary::-webkit-details-marker{display:none}
-.board summary::before{content:"";position:absolute;left:2px;top:1.3em;width:6px;height:6px;border:solid var(--text-muted);border-width:0 var(--line-1) var(--line-1) 0;transform:rotate(-45deg)}
-.board details[open]>summary::before{transform:rotate(45deg)}
-.board summary:hover .bt{color:var(--accent)}
-.board summary:focus-visible{outline:var(--line-2) solid var(--accent);outline-offset:-2px}
-.bt{font:600 var(--text-row) var(--font-mono)}.bt a{text-decoration:none}
-.bn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 var(--text-detail) var(--font-sans);color:var(--text-muted)}
-.bs,.st{font:500 var(--text-detail) var(--font-mono)}
-.bs.pos,.st.pos{color:var(--positive)}.bs.neg,.st.neg{color:var(--negative)}.bs.mix{color:var(--warning)}.bs.neu,.st.zero{color:var(--text-muted)}
-.bmeta{display:contents}.bm,.bl{font:400 var(--text-detail) var(--font-mono);color:var(--text-muted)}
-.sent-votes{margin:0 0 var(--space-3) 18px;color:var(--text-muted);font:400 var(--text-detail) var(--font-mono)}
-.bi{list-style:none;margin:0;padding:0 0 var(--space-3) 18px}
-.bi li{padding:var(--space-2) 0 var(--space-2) var(--space-3);border-left:var(--line-1) solid var(--border)}
-.bi p{margin:2px 0 0;font-size:var(--text-row)}
-@media(max-width:600px){.board-cols{display:none}.board summary{grid-template-columns:4.8rem minmax(0,1fr);grid-template-areas:"t s" "n n" "m m";gap:2px var(--space-3)}.board .bt{grid-area:t}.board .bn{grid-area:n}.board .bs{grid-area:s}.board .bmeta{display:flex;grid-area:m;gap:var(--space-4)}.board .bi{padding-left:0}}
-"""
 
-BOARD_JS = """<script>(()=>{const list=document.getElementById('board'),buttons=[...document.querySelectorAll('[data-o]')];if(!list)return;
-const rows=[...list.children];buttons.forEach(button=>button.addEventListener('click',()=>{const order=button.dataset.o;
-rows.slice().sort((a,b)=>(order==='bull'?+b.dataset.net-a.dataset.net:order==='bear'?+a.dataset.net-b.dataset.net:+b.dataset.voices-a.dataset.voices)).forEach(row=>list.append(row));
-buttons.forEach(other=>other.setAttribute('aria-pressed',String(other===button)))}))})()</script>"""
+BOARD_JS = script("board.js")
 
 
 def short_date(iso: str) -> str:
@@ -1112,10 +666,6 @@ def board_row(r: dict, page_sym: str = "") -> str:
             f'<span class="bn">{esc(r["name"])}</span><span class="bs {cls}">{esc(label)}</span>'
             f'<span class="bmeta"><span class="bm">{r["sources"]} {"voice" if r["sources"] == 1 else "voices"}</span><span class="bl">{esc(short_date(r["last"]))}</span></span>'
             f'</summary><p class="sent-votes">{votes}</p><ul class="bi">{items}</ul></details></li>')
-
-
-
-
 
 
 def board_html(sc: dict, pub: dict | None = None) -> str:
@@ -1167,14 +717,6 @@ def run_md_path(name: str) -> str:
     return f"/runs/{quote(name)}.md"
 
 
-def ticker_path(sym: str, ext: str = "html") -> str:
-    return f"/tickers/{quote(slug(sym))}.{ext}"
-
-
-def person_path(pslug: str, ext: str = "html") -> str:
-    return f"/people/{quote(pslug)}.{ext}"
-
-
 def company_path(cid: str, ext: str = "html") -> str:
     return f"/companies/{quote(cid)}.{ext}"
 
@@ -1185,326 +727,6 @@ def show_path(name: str, ext: str = "html") -> str:
 
 def creator_path(cid: str, ext: str = "html") -> str:
     return f"/creators/{quote(cid)}.{ext}"
-
-
-def episode_path(eid: str, ext: str = "html") -> str:
-    return f"/episodes/{quote(slug(eid))}.{ext}"
-
-
-def md_of(path: str) -> str:
-    """Markdown twin of an HTML page path."""
-    if path == "/":
-        return "/index.md"
-    if path.endswith("/"):
-        return path[:-1] + ".md"
-    return re.sub(r"\.html$", ".md", path)
-
-
-def file_of(path: str) -> str:
-    p = unquote(path.lstrip("/"))
-    return p + "index.html" if (not p or p.endswith("/")) else p
-
-
-# ---------------------------------------------------------------- people
-
-GENERIC = {"host", "guest", "unknown", "anchor", "analyst", "panelist", "speaker", "narrator", "moderator", "interviewer",
-           "reporter", "journalist", "partner", "unclear", "co-host", "cohost", "unnamed", "other"}
-ROLE_TOKENS = {"ceo", "cto", "cfo", "coo", "cio", "cso", "president", "chairman", "founder", "partner", "analyst",
-               "economist", "director", "vp", "professor", "engineer", "journalist", "investor"}
-ROLE_BASES = {"host", "guest", "co-host", "cohost", "panelist", "speaker", "moderator", "interviewer", "guest host"}
-PARTICLES = {"van", "von", "de", "der", "da", "di", "del", "la", "le", "bin", "al", "el", "ter", "den", "du"}
-_NAME_WORD = re.compile(r"^(?:[A-Z][A-Za-z'’-]*[a-z]|[A-Z]\.|[A-Z][a-z]+\.)$")
-
-
-def looks_like_name(s: str) -> bool:
-    words = s.split()
-    if not 2 <= len(words) <= 5 or not _NAME_WORD.match(words[0]):
-        return False
-    for w in words:
-        if w.lower() in GENERIC or not (_NAME_WORD.match(w) or w in PARTICLES or w in ("II", "III", "Jr.", "Sr.")):
-            return False
-    return True
-
-
-def parse_speaker(speaker) -> tuple:
-    """'Andy Jassy (Amazon CEO)' -> ('Andy Jassy', 'Amazon CEO'); generic or unclear speakers -> (None, role-or-None)."""
-    s = " ".join(str(speaker or "").split())
-    if not s:
-        return None, None
-    m = re.match(r"^(.*?)\s*\((.*)\)\s*$", s)
-    base, inner = (m.group(1).strip(), m.group(2).strip()) if m else (s, "")
-    if looks_like_name(base):
-        return base, inner or None
-    if not inner or " or " in inner or "unclear" in inner.lower():
-        return None, s
-    part = inner.split(",")[0].strip()
-    if base.lower() in ROLE_BASES and looks_like_name(part):  # "analyst (New Street Research)" is a firm, not a person
-        rest = ", ".join(x.strip() for x in inner.split(",")[1:] if x.strip())
-        return part, ", ".join(x for x in [base, rest] if x) or None
-    toks = inner.split()
-    k = len(toks)
-    while k > 0 and (_NAME_WORD.match(toks[k - 1]) or toks[k - 1] in PARTICLES) and toks[k - 1].lower() not in GENERIC:
-        k -= 1
-    if len(toks) - k >= 2 and k > 0 and toks[k - 1].lower().strip(",") in ROLE_TOKENS:
-        name = " ".join(toks[k:])
-        if looks_like_name(name):
-            return name, ", ".join(x for x in [base, " ".join(toks[:k])] if x)
-    return None, s
-
-
-def person_slug(name: str) -> str:
-    a = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii").lower()
-    return re.sub(r"[^a-z0-9]+", "-", a).strip("-")
-
-
-# ---------------------------------------------------------------- enrichment and collections
-
-def claim_date(c: dict) -> str:
-    return str(c.get("date") or c.get("published") or "")[:10]
-
-
-def claim_ts(c: dict) -> int:
-    t = c.get("timestamp")
-    return t if isinstance(t, int) else 10 ** 9
-
-
-def uniq_claims(claims: list[dict]) -> list[dict]:
-    """Drop repeats of the same moment (a daily pick and the weekly ranking can both carry it); keeps the first seen."""
-    seen, out = set(), []
-    for c in claims:
-        k = (c.get("episode_id"), c.get("timestamp"), c.get("text"))
-        if k not in seen:
-            seen.add(k)
-            out.append(c)
-    return out
-
-
-def ts_link(url: str, ts) -> str:
-    """Deep link to a moment: a YouTube watch URL gets &t=<s>s; anything else stays as it is."""
-    return f"{url}&t={ts}s" if isinstance(ts, int) and "youtube.com/watch" in url else url
-
-
-def public_tickers(c: dict) -> list[str]:
-    seen = []
-    for t in c.get("tickers") or []:
-        if isinstance(t, str) and t and not is_private(t) and t not in seen:
-            seen.append(t)
-    return seen
-
-
-def enrich(runs: list[dict]) -> dict:
-    """Add stable id, person, role and absolute page URLs to every claim (in place). Returns slug -> person info."""
-    people: dict[str, dict] = {}
-    for r in runs:
-        count: dict[str, int] = {}
-        for c in r["claims"]:
-            eid = c.get("episode_id") or ""
-            count[eid] = count.get(eid, 0) + 1
-            c.setdefault("run", r["name"])
-            c["id"] = f"{r['name']}:{eid}:{count[eid]}"
-            name, role = parse_speaker(c.get("speaker"))
-            ps = person_slug(name) if name else ""
-            c["person"] = name if ps else None
-            c["role"] = role
-            c["episode_page"] = absu(episode_path(eid)) if eid else None
-            c["person_page"] = absu(person_path(ps)) if ps else None
-            c["ticker_pages"] = {t: absu(ticker_path(t)) for t in public_tickers(c)}
-            m = r["meta"].get(eid) or {}
-            if m.get("youtube_url") and not c.get("youtube_url"):  # a video found after the claim was written
-                c["youtube_url"] = m["youtube_url"]
-                c["link"] = ts_link(m["youtube_url"], c.get("timestamp"))
-            for k in ("apple_url", "spotify_url", "spotify_kind"):
-                if m.get(k) and not c.get(k):
-                    c[k] = m[k]
-            c["_ep_path"] = episode_path(eid) if eid else ""
-            c["_person_slug"] = ps
-    for r in runs:
-        for c in uniq_claims(r["claims"]):
-            if c["_person_slug"]:
-                p = people.setdefault(c["_person_slug"], {"slug": c["_person_slug"], "names": Counter(), "roles": Counter(),
-                                                          "claims": []})
-                p["names"][c["person"]] += 1
-                if c.get("role"):
-                    p["roles"][c["role"]] += 1
-                p["claims"].append(c)
-    for p in people.values():
-        p["claims"] = uniq_claims(p["claims"])
-        p["name"] = p["names"].most_common(1)[0][0]
-    return people
-
-
-EDITOR_FIELDS = ("key_insights", "dense_summary", "context", "overview", "editor_source", "references")
-CLAIM_IDENTITY = ("title", "show", "published", "url", "youtube_url", "transcript_url")
-
-
-def one_release(a: dict, b: dict) -> bool:
-    """Two episode records ({show, published}) can be one release: the same show, published within a day of each other. The five
-    feed/YouTube pairs seen live (2026-11-07) were minutes apart; one show's next part comes days later."""
-    try:
-        apart = abs(date.fromisoformat(str(a.get("published"))[:10]) - date.fromisoformat(str(b.get("published"))[:10])).days
-    except ValueError:
-        return False
-    return bool(norm_show(a.get("show"))) and norm_show(a.get("show")) == norm_show(b.get("show")) and apart <= 1
-
-
-def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
-    """{merged-away id: kept id}; every run is rewritten to the kept id, so nothing downstream sees the other one. `runs` is one
-    registry's: the issues for Deep, or their `influencer` parts for Social, which never share an episode.
-    An episode is ingested twice when its podcast feed entry (rss:...) and its YouTube upload (yt:...) both arrive. They are one
-    episode when the feed copy's youtube_url (its meta's, or a claim's) is the yt: copy's video and one_release agrees. Pairs do not
-    chain: an id that would pair with two others pairs with neither.
-    The kept copy has the most claims, then the larger editor write-up, then the feed id. It takes the other's links and issues;
-    a field the kept copy has (title, url, claims, score, write-up) is never taken from the other, which fills only what is missing.
-    The other's claims still reach the people and ticker pages, but the episode lists only the kept copy's (_restated): the two
-    copies word the same moments differently, and a write-up's timestamps belong to one transcript."""
-    info: dict[str, dict] = {}
-
-    def row(eid):
-        return info.setdefault(eid, {"videos": set(), "claims": [], "insights": 0, "scored": False, "fields": set(), "release": {}})
-
-    def release(eid, show, published):
-        rel = row(eid)["release"]
-        for k, v in (("show", show), ("published", published)):
-            if v and not rel.get(k):
-                rel[k] = v
-
-    for r in runs:
-        for c in r["claims"]:
-            if eid := c.get("episode_id"):
-                row(eid)["claims"].append(c)
-                row(eid)["videos"].add(yt_id(c.get("youtube_url")))
-                row(eid)["fields"] |= {k for k in CLAIM_IDENTITY if c.get(k)} | ({"published"} if c.get("date") else set())
-        for eid, m in r["meta"].items():
-            if eid:
-                release(eid, m.get("show") or m.get("source"), m.get("published"))
-                row(eid)["videos"].add(yt_id(m.get("youtube_url")))
-                row(eid)["insights"] = max(row(eid)["insights"], len(m.get("key_insights") or []))
-                row(eid)["fields"] |= {k for k, v in m.items() if v}
-        for x in r["scored"]:
-            row(x["episode_id"])["scored"] = True
-            release(x["episode_id"], x.get("source") or x.get("show"), x.get("published"))
-    for r in runs:
-        for c in r["claims"]:
-            if eid := c.get("episode_id"):
-                release(eid, c.get("show"), c.get("published") or c.get("date"))
-    pairs, refused = [], []
-    for eid, x in info.items():
-        for v in sorted(x["videos"] - {None}) if not eid.startswith("yt:") else ():
-            if (mirror := f"yt:{v}") in info:
-                (pairs if one_release(x["release"], info[mirror]["release"]) else refused).append((eid, mirror))
-    count = Counter(i for pair in pairs for i in pair)
-    refused += [p for p in pairs if count[p[0]] > 1 or count[p[1]] > 1]
-    if refused:
-        print(f"[site] warning: {len(refused)} episode pairs name one video but are not merged (different show or date, or more "
-              "than one candidate): " + "; ".join(f"{a} / {b}" for a, b in refused[:5]))
-    alias: dict[str, str] = {}
-    for g in [set(p) for p in pairs if count[p[0]] == 1 and count[p[1]] == 1]:
-        keep = max(sorted(g), key=lambda i: (len(uniq_claims(info[i]["claims"])), info[i]["insights"], not i.startswith("yt:")))
-        alias.update({i: keep for i in g if i != keep})
-    for r in runs:
-        for c in r["claims"]:
-            if keep := alias.get(c.get("episode_id")):
-                c["_restated"] = bool(info[keep]["claims"])
-                c["episode_id"] = keep
-        for eid in [k for k in r["meta"] if k in alias]:
-            m, keep = r["meta"].pop(eid), alias[eid]
-            own = info[keep]["fields"] | (set(EDITOR_FIELDS) if info[keep]["insights"] else set())
-            m = {k: v for k, v in m.items() if k not in own and not (k == "source" and "show" in own)}
-            dest = r["meta"].setdefault(keep, {})
-            for k, v in {**m, "episode_id": keep}.items():
-                if v and not dest.get(k):
-                    dest[k] = v
-        r["scored"] = [{**x, "episode_id": alias[x["episode_id"]]} if x["episode_id"] in alias else x for x in r["scored"]
-                       if x["episode_id"] not in alias or not info[alias[x["episode_id"]]]["scored"]]
-        eps: dict[str, dict] = {}
-        for e in r.get("episodes", []):
-            own = e["id"] not in alias
-            e["id"] = alias.get(e["id"], e["id"])
-            if kept := eps.get(e["id"]):
-                if own and e["claims"] or not kept["claims"]:
-                    kept["claims"] = e["claims"]
-                kept.update({k: e[k] for k in LINK_FIELDS if e.get(k) and not kept.get(k)})
-            else:
-                eps[e["id"]] = e
-        if "episodes" in r:
-            r["episodes"] = list(eps.values())
-        for t in (r.get("themes") or {}).get("themes", []):
-            for ev in evidence_of(t):
-                ev["episode_id"] = alias.get(ev.get("episode_id"), ev.get("episode_id"))
-    return alias
-
-
-def episode_scores(runs: list[dict]) -> dict[str, tuple[dict, int]]:
-    """{episode id: (the scored record the site shows, its rubric)} from runs newest first, as load_runs orders them: the first
-    score under the newest rubric. sigma.coverage expects the Social list from this same choice."""
-    kept: dict[str, tuple[dict, int]] = {}
-    for r in reversed(runs):
-        for x in r["scored"]:
-            if r["rubric"] > kept.get(x["episode_id"], ({}, 0))[1]:
-                kept[x["episode_id"]] = (x, r["rubric"])
-    return kept
-
-
-def build_episodes(runs: list[dict]) -> dict:
-    """episode_id -> info merged across issues (newest issue wins), including episodes with no claims."""
-    reg: dict[str, dict] = {}
-
-    def entry(eid):
-        return reg.setdefault(eid, {"id": eid, "title": None, "show": None, "published": None, "url": None,
-                                    "youtube_url": None, "apple_url": None, "spotify_url": None, "spotify_kind": None,
-                                    "transcript_url": None, "runs": [], "claims": [],
-                                    "score": None, "reason": None, "tier": None, "rubric": 0})
-
-    def fill(e, **kw):
-        for k, v in kw.items():
-            if v and not e.get(k):
-                e[k] = v
-
-    for r in runs:
-        for c in r["claims"]:
-            eid = c.get("episode_id")
-            if not eid:
-                continue
-            e = entry(eid)
-            if r["name"] not in e["runs"]:
-                e["runs"].append(r["name"])
-            if c.get("_restated"):
-                continue
-            claim_published = c.get("published") or c.get("date")
-            manifest_published = (r["meta"].get(eid) or {}).get("published")
-            if manifest_published and len(str(manifest_published)) > 10 and str(manifest_published)[:10] == str(claim_published or "")[:10]:
-                claim_published = manifest_published
-            fill(e, title=c.get("title"), show=c.get("show"), published=claim_published, url=safe_url(c.get("url")),
-                 youtube_url=safe_url(c.get("youtube_url")), transcript_url=safe_url(c.get("transcript_url")))
-            e["claims"].append(c)
-        for eid, m in r["meta"].items():
-            if eid:
-                if m.get("user_pick"):
-                    entry(eid)["user_pick"] = True
-                    if r["name"] not in entry(eid)["runs"]:
-                        entry(eid)["runs"].append(r["name"])
-                if "topics" in m and "topics" not in entry(eid):
-                    entry(eid)["topics"] = m["topics"]
-                if m.get("key_insights") and not entry(eid).get("key_insights") and m.get("references"):
-                    entry(eid)["references"] = m["references"]
-                fill(entry(eid), title=m.get("title"), show=m.get("show") or m.get("source"), published=m.get("published"),
-                     url=safe_url(m.get("url")), youtube_url=safe_url(m.get("youtube_url")), apple_url=safe_url(m.get("apple_url")),
-                     spotify_url=safe_url(m.get("spotify_url")), spotify_kind=m.get("spotify_kind"),
-                     image_url=safe_url(m.get("image_url")), show_image_url=safe_url(m.get("show_image_url")),
-                     transcript_url=safe_url(m.get("transcript_url")),
-                     speakers=m.get("speakers"), transcript_source=m.get("transcript_source"), key_insights=m.get("key_insights"),
-                     dense_summary=m.get("dense_summary"), context=m.get("context"), overview=m.get("overview"), editor_source=m.get("editor_source"))
-    for r in reversed(runs):
-        for x in r["scored"]:
-            fill(entry(x["episode_id"]), title=x.get("title"), show=x.get("source"), published=x.get("published"),
-                 url=safe_url(x.get("url")), tier=x.get("tier"))
-    for eid, (x, rubric) in episode_scores(runs).items():
-        entry(eid).update(score=x["score"], reason=x.get("reason"), rubric=rubric)
-    for e in reg.values():
-        e["claims"] = sorted(claimdedupe.dedupe(uniq_claims(e["claims"]))[0], key=claim_ts)  # two runs can word one moment differently
-        e["page"] = episode_path(e["id"]) if e["claims"] or e.get("key_insights") or e.get("user_pick") else ""
-        e["date"] = board.publication_day(e["published"] or max([claim_date(c) for c in e["claims"]] or [""]))
-    return reg
 
 
 def annotate(reg: dict, ent: ents.Entities) -> dict:
@@ -1718,11 +940,7 @@ def tag_links(name: str, ent: ents.Entities) -> str:
     return " · ".join(f'<a href="/shows/?topic={esc(t)}#{esc(t)}">{esc(ent.topic_names[t])}</a>' for t in show_topics(ent, name))
 
 
-SHOWS_JS = """<script>(()=>{const bs=[...document.querySelectorAll('.topics button')],secs=[...document.querySelectorAll('[data-sec]')],
-on=new Set((new URLSearchParams(location.search).get('topic')||'').split(',').filter(Boolean));
-function paint(){bs.forEach(b=>b.setAttribute('aria-pressed',on.has(b.dataset.t)));secs.forEach(s=>s.classList.toggle('topic-off',on.size>0&&!on.has(s.dataset.t)));
-const u=new URL(location);on.size?u.searchParams.set('topic',[...on].join(',')):u.searchParams.delete('topic');history.replaceState(null,'',u)}
-bs.forEach(b=>b.addEventListener('click',()=>{on.has(b.dataset.t)?on.delete(b.dataset.t):on.add(b.dataset.t);paint()}));paint()})()</script>"""
+SHOWS_JS = script("shows.js")
 
 
 def shows_index(shows: dict, ent: ents.Entities) -> str:
@@ -1892,33 +1110,7 @@ def find_index(reg: dict, ent: ents.Entities, cos: dict) -> dict:
             "companies": {k: cos[k]["name"] for k in sorted(used) if k in cos}, "people": people, "eps": eps}
 
 
-FIND_JS = """<script>(async()=>{const $=id=>document.getElementById(id),P=new URLSearchParams(location.search),L=()=>window.sigmaLens?sigmaLens.get():'';
-let D;try{D=await(await fetch('/find-index.json')).json()}catch(e){$('f-count').textContent='The index did not load. Try again later.';return}
-const E=D.eps;E.forEach(e=>{e.h=[e.t,e.s,...e.p.map(p=>D.people[p]||''),...e.c.map(c=>D.companies[c]||''),e.x].join(' ').toLowerCase()});
-const MO=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const byName=m=>Object.entries(m).sort((a,b)=>a[1].localeCompare(b[1]));
-function fill(id,pairs){const s=$(id);pairs.forEach(([v,n])=>{const o=document.createElement('option');o.value=v;o.textContent=n;s.append(o)})}
-fill('f-topic',Object.entries(D.topics));fill('f-company',byName(D.companies));fill('f-person',byName(D.people));
-fill('f-show',[...new Set(E.map(e=>e.s).filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(s=>[s,s]));
-const F={q:'f-q',topic:'f-topic',company:'f-company',person:'f-person',show:'f-show',days:'f-days',min:'f-min',picks:'f-picks'};
-for(const[k,id]of Object.entries(F))if(P.has(k))$(id).value=P.get(k);
-const STEP=50;let hits=[],n=0;
-function row(e){const li=document.createElement('li'),d=document.createElement('div'),h=document.createElement('h3'),a=document.createElement('a'),m=document.createElement('div');
-li.className='entry';a.href=e.i;a.textContent=e.t;h.append(a);m.className='meta';
-e.l.forEach(l=>{const k=document.createElement('span');k.className='mark '+l;k.textContent=(D.lenses[l]||{}).mark||l;const L=D.lenses[l]||{},t=(L.name||l)+': '+(L.about||'');k.dataset.tip=t;k.setAttribute('aria-label',t);k.setAttribute('role','img');k.tabIndex=0;m.append(k)});
-if(e.user_pick){const b=document.createElement('a');b.className='chip';b.href='/find/?picks=1';b.textContent=D.picks_label;m.append(b,' ')}
-m.append([e.s,e.d&&(MO[+e.d.slice(5,7)-1]+' '+(+e.d.slice(8))+', '+e.d.slice(0,4))].filter(Boolean).join(' \u00b7 '));
-if(e.r){const b=document.createElement('span');b.className='meter';b.style.setProperty('--n',e.r);b.setAttribute('role','img');const h='Rated '+e.r+' out of 10.';b.dataset.tip=h;b.tabIndex=0;b.setAttribute('aria-label',h);m.prepend(b)}
-d.append(h,m);
-if(e.c.length){const w=document.createElement('div');w.className='meta';e.c.slice(0,6).forEach(c=>{const x=document.createElement('a');x.className='chip';x.href='/companies/'+encodeURIComponent(c);x.textContent=D.companies[c]||c;w.append(x,' ')});d.append(w)}
-li.append(d);return li}
-function more(){const out=$('f-out');hits.slice(n,n+STEP).forEach(e=>out.append(row(e)));n=Math.min(n+STEP,hits.length);$('f-more').hidden=n>=hits.length}
-function run(){const v=k=>$(F[k]).value,q=v('q').trim().toLowerCase().split(/\\s+/).filter(Boolean),l=L(),
-cut=+v('days')?new Date(Date.now()-v('days')*864e5).toISOString().slice(0,10):'',min=+v('min');
-hits=E.filter(e=>(!v('topic')||e.o.includes(v('topic')))&&(!v('company')||e.c.includes(v('company')))&&(!v('person')||e.p.includes(v('person')))&&
-(!v('picks')||e.user_pick)&&(!v('show')||e.s===v('show'))&&(!l||e.l.includes(l))&&e.d>=cut&&(e.r||0)>=min&&q.every(w=>e.h.includes(w)));
-n=0;$('f-out').textContent='';more();$('f-count').textContent=hits.length+(hits.length===1?' episode':' episodes');
-const u=new URL(location);u.search='';for(const k of Object.keys(F)){const x=v(k);if(x&&x!=='0')u.searchParams.set(k,x)}if(l)u.searchParams.set('lens',l);history.replaceState(null,'',u)}
-Object.values(F).forEach(id=>$(id).addEventListener('input',run));$('f-more').addEventListener('click',more);document.addEventListener('sigma-lens',run);run()})()</script>"""
+FIND_JS = script("find.js")
 
 NOTICE_PATH = "/notice/"
 NOTICE = [  # the site's legal notice, one paragraph each; linked from every footer
@@ -1940,7 +1132,6 @@ def notice_page() -> str:
 
 def notice_md() -> str:
     return doc(["# Notice", "", *(x for t in notice() for x in (t, ""))])
-
 
 
 def find_page(ent: ents.Entities, updated: str = "") -> str:
@@ -1981,36 +1172,7 @@ def speakers_html(e: dict, people: dict | None) -> str:
     return f'<p class="meta">Speakers: {"; ".join(rows)}</p>' if rows else ""
 
 
-COPY_EPISODE = """<script>(()=>{
-const b=document.getElementById('copy-llm'),status=document.getElementById('copy-status');
-if(!b||!status)return;b.hidden=false;
-b.addEventListener('click',async()=>{
- const d=b.dataset,lines=['# '+d.title,'Episode ID: '+d.id];
- if(d.transcript)lines.push('Transcript: '+d.transcript);
- else lines.push("Transcript lookup: sigma transcript '"+d.id.replace(/'/g, `'"'"'`)+"' --json");
- if(d.show)lines.push('Show: '+d.show);
- if(d.date)lines.push('Published: '+d.date);
- if(d.source)lines.push('Source: '+d.source);
- if(d.youtube&&d.youtube!==d.source)lines.push('YouTube: '+d.youtube);
- if(d.page)lines.push('Sigma page: '+d.page);
- const context=document.querySelector('[data-episode-context]');
- if(context)lines.push('',context.innerText.trim());
- const take=document.querySelector('[data-episode-take]');
- if(take)lines.push('',take.innerText.trim());
- const sections=document.querySelectorAll('.key-insights,.dense-summary');
- if(sections.length)sections.forEach(s=>lines.push('',s.innerText.trim()));
- else {const claims=document.querySelector('main .claims');if(claims&&claims.innerText.trim())lines.push('','Claims',claims.innerText.trim())}
- const references=document.querySelector('.episode-references');
- if(references){
-  lines.push('','## References');
-  references.querySelectorAll('li').forEach(item=>{
-   lines.push('',item.innerText.trim());
-   item.querySelectorAll('a').forEach(link=>lines.push(link.textContent.trim()+': '+link.href));
-  });
- }
- try{if(!navigator.clipboard||!navigator.clipboard.writeText)throw new Error();await navigator.clipboard.writeText(lines.join('\\n').trim()+'\\n');status.textContent='Copied.'}
- catch(e){status.textContent='Copy failed. Select and copy the text on this page.'}
-})})();</script>"""
+COPY_EPISODE = script("copy-episode.js")
 
 
 def episode_copy_control(e: dict) -> str:
@@ -2038,7 +1200,7 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
     title = e.get("title") or e["id"]
     t = ext_link(e.get("url"), title) or esc(title)
     meta = (rating_bar(e, influencer_hint(e["score"]) if e.get("influencer") else "") + e.get("_marks", "") + " · ".join(
-        x for x in [show_name(e), esc(human_date(board.publication_day(e["published"]))) if e.get("published") else ""] if x) + listen_icons(e))
+        x for x in [show_name(e), esc(human_date(clock.publication_day(e["published"]))) if e.get("published") else ""] if x) + listen_icons(e))
     kind = '<p class="meta">Rated as social commentary</p>' if e.get("influencer") else ""
     take = f'<p class="take" data-episode-take>{esc(e["reason"])}</p>' if e.get("reason") and e["reason"] != title else ""
     chips = [f'<a class="chip" href="{esc(company_path(cid))}">{esc(cos[cid]["name"])}</a>' for cid in e.get("edges", {}) if cos and cid in cos]
@@ -2053,26 +1215,6 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
 
 
 # ---------------------------------------------------------------- Markdown
-
-def plural(n: int, word: str) -> str:
-    return f"{n} {word}" if n == 1 else f"{n} {word}s"
-
-
-def mt(s) -> str:
-    return re.sub(r"<(?=[A-Za-z/!?])", "\\\\<", " ".join(str(s if s is not None else "").split()))  # inert even if rendered
-
-
-def ml(s) -> str:
-    return mt(s).replace("[", "\\[").replace("]", "\\]")
-
-
-def murl(u) -> str:
-    return safe_url(u).replace(" ", "%20").replace("(", "%28").replace(")", "%29")
-
-
-def mlink(label, url) -> str:
-    u = murl(url)
-    return f"[{ml(label)}]({u})" if u else ml(label)
 
 
 def claim_md(c: dict) -> str:
@@ -2097,7 +1239,7 @@ def episode_head_md(e: dict, level: int, self_page: bool = False) -> list[str]:
         heading = "#" * level + " " + mlink(title, absu(md_of(e["page"])))
     else:
         heading = "#" * level + " " + title
-    meta = " · ".join(x for x in [mt(e.get("show")), human_date(board.publication_day(e["published"])) if e.get("published") else ""] if x)
+    meta = " · ".join(x for x in [mt(e.get("show")), human_date(clock.publication_day(e["published"])) if e.get("published") else ""] if x)
     spotify = "Spotify (show)" if e.get("spotify_kind") == "show" else "Spotify"
     platforms = [(n, safe_url(u)) for n, u in [("YouTube", e.get("youtube_url")), ("Apple Podcasts", e.get("apple_url")), (spotify, e.get("spotify_url"))]]
     taken = {u for _, u in platforms if u}  # the episode and transcript links are dropped when they repeat one of these
@@ -2139,10 +1281,6 @@ def grouped_md(claims: list[dict], reg: dict, level: int) -> list[str]:
         out += episode_head_md(info, level)
         out += [claim_md(c) for c in sorted(cl, key=claim_ts)] + [""]
     return out
-
-
-def doc(lines: list[str]) -> str:
-    return "\n".join(lines).rstrip() + "\n"
 
 
 NOTE = ("Claims are what a speaker said on a podcast, paraphrased and checked against the episode; they are not verified "
@@ -2194,7 +1332,7 @@ def run_md(r: dict, reg: dict) -> str:
     eps = shown(r)
     out = [f"# {title}", ""]
     jl = absu("/runs/" + quote(r["name"]) + "/claims.jsonl")
-    out += [f"{'Weekly' if r['kind'] == 'weekly' else 'Daily'} issue: {plural(len(eps), 'episode')}, {plural(len(r['claims']), 'claim')}. "
+    out += [f"{ {'weekly': 'Weekly', 'scan': 'Scan'}.get(r['kind'], 'Daily')} issue: {plural(len(eps), 'episode')}, {plural(len(r['claims']), 'claim')}. "
             f"[This issue as JSONL]({jl}){themes_json_md(r)} · [Site index]({absu('/llms.txt')})", "", NOTE, ""]
     out += themes_md(r, reg, 2)
     for e in eps:
@@ -2421,8 +1559,7 @@ def llms_txt(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
            f"- [claims.jsonl]({absu('/claims.jsonl')}): one claim per line with id, text, speaker, person, role, show, date, tickers, link, youtube_url, apple_url, spotify_url, page URLs",
            f"- [Home]({absu('/index.md')}): " + "the newest selected podcast and YouTube episodes, followed by the latest weekly issue", ""]
     if signals:
-        from . import signals_site
-        out += signals_site.llms_section(signals)
+        out += signals_site.llms_section(signals, signals_shell())
     if runs:
         out += ["## Issues", ""]
         out += [f"- [{issue_title(r)}]({absu(run_md_path(r['name']))}): {r['kind']}, {plural(len(shown(r)), 'episode')}, {plural(len(r['claims']), 'claim')} "
@@ -2533,13 +1670,7 @@ def post_entry(p: dict, n: int) -> str:
 
 # Every X post is X's own embed (platform.twitter.com/widgets.js, do-not-track), loaded as it scrolls near the viewport: X shows the
 # text, and a reader's browser contacts X only for posts it is about to show. The published edition carries no post text.
-EMBED_JS = """<script>(()=>{const dark=()=>{const t=document.documentElement.dataset.theme;return t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches)};
-let widgets;function load(){return widgets||(widgets=new Promise((ok,no)=>{if(window.twttr&&window.twttr.widgets)return ok();const s=document.createElement('script');
-s.src='https://platform.twitter.com/widgets.js';s.async=true;s.onload=ok;s.onerror=no;document.head.append(s)}))}
-const io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;io.unobserve(e.target);const box=e.target,q=document.createElement('blockquote'),a=document.createElement('a');
-q.className='twitter-tweet';q.dataset.dnt='true';q.dataset.theme=dark()?'dark':'light';a.href=box.dataset.href;a.className='open';a.textContent='Open on X';q.append(a);
-load().then(()=>{box.textContent='';box.append(q);window.twttr.widgets.load(box)}).catch(()=>{})}),{rootMargin:'700px 0px'});
-document.querySelectorAll('.embed').forEach(b=>io.observe(b))})()</script>"""
+EMBED_JS = script("embed.js")
 
 
 X_TABS = (("/x/", "Today", "today"), ("/x/week/", "This week", "week"), ("/x/archive/", "Archive", "archive"))
@@ -2625,15 +1756,7 @@ def blurb_html(ed: dict, ent: ents.Entities, base: str = "", h: int = 2, embeds:
 
 # A theme's check folds it to its title and scrolls to the next unread one; the pick is kept per browser. A cite opens the
 # folded posts it points into.
-THEME_JS = """<script>(()=>{const P='sigma-read:',get=k=>{try{return localStorage.getItem(P+k)==='1'}catch(e){return false}},
-put=(k,v)=>{try{v?localStorage.setItem(P+k,'1'):localStorage.removeItem(P+k)}catch(e){}};
-const mark=(t,v)=>{t.classList.toggle('read',v);t.querySelector('.done').setAttribute('aria-pressed',v)};
-document.querySelectorAll('.theme[data-key]').forEach(t=>{mark(t,get(t.dataset.key));t.querySelector('.done').addEventListener('click',()=>{
-const v=!t.classList.contains('read');mark(t,v);put(t.dataset.key,v);if(!v)return;
-const all=[...document.querySelectorAll('.theme[data-key]')].filter(x=>x.offsetParent),n=all.slice(all.indexOf(t)+1).find(x=>!x.classList.contains('read'));
-(n||t).scrollIntoView({behavior:'smooth',block:'start'})})});
-const open=h=>{const e=h&&document.getElementById(h.slice(1));const d=e&&e.closest('details');if(d)d.open=true};
-document.addEventListener('click',e=>{const a=e.target.closest('a.cite');if(a)open(a.hash)});open(location.hash)})()</script>"""
+THEME_JS = script("themes.js")
 
 
 def edition_meta(ed: dict) -> str:
@@ -2704,10 +1827,6 @@ def archive_md(eds: list[dict]) -> str:
 
 
 # ---------------------------------------------------------------- build
-
-def write(p: Path, s: str) -> None:
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(s, encoding="utf-8")
 
 
 def jsonl(claims: list[dict]) -> str:
@@ -2803,80 +1922,108 @@ def research_post_pages(posts: list[dict], emit, out: Path, sitemap: list[tuple]
 
 
 def build(published: Path, out: Path, base_url: str | None = None, entities_file: Path | None = None) -> dict:
-    global BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, DAILY_RUNS, PICKS_LABEL, OPERATOR, ANALYTICS_ON
-    old = (BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, DAILY_RUNS, PICKS_LABEL, OPERATOR, ANALYTICS_ON)
-    identity = load_site_identity()
+    global BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON
+    old = (BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON)
+    identity = load_site_identity(base_url=base_url)
     PICKS_LABEL, OPERATOR, ANALYTICS_ON = identity.picks_label, identity.operator, identity.analytics
-    BASE_URL, SITE, MAKER, X_PROFILE = (base_url or identity.base_url).rstrip("/"), identity.name, identity.maker, identity.x_profile
+    BASE_URL, SITE, MAKER, X_PROFILE = identity.base_url, identity.name, identity.maker, identity.x_profile
     try:
         research_posts = public_research.load()
-        return _build(published, out, entities_file or ENTITIES_FILE, research_posts)
+        out = Path(out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
+        try:
+            stage.chmod(0o755)
+            result = _build(published, stage, entities_file or data_root() / "entities.json", research_posts)
+            if out.exists():
+                gone = stage.with_name(stage.name + ".old")
+                out.rename(gone)
+                stage.rename(out)
+                shutil.rmtree(gone)
+            else:
+                stage.rename(out)
+            return result
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
     finally:
-        BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, DAILY_RUNS, PICKS_LABEL, OPERATOR, ANALYTICS_ON = old
+        BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON = old
 
 
-def show_styles(path: Path = SOURCES_FILE) -> dict[str, str]:
+def show_styles(path: Path) -> dict[str, str]:
     """{show name or alias: its style in sources.yaml today}. A show's current style decides where all of its episodes appear,
     so changing it moves past episodes too. A show not listed keeps the kind it was scored as."""
     if not path.exists():
         return {}
-    try:
-        from .config import load_sources
-    except ImportError:  # the site host builds with the standard library only; every source is one flow-style line
-        out = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if m := re.match(r"\s*- \{.*?\bname: (\"[^\"]*\"|[^,}]+)", line):
-                st = re.search(r"\bstyle: (\w+)", line)
-                al = re.search(r"\baliases: \[([^\]]*)\]", line)
-                names = re.findall(r'"([^"]*)"|([^,"]+)', al[1]) if al else []
-                for n in [json.loads(m[1]) if m[1].startswith('"') else m[1], *(q or b for q, b in names)]:
-                    out[norm_show(n.strip().strip('"'))] = st[1] if st else "interview"
-        return out
+    from .config import load_sources
 
     return {norm_show(n): s.style for s in load_sources(path)[0] for n in [s.name, *s.aliases]}
 
 
 def _build(published: Path, out: Path, entities_file: Path, research_posts: list[dict] | None = None) -> dict:
     global SITE_YEAR
-    from . import signals_site, transcript_publication
+    from . import editor, transcript_publication
     trading_catalog = trading.load(published)
     runs = load_runs(published)
     merged = merge_same_episodes(runs)
     social_merged = merge_same_episodes([r["influencer"] for r in runs])
     research_posts = research_posts or []
-    people = enrich(runs)
+    people = enrich(runs, BASE_URL)
     reg = build_episodes(runs)
-    style = show_styles()
+    iruns = [r["influencer"] for r in runs if r["influencer"]["scored"]]
+    enrich(iruns, BASE_URL)
+    social = build_episodes(iruns)
+    for eid, pick in social.items():
+        if eid not in reg or not pick.get("user_pick"):
+            continue
+        episode = reg[eid]
+        episode.update(user_pick=True, page=pick["page"], runs=list(dict.fromkeys(episode["runs"] + pick["runs"])))
+        if pick.get("key_insights"):
+            for field in (*editor.FIELDS, "_editor_youtube_url", "_hosted_source"):
+                episode.pop(field, None)
+                if field in pick:
+                    episode[field] = pick[field]
+    style = show_styles(data_root() / "sources.yaml")
     moved = {k: reg.pop(k) for k in [k for k, e in reg.items() if style.get(norm_show(e.get("show"))) == "influencer" and not e.get("user_pick")]}  # a show now marked Social leaves Deep everywhere, back to its first episode; its Social score lists it. An episode the owner sent stays in Deep
     pub = collect_tickers(runs)[0]
     shows = collect_shows(reg)
     ent = ents.load(entities_file)
     ent.lenses = {key: value for key, value in ent.lenses.items() if key == "signals"}
     cos = build_companies(reg, annotate(reg, ent))
-    iruns = [r["influencer"] for r in runs if r["influencer"]["scored"]]  # influencer episodes: their own registry, in no ranking, show, company or count
-    enrich(iruns)
-    ireg = {k: v for k, v in build_episodes(iruns).items() if isinstance(v["score"], int) and k not in reg
-            and style.get(norm_show(v.get("show"))) != "interview"}  # a show moved back to interviews leaves Social the same way
+    ireg = {k: v for k, v in social.items() if isinstance(v["score"], int) and k not in reg
+            and (v.get("user_pick") or style.get(norm_show(v.get("show"))) != "interview")}
     if unscored := [e["title"][:60] for k, e in moved.items() if k not in ireg]:
         print(f"[site] warning: {len(unscored)} episodes of shows now marked Social have no Social score and are listed nowhere: "
               + "; ".join(unscored[:5]))
     if nolink := [e["title"][:60] for e in ireg.values() if not e.get("youtube_url")]:  # Social is the YouTube side: every video links to YouTube
-        print(f"[site] warning: {len(nolink)} Social episodes have no YouTube link (run `sigma links --ytsearch` on a Mac, or `sigma show-links --ytsearch`): "
+        print(f"[site] warning: {len(nolink)} Social episodes have no YouTube link (run `sigma show-links --ytsearch` on a Mac): "
               + "; ".join(nolink[:5]))
     for e in ireg.values():
         e.update(influencer=True, topics=[], edges={}, lenses=[], people=[], _marks=social_mark(), _show_path="")
     ipub = collect_tickers([{"claims": [c for c in r["claims"] if c.get("episode_id") in ireg]} for r in iruns])[0]
     allreg = {**reg, **ireg}
+    home_rows = feed_rows(reg, ireg)
+    home_days = {e["date"][:10] for e in home_rows}
+    issue_of = {r["name"]: "" if run_redirect(r, home_days) else run_path(r["name"]) for r in runs}  # a claim links its issue only where the issue has a page
+    for c in [c for r in runs for c in r["claims"] + r["influencer"]["claims"]] + [c for e in allreg.values() for c in e["claims"]]:
+        c["_issue_path"] = issue_of.get(c.get("run"), "")
     hosted = {}
-    for eid, approval in transcript_publication.approvals(published.parent).items():
-        if not allreg.get(eid, {}).get("page"):
+    withheld = transcript_publication.withheld(published.parent)
+    for aliases in (merged, social_merged):
+        for alias, canonical in aliases.items():
+            if alias in withheld or canonical in withheld:
+                withheld.update((alias, canonical))
+    for eid, episode in allreg.items():
+        if eid in withheld or not episode["page"] or not (source := episode.get("_hosted_source")):
             continue
-        path = f"/transcripts/{approval['sha256']}.txt"
-        hosted[path] = transcript_publication.read(published.parent, eid, approval)
-        allreg[eid]["hosted_transcript_url"] = absu(path)
-    if out.exists():
-        shutil.rmtree(out)
-    out.mkdir(parents=True)
+        run, source_id = source
+        if source_id in withheld:
+            continue
+        if resolved := transcript_publication.read(published.parent, run, source_id):
+            digest, text = resolved
+            path = f"/transcripts/{digest}.txt"
+            hosted[path] = text
+            episode["hosted_transcript_url"] = absu(path)
     for path, text in hosted.items():
         write(out / file_of(path), text)
     from .show_art import cache_root, copy_show_art, show_sources
@@ -2884,10 +2031,10 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     for e in allreg.values():
         e["_show_art_url"] = artwork.get(e.get("show_image_url"), "")
     try:
-        source_of = creators.source_names(SOURCES_FILE)
+        source_of = creators.source_names(data_root() / "sources.yaml")
     except OSError:
         source_of = {}
-    crs = creators.load(CREATORS_FILE)
+    crs = creators.load(data_root() / "creators.json")
     show_owner = {norm_show(n): c.id for c in crs for s in c.sources for n in source_of.get(s, [])}
     views = x_views(published)
     cpages = {}  # creator id -> (creator, videos, posts): a creator with nothing to list has no page
@@ -2905,7 +2052,6 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         for x in r["episodes"] + r["claims"]:
             x["_show_path"] = (reg.get(x.get("episode_id") or x.get("id")) or {}).get("_show_path", "")
     newest = runs[0]["date"] if runs else ""
-    DAILY_RUNS = {r["name"] for r in runs if r["kind"] == "daily"}
     SITE_YEAR = int(newest[:4]) if newest[:4].isdigit() else 0
     sm: list[tuple] = []
     adays = signals_site.load(published)[0]  # Signals data adds the Signals panel to the home page and the Signals view to /x/
@@ -2917,13 +2063,13 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         write(out / file_of(md_of(path)), md_s)
         sm.extend([(path, last or newest), (md_of(path), last or newest)])
 
-    write(out / "style.css", TOKENS.read_text(encoding="utf-8") + CSS.replace("__MARK__", "/logo.svg") + BOARD_CSS + article.CSS + (signals_site.CSS if signals else ""))
+    write(out / "style.css", TOKENS.read_text(encoding="utf-8") + STYLE.read_text(encoding="utf-8") + article.CSS + (signals_site.CSS if signals else ""))
     if ASSETS.is_dir():
         for f in ASSETS.iterdir():
             shutil.copy(f, out / f.name)
     eds = load_editions(published)
     emit("/", index_page(runs, reg, ent, side=signals_site.panel(adays), ireg=ireg), index_md(runs, reg, pub, people, ireg, eds, adays))
-    signals_site.build(published, out, emit, sm, newest)
+    signals_site.build(published, out, emit, sm, newest, signals_shell())
     research_html, research_markdown = research_index_page(research_posts, trading_catalog is not None)
     emit("/research/", research_html, research_markdown, research_posts[0]["date"] if research_posts else newest)
     research_post_pages(research_posts, emit, out, sm)
@@ -2950,13 +2096,13 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         annotate_posts(e["posts"] + e["more"], ent, cos, pub)
         for p in e["posts"] + e["more"]:
             p["_creator_path"] = handle_page.get(str(p["handle"]).lower(), "")
-        lh, lm = signals_site.lead(adays, e["date"])
+        lh, lm = signals_site.lead(adays, e["date"], signals_shell())
         emit(x_day_path(e["date"]), edition_page(e, ent, "day", lh), edition_md(e, ent, lm), e["date"])
     if not eds:
         emit("/x/", page(f"X · {SITE}", "<h1>X</h1><p>No editions are published yet.</p>", "social", md="/x.md"), doc(["# X", "", "No editions are published yet."]), newest)
     if eds:
         week = [e for e in eds if e["date"] >= (date.fromisoformat(eds[0]["date"]) - timedelta(days=6)).isoformat()]
-        lh, lm = signals_site.lead(adays, eds[0]["date"])
+        lh, lm = signals_site.lead(adays, eds[0]["date"], signals_shell())
         emit("/x/", edition_page(eds[0], ent, "today", lh), edition_md(eds[0], ent, lm), eds[0]["date"])
         emit("/x/week/", week_page(week, ent), week_md(week), eds[0]["date"])
         emit("/x/archive/", archive_page(eds), archive_md(eds), eds[0]["date"])
@@ -2969,8 +2115,6 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     write(out / file_of(md_of("/people/")), people_md(people))
     sm.append((md_of("/people/"), newest))
     index = []
-    home_rows = feed_rows(reg, ireg)
-    home_days = {e["date"][:10] for e in home_rows}
     for r in runs:
         p = run_path(r["name"])
         if to := run_redirect(r, home_days):  # the address lands on that day in the home page's Newest list; the Markdown twin and claims stay
@@ -3043,8 +2187,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     write(out / "people.json", dump({"base_url": BASE_URL, "people": pj}))
     write(out / "episodes.json", dump({"base_url": BASE_URL, "episodes": ej, "merged": merged}))
     social_json = [{**episode_json(e), "style": "influencer"}
-                   for e in sorted(ireg.values(), key=lambda e: (e["date"], e["id"]), reverse=True)
-                   if e["score"] >= MIN_SCORE and e["page"]]
+                   for e in sorted(ireg.values(), key=lambda e: (e["date"], e["id"]), reverse=True) if social_listed(e)]
     write(out / "social" / "episodes.json", dump({"base_url": BASE_URL, "episodes": social_json, "merged": social_merged}))
     write(out / "shows.json", dump({"base_url": BASE_URL, "shows": shows_json(reg, ent)}))
     write(out / "companies.json", dump({"base_url": BASE_URL, "companies": cj}))
@@ -3062,7 +2205,7 @@ def main(argv=None) -> None:
     ap.add_argument("--out", default="dist")
     ap.add_argument("--published", default=str(data_root() / "published"))
     ap.add_argument("--base-url", default=os.environ.get("SIGMA_BASE_URL") or None,
-                    help=f"public origin used in absolute URLs (env SIGMA_BASE_URL; default {BASE_URL})")
+                    help="public origin used in absolute URLs (env SIGMA_BASE_URL; default: base_url in site.json)")
     args = ap.parse_args(argv)
     s = build(Path(args.published), Path(args.out), args.base_url)
     print(f"[site] built {s['runs']} runs, {s['tickers']} tickers, {s['people']} people, {s['episodes']} episodes, "

@@ -158,7 +158,7 @@ def from_rss(src: Source, now: datetime, days: int, parsed=None) -> list[Episode
     return out
 
 
-def _yt_json(args: list[str]) -> list[dict]:
+def yt_json(args: list[str]) -> list[dict]:
     res = subprocess.run([sys.executable, "-m", "yt_dlp", "-j", "--skip-download", "--no-warnings", "--sleep-requests", "1", *args],
                          capture_output=True, text=True, timeout=300)
     if getattr(res, "returncode", 0):
@@ -173,9 +173,9 @@ def from_youtube(src: Source, now: datetime, days: int, max_items: int = 8) -> l
     out = []
     start = 1
     while True:
-        uploads = _yt_json(["--flat-playlist", "-I", f"{start}:{start + max_items - 1}", src.youtube])
+        uploads = yt_json(["--flat-playlist", "-I", f"{start}:{start + max_items - 1}", src.youtube])
         for v in uploads:
-            info = _yt_json([f"https://www.youtube.com/watch?v={v['id']}"])
+            info = yt_json([f"https://www.youtube.com/watch?v={v['id']}"])
             if not info:
                 continue
             info = info[0]
@@ -199,7 +199,7 @@ def from_youtube(src: Source, now: datetime, days: int, max_items: int = 8) -> l
                 duration=int(info["duration"]) if info.get("duration") else None,
                 image_url=image_url(info.get("thumbnail")), show_image_url=show_image,
             ))
-        if not src.discover_youtube or len(uploads) < max_items:
+        if len(uploads) < max_items or (out and not src.discover_youtube):
             return out
         start += max_items
 
@@ -284,13 +284,13 @@ def publisher_videos(episode) -> set[str]:
     if not url.startswith(("https://", "http://")):
         return set()
     directory = feedcache.cache_dir()
-    cached = feedcache._read(url, directory)
+    cached = feedcache.read_cache(url, directory)
     if cached and "embedded_youtube_ids" in cached:
         return set(cached["embedded_youtube_ids"])
     response = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=8)
     response.raise_for_status()
     ids = set(re.findall(r'(?:youtube(?:-nocookie)?\.com/embed/)([A-Za-z0-9_-]{11})', unescape(response.text)))
-    feedcache._write(url, directory, {"v": feedcache.VERSION, "url": url, "saved": time.time(),
+    feedcache.write_cache(url, directory, {"v": feedcache.VERSION, "url": url, "saved": time.time(),
                                      "embedded_youtube_ids": sorted(ids)})
     return ids
 

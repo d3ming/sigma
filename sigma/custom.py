@@ -128,7 +128,7 @@ def load_picks(path: str | Path) -> list[dict]:
     return picks
 
 
-def from_url(url: str, runs: Path | None = None) -> dict:
+def from_url(url: str, runs: Path | None = None, *, user_pick: bool = True) -> dict:
     from . import xlinks
 
     resolved = xlinks.resolve(url)
@@ -144,7 +144,7 @@ def from_url(url: str, runs: Path | None = None) -> dict:
         sys.exit("[custom-run] URL lookup did not return a title, show and publication date")
     if not (pick.get("youtube_id") or pick.get("audio_url")):
         sys.exit("[custom-run] URL has no downloadable episode audio")
-    pick["user_pick"] = True
+    pick["user_pick"] = user_pick
     return pick
 
 

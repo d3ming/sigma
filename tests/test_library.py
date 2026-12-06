@@ -1,4 +1,3 @@
-import io
 import json
 from pathlib import Path
 
@@ -27,7 +26,7 @@ def make_run(root: Path, name="2026-10-20", claim="Nvidia HBM supply is sold out
     run.mkdir(parents=True)
     (run / "ep1.md").write_text(TRANSCRIPT)
     (run / "ep2.md").write_text("## Transcript\n\n[0:00:05] Amazon Trainium demand is rising.\n")
-    (run / "manifest.json").write_text(json.dumps({"run_at": "2026-10-20T10:00:00", "episodes": [
+    (run / "manifest.json").write_text(json.dumps({"run_at": "2026-10-20T10:00:00", "kind": "weekly", "episodes": [
         {"episode_id": "ep1", "file": "ep1.md", "title": "Jensen Huang on HBM", "source": "Show A", "tier": 1,
          "published": "2026-10-19", "url": "https://a.example/ep1", "youtube_id": "abc123", "has_transcript": True,
          "fallback_text": False, "transcript_source": "podcast:transcript", "transcript_url": "https://a.example/ep1.vtt"},

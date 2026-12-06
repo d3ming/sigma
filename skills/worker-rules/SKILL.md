@@ -31,7 +31,7 @@ a worker in a worktree needs and the briefs do not repeat.
 
 ## Never
 
-- Run `sigma today`, `daily`, `fetch`, `transcribe`, or any `x` command that scans X. They start the real pipeline.
+- Run `sigma scan`, `transcribe`, or any `x` command that scans X. They start the real pipeline.
 - Write the real data root's `runs/`, `x/` or `published/`. Read them freely; for a step that writes the X data
   folder, point `$SIGMA_X_DIR` at a copy in your scratch. Published output is private data: it never lands in this
   repository, so keep any you produce in your scratch.

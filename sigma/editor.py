@@ -7,9 +7,9 @@ from urllib.parse import urlsplit
 
 import jsonschema
 
-from . import entities, report
+from . import entities, grounding, rank, report
 from .fetch import segments_from_md
-from .ranked import private_hits
+from .ranked import load as load_ranked, owner_pick_ids, private_hits
 
 FILE = "editor.json"
 MIN_SCORE = 7
@@ -62,29 +62,29 @@ def validate(run_dir: Path, data: dict) -> dict[str, dict]:
         if hashlib.sha256(source.read_bytes()).hexdigest() != episode["source_sha256"]:
             raise ValueError(f"editor: {eid}: source transcript fingerprint differs")
         segs = segments_from_md(source.read_text())
-        last, grams, labels = report._load_transcript(run_dir, row)
+        last, grams, labels = grounding.load_transcript(run_dir, row)
         if last is None or not segs:
             raise ValueError(f"editor: {eid}: no timestamped source transcript")
         for field in ("context", "overview"):
-            if copied := report._longest_copy(episode.get(field) or "", grams):
+            if copied := grounding.longest_copy(episode.get(field) or "", grams):
                 raise ValueError(f"editor: {eid} {field}: {len(copied)} consecutive source words copied")
-        numbers = report.spoken_numbers(report._stream(segs))
+        numbers = report.spoken_numbers(grounding.stream(segs))
         previous = -1
         for field in ("key_insights", "dense_summary"):
             for i, item in enumerate(episode[field]):
                 start, end = item["start"], item["end"]
                 where = f"editor: {eid} {field}[{i}]"
-                if start > end or end > last + report.TS_SLACK:
+                if start > end or end > last + grounding.TS_SLACK:
                     raise ValueError(f"{where}: source interval is outside the transcript")
                 if field == "dense_summary":
                     if start < previous:
                         raise ValueError(f"{where}: summary intervals must be chronological")
                     previous = start
-                if field == "key_insights" and (actual := report._speaker_error(item["speaker"], start, labels)):
+                if field == "key_insights" and (actual := grounding.speaker_error(item["speaker"], start, labels)):
                     raise ValueError(f"{where}: speaker does not match transcript label {actual!r}")
                 text = " ".join(item.get(k) or "" for k in ("text", "why_it_matters"))
                 prose = " ".join(item.get(k) or "" for k in ("title", "text", "why_it_matters", "inference"))
-                if copied := report._longest_copy(prose, grams):
+                if copied := grounding.longest_copy(prose, grams):
                     raise ValueError(f"{where}: {len(copied)} consecutive source words copied")
                 near = {key for timestamp, key in numbers if start - 5 <= timestamp <= end + 5}
                 for key, number in report.cite_numbers(text):
@@ -92,9 +92,9 @@ def validate(run_dir: Path, data: dict) -> dict[str, dict]:
                         raise ValueError(f"{where}: number {number} is not spoken in the cited source interval")
         for i, reference in enumerate(episode.get("references", [])):
             where = f"editor: {eid} references[{i}]"
-            if reference.get("start", 0) > last + report.TS_SLACK:
+            if reference.get("start", 0) > last + grounding.TS_SLACK:
                 raise ValueError(f"{where}: timestamp is outside the transcript")
-            if copied := report._longest_copy(reference["context"], grams):
+            if copied := grounding.longest_copy(reference["context"], grams):
                 raise ValueError(f"{where}: {len(copied)} consecutive source words copied")
             _check_reference_url(reference["url"], where)
             for link in reference.get("supporting_urls", []):
@@ -109,9 +109,13 @@ def unedited(run_dir: str | Path, ranked: dict, min_score: int = MIN_SCORE) -> l
     Raises ValueError when the existing editor.json fails its check."""
     run_dir = Path(run_dir)
     have = load(run_dir)
-    transcribed = {row["episode_id"] for row in json.loads((run_dir / "manifest.json").read_text()).get("episodes", [])
-                   if row.get("has_transcript")}
-    rows = [e for e in ranked["episodes"] if (e.get("score") or 0) >= min_score and e["episode_id"] in transcribed
+    manifest = json.loads((run_dir / "manifest.json").read_text())
+    transcribed = {row["episode_id"] for row in manifest.get("episodes", []) if row.get("has_transcript")}
+    candidates = ranked["episodes"]
+    picks = owner_pick_ids(manifest)
+    if picks and (social := run_dir / rank.INFLUENCER_FILE).is_file():
+        candidates = candidates + [e for e in load_ranked(social, ranking=False)["episodes"] if e["episode_id"] in picks]
+    rows = [e for e in candidates if (e.get("score") or 0) >= min_score and e["episode_id"] in transcribed
             and e["episode_id"] not in have]
     return sorted(rows, key=lambda e: -e["score"])
 

@@ -5,8 +5,8 @@ import re
 
 import pytest
 
-from tests.helpers import private_hits
-from sigma import research, site
+from tests.helpers import private_hits, run_manifest
+from sigma import catalog, markup, research, site
 from sigma.cli import main
 
 EP = "rss:aaa"
@@ -25,6 +25,7 @@ def make_published(root):
     """A weekly whose agent-written text is full of markup and a javascript: link."""
     d = root / "2026-01-05-weekly"
     d.mkdir(parents=True)
+    run_manifest(d, "weekly")
     claim = {"ticker": ["NVDA", "private:Acme"], "claim": "Chips <b>sold</b> out", "speaker": "Jane <i>Doe</i>",
              "timestamp": 3725, "novelty": 2, "verifiable": 1}
     ranked = {"week_of": "2026-01-05", "notes": "2 fetched", "episodes": [
@@ -48,6 +49,7 @@ def make_published(root):
 def make_daily(root):
     d = root / "2026-01-09-daily"
     d.mkdir(parents=True)
+    run_manifest(d, "daily")
     (d / "selected.json").write_text(json.dumps({"episodes": [{"episode_id": "rss:ddd"}]}))
     (d / "report.json").write_text(json.dumps({"date": "2026-01-09", "title": "Daily agent run", "key_insights": ["x"],
                                                "episodes": [{"episode_id": "rss:ddd", "headline": "Chips are tight"}]}))
@@ -70,6 +72,7 @@ def make_daily(root):
 def make_people(root):
     d = root / "2026-01-12-daily"
     d.mkdir(parents=True)
+    run_manifest(d, "daily")
     (d / "report.json").write_text(json.dumps({"date": "2026-01-12", "episodes": [{"episode_id": "rss:eee", "headline": "AWS"}]}))
     base = {"episode_id": "rss:eee", "title": "Jassy on AWS", "show": "Show E", "published": "2026-01-11", "date": "2026-01-11",
             "run": d.name, "url": "https://example.com/e", "youtube_url": "https://www.youtube.com/watch?v=abc",
@@ -84,6 +87,7 @@ def make_speakers(root):
     """One episode whose claims are attributed in every shape the agents write; only named people get a page."""
     d = root / "2026-01-13-daily"
     d.mkdir(parents=True)
+    run_manifest(d, "daily")
     (d / "report.json").write_text(json.dumps({"date": "2026-01-13", "episodes": [{"episode_id": "rss:fff", "headline": "Panel"}]}))
     who = ["Sam Altman", "host (Andrew Ross Sorkin)", "guest (Intel CTO Pushkar Ranade)", "host", "unknown (panelist)", "CNBC anchor",
            "analyst (New Street Research)", "SemiAnalysis analyst (Howie or Sherry Zhang)", None]
@@ -109,9 +113,10 @@ def build(tmp_path, *extra):
 
 @pytest.fixture(autouse=True)
 def no_real_entities(tmp_path, monkeypatch):
-    """`sigma site` reads entities.json from the repo; point it at an empty file so the fixture shows stay untagged."""
+    """`sigma site` reads entities.json from the data root; point it at an empty file so the fixture shows stay untagged."""
     (tmp_path / "entities.json").write_text("{}")
-    monkeypatch.setattr(site, "ENTITIES_FILE", tmp_path / "entities.json")
+    (tmp_path / "site.json").write_text('{"base_url": "https://example.invalid"}\n')
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
 
 
 def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
@@ -151,7 +156,7 @@ def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
     links = re.findall(r"\]\((https://example\.invalid[^)]*)\)", llms)
     assert links
     for u in links:  # every link in llms.txt points at a file that was built
-        assert (out / site.file_of(u.replace("https://example.invalid", ""))).exists(), u
+        assert (out / markup.file_of(u.replace("https://example.invalid", ""))).exists(), u
     assert "/claims.jsonl" in llms and "/llms-full.txt" in llms and "/tickers/NVDA.md" in llms
     full = (out / "llms-full.txt").read_text()
     assert full.index("Jan 13, 2026") < full.index("Jan 12, 2026") < full.index("Jan 9, 2026") < full.index("Week of Jan 5, 2026")
@@ -161,8 +166,8 @@ def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
             continue
         rel = "/" + f.relative_to(out).as_posix()
         url = "/" if rel == "/index.html" else rel[:-len("index.html")] if rel.endswith("/index.html") else rel
-        assert (out / site.file_of(site.md_of(url))).exists(), f
-        assert f'<link rel="alternate" type="text/markdown" href="{site.md_of(url)}">' in f.read_text(), f
+        assert (out / markup.file_of(markup.md_of(url))).exists(), f
+        assert f'<link rel="alternate" type="text/markdown" href="{markup.md_of(url)}">' in f.read_text(), f
     for f in list(out.rglob("*.md")) + [out / "llms.txt", out / "llms-full.txt"]:
         text = f.read_text()
         assert not re.search(r"\b(novelty|verifiable|score|tier)\b", text, re.I), f
@@ -234,12 +239,13 @@ def test_entities_filter_shows_companies_and_lenses(tmp_path):
     make_people(pub)
     one = pub / "2026-01-20-collection"
     one.mkdir()
+    run_manifest(one, "custom")
     ranked = json.loads((pub / "2026-01-05-weekly" / "ranked.json").read_text())
     (one / "ranked.json").write_text(json.dumps({**ranked, "week_of": "2026-01-20", "title": "A chosen set"}))
     out = tmp_path / "dist"
     main(["site", "--out", str(out), "--published", str(pub)])
     assert 'id="chips"' not in (out / "shows/index.html").read_text() and "lensbar" not in (out / "index.html").read_text()  # no entities, no filters
-    site.ENTITIES_FILE.write_text(json.dumps(ENTITIES))
+    (tmp_path / "entities.json").write_text(json.dumps(ENTITIES))
     main(["site", "--out", str(out), "--published", str(pub)])
     index = (out / "shows/index.html").read_text()
     ai, chips, other = index.index('id="ai"'), index.index('id="chips"'), index.index('id="other"')
@@ -263,7 +269,7 @@ def test_entities_filter_shows_companies_and_lenses(tmp_path):
 
 def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate(tmp_path, monkeypatch):
     """Owner-stated rule: one newest-first podcast/video feed. Failure-seen: an editor-only interview advertised a missing expansion fragment; live cards fetched megabyte show originals; metadata-only publisher transcript links disappeared."""
-    site.ENTITIES_FILE.write_text(json.dumps(ENTITIES))
+    (tmp_path / "entities.json").write_text(json.dumps(ENTITIES))
     pub = tmp_path / "published"
     for make in (make_published, make_daily, make_people, make_speakers):
         make(pub)
@@ -326,6 +332,7 @@ def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate
     episodes_path.write_text(json.dumps(episodes))
     earnings = pub / "2026-01-09-earnings"
     earnings.mkdir()
+    run_manifest(earnings, "custom")
     (earnings / "scores.json").write_text(json.dumps({"week_of": "2026-01-09", "rubric": 2, "episodes": []}))
     (earnings / "scores-influencer.json").write_text(json.dumps({"week_of": "2026-01-09", "rubric": 1, "episodes": [
         {"episode_id": "yt:amazon", "title": "Amazon earnings", "source": "Show I", "published": "2026-01-09T21:00:00+00:00",
@@ -366,14 +373,14 @@ def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate
     assert "Public transcript" in podcast_without_claims and "Public transcript" not in creator_without_claims
     public_episodes = {e["episode_id"]: e for e in json.loads((out / "episodes.json").read_text())["episodes"]}
     assert public_episodes["rss:pod4"]["transcript_url"] == "https://example.com/public-podcast.vtt"
-    editor_fragment = (out / site.file_of(site.claims_path("rss:pod4"))).read_text()
+    editor_fragment = (out / markup.file_of(site.claims_path("rss:pod4"))).read_text()
     assert "Pricing limits" in editor_fragment and "The creator distinguishes usage from revenue." in editor_fragment
     assert "The discussion follows the limits on revenue conversion." not in editor_fragment
-    google_page = (out / site.file_of(site.episode_path("yt:google"))).read_text()
+    google_page = (out / markup.file_of(catalog.episode_path("yt:google"))).read_text()
     assert "Show I · Jan 9, 2026" in google_page
     find_rows = {e["i"]: e for e in json.loads((out / "find-index.json").read_text())["eps"]}
-    assert site.episode_path("yt:amazon") in find_rows and site.episode_path("yt:google") in find_rows, sorted(find_rows)
-    assert site.episode_path(EP) in find_rows
+    assert catalog.episode_path("yt:amazon") in find_rows and catalog.episode_path("yt:google") in find_rows, sorted(find_rows)
+    assert catalog.episode_path(EP) in find_rows
     assert "Interview four" in feed and "Creator four" in feed
     assert "Interview three" not in feed and "Creator three" not in feed
     assert feed.index("Boss") < feed.index("Chart week")
@@ -455,8 +462,6 @@ def test_creator_page_lists_videos_and_x_posts_with_a_view_and_is_linked_from_bo
     """A creator page joins their YouTube videos and X posts; the home feed links to it and a post's handle links back."""
     (tmp_path / "sources.yaml").write_text("sources:\n  - {id: show-i, name: Show I, tier: 2, style: influencer, youtube: 'https://y.example/c'}\n")
     (tmp_path / "creators.json").write_text(json.dumps({"creators": [{"id": "show-i", "name": "Ivy Creator", "sources": ["show-i"], "x": ["Someone"]}]}))
-    monkeypatch.setattr(site, "SOURCES_FILE", tmp_path / "sources.yaml")
-    monkeypatch.setattr(site, "CREATORS_FILE", tmp_path / "creators.json")
     pub = tmp_path / "published"
     (pub / "x/stances").mkdir(parents=True)
     (pub / "x/editions").mkdir()
@@ -475,11 +480,11 @@ def test_creator_page_lists_videos_and_x_posts_with_a_view_and_is_linked_from_bo
 
 
 def test_a_claim_with_a_raw_u2028_in_its_text_is_still_read(tmp_path):
-    """failure-seen (the scanner's first X scan; reproduced on site.read_jsonl): json.dumps(ensure_ascii=False) writes U+2028
+    """failure-seen (the scanner's first X scan; reproduced on the site's read_jsonl, now catalog.read_jsonl): json.dumps(ensure_ascii=False) writes U+2028
     raw, str.splitlines() breaks the line there, and the half-line fails to parse and is skipped: the claim vanished from the site."""
     p = tmp_path / "claims.jsonl"
     p.write_text("\n".join(json.dumps(c, ensure_ascii=False) for c in ({"id": 1, "text": "a\u2028b"}, {"id": 2, "text": "ok"})) + "\n", encoding="utf-8")
-    assert [c["id"] for c in site.read_jsonl(p)] == [1, 2]
+    assert [c["id"] for c in catalog.read_jsonl(p)] == [1, 2]
 
 
 def test_a_home_row_opens_to_its_timestamped_summaries_loaded_from_a_small_fragment(tmp_path):
@@ -495,14 +500,14 @@ def test_a_home_row_opens_to_its_timestamped_summaries_loaded_from_a_small_fragm
     srcs = re.findall(r'<div class="epb"[^>]*data-src="([^"]+)"[^>]*data-page="([^"]+)"', home)
     assert srcs and len({s for s, _ in srcs}) == len(srcs)
     for src, page in srcs:
-        frag = (out / site.file_of(src)).read_text()
+        frag = (out / markup.file_of(src)).read_text()
         assert frag.startswith('<ul class="claims') and 'class="ts"' in frag
         if src == site.claims_path("rss:inf"):
             assert frag.startswith('<ul class="claims influencer">')
         assert f'<a href="{page}">Open the episode page</a>' in frag
         claim = re.search(r"<li><p>(.*?)</p>", frag).group(1)
         assert claim not in home  # the summaries are not inlined
-        assert claim in (out / site.file_of(page)).read_text()  # and they are the episode's own page's
+        assert claim in (out / markup.file_of(page)).read_text()  # and they are the episode's own page's
     assert 'role="status"' in home and "li.fold" in home and "aria-expanded" in home  # the script and its status line ride with the rows
     assert 'content="0; url=/"' in (out / "social/index.html").read_text()
     assert ".claims" not in (out / "sitemap.xml").read_text() and ".claims" not in (out / "llms.txt").read_text()  # the fragments are not pages
@@ -519,13 +524,16 @@ def test_a_home_row_opens_to_its_timestamped_summaries_loaded_from_a_small_fragm
 def test_every_run_the_site_builds_passes_verify_and_no_issue_address_dangles(tmp_path, monkeypatch):
     """failure-seen: release reviews found `sigma verify --run` failing on healthy sites (a weekly; a `-daily` name), and the site
     sending a daily issue's address to a home-page day with no row (2026-01-09-daily and 2026-01-12-daily here: their episodes
-    came out the day before). Stated rule (owner, 2026-10-28): a daily issue's address lands on its day on the home page."""
+    came out the day before). Stated rule (owner, 2026-10-28): a daily issue's address lands on its day on the home page.
+    failure-seen (audit 2026-12-05): ticker, person and company pages gave 857 claims an "Issue" link to such a redirect."""
     from sigma import verify
 
     pub = tmp_path / "published"
     special, day = pub / "2026-01-07-latent-space", pub / "2026-01-14"
     special.mkdir(parents=True)
     day.mkdir()
+    run_manifest(special, "custom")
+    run_manifest(day, "daily")
     (special / "ranked.json").write_text(json.dumps({"title": "Latent Space picks", "week_of": "2026-01-07", "episodes": [
         {"episode_id": "rss:sss", "title": "Agents", "source": "Show S", "published": "2026-01-03", "score": 7}]}))
     (day / "report.json").write_text(json.dumps({"date": "2026-01-14", "episodes": [{"episode_id": "rss:ggg", "headline": "Orders"}]}))
@@ -533,26 +541,29 @@ def test_every_run_the_site_builds_passes_verify_and_no_issue_address_dangles(tm
         {"episode_id": "rss:ggg", "title": "Same day", "source": "Show G", "published": "2026-01-14", "score": 7}]}))
     (day / "claims.jsonl").write_text(json.dumps({
         "episode_id": "rss:ggg", "title": "Same day", "show": "Show G", "published": "2026-01-14", "run": day.name,
-        "speaker": "Kim", "timestamp": 5, "text": "Orders doubled", "tickers": [], "url": "https://example.com/g"}) + "\n")
+        "speaker": "Kim", "timestamp": 5, "text": "Orders doubled", "tickers": ["TSM"], "url": "https://example.com/g"}) + "\n")
     creator = pub / "2026-01-14-extra"
     creator.mkdir()
+    run_manifest(creator, "custom")
     (creator / "ranked.json").write_text(json.dumps({"week_of": "2026-01-12", "episodes": []}))
     (creator / "scores-influencer.json").write_text(json.dumps({"episodes": [
         {"episode_id": "yt:creator", "title": "Creator picks", "source": "Creator", "published": "2026-01-14", "score": 7}]}))
     out = build(tmp_path)
 
     def get(url):
-        f = out / site.file_of(url.removeprefix("https://w.test"))
+        f = out / markup.file_of(url.removeprefix("https://w.test"))
         return (200, f.read_text(), 1, "") if f.is_file() else (404, "", 1, "")
 
     monkeypatch.setattr(verify, "get", get)
     runs = [r["run"] for r in json.loads((out / "runs.json").read_text())["runs"]]
     assert {"2026-01-05-weekly", "2026-01-07-latent-space", "2026-01-14", "2026-01-09-daily", "2026-01-12-daily"} <= set(runs)
     creator_run = next(r for r in json.loads((out / "runs.json").read_text())["runs"] if r["run"] == creator.name)
-    assert (creator_run["kind"], creator_run["date"]) == ("daily", "2026-01-14")
+    assert (creator_run["kind"], creator_run["date"]) == ("custom", "2026-01-14")
     for run in runs:
         main(["verify", "https://w.test/", "--run", run])  # exits on any problem
     assert 'url=/#d-2026-01-14"' in (out / "runs/2026-01-14/index.html").read_text()
+    issue_links = {m for p in out.rglob("*.html") for m in re.findall(r'<a href="/runs/([^/"]+)/">Issue</a>', p.read_text())}
+    assert "2026-01-14" not in issue_links and all("http-equiv" not in (out / "runs" / r / "index.html").read_text() for r in issue_links)
     with pytest.raises(SystemExit):
         main(["verify", "https://w.test/", "--run", "2026-01-13-weekly"])
 
@@ -565,7 +576,7 @@ def test_the_analytics_script_is_requested_only_when_site_config_turns_it_on(tmp
     monkeypatch.setenv("SIGMA_SITE_CONFIG", str(cfg))
     for body, wanted in (("{}", False), ('{"analytics": true}', True)):
         cfg.write_text(body)
-        site.build(pub, tmp_path / f"dist{wanted}")
+        site.build(pub, tmp_path / f"dist{wanted}", "https://example.invalid")
         assert ("/_vercel/insights/script.js" in (tmp_path / f"dist{wanted}" / "index.html").read_text()) is wanted
 
 
@@ -579,7 +590,7 @@ def test_signals_sits_beside_the_podcast_home_with_at_least_three_picks_and_agen
     assert "<h2>Podcasts & YouTube</h2>" in (out / "index.html").read_text() and (out / "signals/index.html").exists() and "No signals are published yet" in (out / "signals/index.html").read_text() and "signals-panel" not in (out / "index.html").read_text()
     visible_routes = [path for path, _, _ in site.NAV_PRIMARY]
     visible_routes.extend(("/signals/",))
-    assert all((out / site.file_of(path)).exists() for path in visible_routes)
+    assert all((out / markup.file_of(path)).exists() for path in visible_routes)
     social = (out / "social/index.html").read_text()
     assert 'content="0; url=/"' in social
     assert "What the sources say, not advice." not in (out / "index.html").read_text()
@@ -675,7 +686,7 @@ def test_research_posts_are_allowlisted_safe_and_fail_before_replacing_site(tmp_
         post["body"] = text
         (posts_dir / "agent-workflows.json").write_text(json.dumps(post))
         with pytest.raises(ValueError, match="not publishable") as exc:
-            site.build(tmp_path / "published", out)
+            site.build(tmp_path / "published", out, "https://example.invalid")
         assert "DATABASE_PASSWORD" not in str(exc.value) and "synthetic-example-123" not in str(exc.value)
         assert (out / "index.html").read_text() == "previous valid site"
 
@@ -700,7 +711,7 @@ def test_user_pick_survives_newer_issue_without_changing_rating_floor():
     score = {"episode_id": eid, "score": 3, "reason": "Limited new evidence"}
     old = {"name": "older", "meta": {eid: meta}, "claims": [], "scored": [score], "rubric": 1}
     new = {"name": "newer", "meta": {eid: {**meta, "user_pick": False, "topics": []}}, "claims": [], "scored": [score], "rubric": 1}
-    reg = site.build_episodes([new, old])
+    reg = catalog.build_episodes([new, old])
     ent = entities.Entities(topic_names={"methods": "Methods"}, show_topics={"example-show": ["methods"]})
     site.annotate(reg, ent)
     e = reg[eid]
@@ -711,6 +722,30 @@ def test_user_pick_survives_newer_issue_without_changing_rating_floor():
     assert site.episode_json(e)["user_pick"] is True
     assert site.find_index(reg, ent, {})["eps"][0]["user_pick"] is True
     assert '/find/?picks=1' in site.episode_page(e)
+
+
+def test_creator_pick_retains_its_editorial_when_an_interview_copy_exists(tmp_path):
+    pub = tmp_path / "published"
+    make_published(pub)
+    make_daily(pub)
+    creator = pub / "2026-01-09-daily"
+    old = pub / "2026-01-05-weekly"
+    old_rank = json.loads((old / "ranked.json").read_text())
+    older_episode = dict(old_rank["episodes"][0], episode_id="rss:inf", title="Chart week", source="Show I")
+    old_rank["episodes"].append(older_episode)
+    (old / "ranked.json").write_text(json.dumps(old_rank))
+    rows = json.loads((creator / "episodes.json").read_text())
+    video = "https://www.youtube.com/watch?v=Abcdefgh123"
+    rows[0].update(user_pick=True, youtube_url=video, editor_source="YouTube audio",
+                   key_insights=[{"title": "Check the timing", "text": "Wait for the setup.",
+                                  "speaker": "host", "start": 95, "end": 105}])
+    (creator / "episodes.json").write_text(json.dumps(rows))
+    out = tmp_path / "dist"
+    main(["site", "--out", str(out), "--published", str(pub)])
+    picks = [e for e in json.loads((out / "find-index.json").read_text())["eps"] if "rss_inf.html" in e["i"]]
+    assert len(picks) == 1 and picks[0]["user_pick"]
+    page = (out / "episodes/rss_inf.html").read_text()
+    assert "Check the timing" in page and f"{video}&amp;t=95s" in page
 
 
 def test_one_episode_that_arrived_by_feed_and_by_youtube_is_one_card():
@@ -728,8 +763,8 @@ def test_one_episode_that_arrived_by_feed_and_by_youtube_is_one_card():
               "meta": {"yt:P735f1xlpL0": {"episode_id": "yt:P735f1xlpL0", "key_insights": [{"title": "t"}]}},
               "scored": [{"episode_id": "yt:P735f1xlpL0", "score": 7}], "episodes": [], "themes": None, "rubric": 1}
     runs = [feed, mirror]
-    assert site.merge_same_episodes(runs) == {"rss:f66c": "yt:P735f1xlpL0"}
-    reg = site.build_episodes(runs)
+    assert catalog.merge_same_episodes(runs) == {"rss:f66c": "yt:P735f1xlpL0"}
+    reg = catalog.build_episodes(runs)
     assert sorted(reg) == ["yt:P735f1xlpL0", "yt:other"]
     e = reg["yt:P735f1xlpL0"]
     assert len(e["claims"]) == 3 and e["score"] == 7 and e["apple_url"] == "https://podcasts.apple.com/x" and e["youtube_url"] == video
@@ -741,6 +776,7 @@ def test_a_social_video_that_arrived_by_feed_and_by_youtube_is_listed_once(tmp_p
     and rss:f59b78c6004968f6; the merge ran on the Deep issues only, so the Social list kept both."""
     d = tmp_path / "published" / "2026-10-30"
     d.mkdir(parents=True)
+    run_manifest(d, "daily")
     video = "https://www.youtube.com/watch?v=oDMzv7MN-Ks"
     when = "2026-10-30T15:02:13+00:00"
     def scored(eid, score, n):

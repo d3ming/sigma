@@ -1,7 +1,5 @@
 """Where a reader can listen: the link `sigma links` gives each selected episode, the links the published files and site carry,
 and the show-links file. Real title pairs from past weeks; every network call below is a fake."""
-import copy
-import hashlib
 import json
 import re
 import subprocess
@@ -9,101 +7,15 @@ import subprocess
 import pytest
 import yaml
 
-from sigma import links, published, ranked, report, showlinks, site
+from sigma import links, published, ranked, showlinks, site
 from sigma.digest import render, show_line
 from sigma.ranked import RankedError
-from tests.helpers import REPORT
+from tests.helpers import run_manifest
 
-APPLE = "https://podcasts.apple.com/us/podcast/plain-english/id1594471023"
-SHOW_APPLE = "https://podcasts.apple.com/us/podcast/the-a16z-show/id1594471024"
-TITLE = "The AI Story Wall Street Doesn't Want to Hear"
-
-
-def ap(name, date, i, **kw):
-    return {"wrapperType": "podcastEpisode", "trackName": name, "releaseDate": f"{date}T08:00:00Z",
-            "trackViewUrl": f"https://podcasts.apple.com/us/podcast/x/id1594471023?i={i}&uo=4", **kw}
-
-
-GUID = "tag:example.com,2026:ep-9"
-LOOKUP = {"results": [
-    {"wrapperType": "track", "collectionName": "Plain English"},
-    ap(TITLE, "2026-10-23", 111), ap(TITLE, "2026-08-01", 222),  # the same title two months earlier is another episode
-    ap("Something else entirely", "2026-10-23", 333),
-    ap("Sundar Pichai, Part 2", "2026-10-23", 2),
-    ap("Retitled for Apple", "2026-10-20", 7, episodeGuid=GUID),
-    ap("Daily Briefing", "2026-10-25", 25), ap("Daily Briefing", "2026-10-24", 24),
-    ap("Renamed", "2026-10-20", 5, episodeUrl="https://cdn.example.com/show/ep5.mp3?x=1"),
-]}
 JASSY = {"title": "Amazon CEO Andy Jassy on the $220 Billion AI Buildout", "show": "The a16z Show", "published": "2026-10-23"}
 JASSY_V = "Amazon CEO Andy Jassy: $220 Billion, Still Can't Meet AI Demand"
 EP = {"title": "The New Apex Predator: CrowdStrike CEO George Kurtz on Adversaries", "show": "No Priors",
       "published": "2026-10-22", "guests": [{"name": "George Kurtz", "role": "CEO"}, {"name": "Sarah Guo", "role": "host"}]}
-
-
-def sel(eid, show, title, published="2026-10-23", **kw):
-    return {"episode_id": eid, "show": show, "title": title, "published": published, **kw}
-
-
-def test_fill_gives_each_selected_episode_its_best_listen_link(tmp_path):
-    """`sigma links`: a verified YouTube video when there is one; else an Apple episode page matched on the title and date, or on
-    the feed's own identity; else the page the feed gave; the show's Apple page only when nothing better exists."""
-    run = tmp_path / "run"
-    run.mkdir()
-    audio_eid = "rss:" + hashlib.sha1(GUID.encode()).hexdigest()[:16]
-    eps = [
-        sel("home", "Plain English", TITLE, url="https://www.theringer.com/"),  # the show's homepage is not an episode page
-        sel("good", "OK Show", TITLE, url="https://ok.example/episodes/1"),
-        sel("nothing", "Plain English", "No such episode", url=""),
-        sel("part1", "Plain English", "Sundar Pichai, Part 1"),  # only Part 2 is on Apple
-        sel(audio_eid, "Plain English", "Original title", url=""),
-        sel("closest", "Plain English", "Daily Briefing", url=""),
-        sel("enclosure", "Plain English", "Original", url="", audio_url="https://dts.podtrac.com/redirect.mp3/cdn.example.com/show/ep5.mp3?source=feed"),
-        sel("unverified", "No Priors", EP["title"], "2026-10-22", url="https://x.com/ep", youtube_url="https://youtu.be/abcdefghijk"),
-        sel("notes", "The a16z Show", JASSY["title"], url="https://traffic.megaphone.fm/x.mp3",
-            description="Prev: https://youtu.be/AAAAAAAAAAA Watch: https://www.youtube.com/watch?v=BBBBBBBBBBB&t=1"),
-        sel("channel", "Chan Show", JASSY["title"], url=""),
-    ]
-    (run / "selected.json").write_text(json.dumps({"episodes": eps}))
-    (run / "manifest.json").write_text(json.dumps({"episodes": [{k: e[k] for k in ("episode_id", "title", "audio_url") if k in e} for e in eps]}))
-    sl = tmp_path / "show_links.yaml"
-    sl.write_text(yaml.safe_dump({"pe": {"name": "Plain English", "site": "https://www.theringer.com/", "youtube": "", "apple": APPLE, "spotify": ""},
-                                  "ok": {"name": "OK Show", "site": "", "youtube": "", "apple": APPLE, "spotify": ""}}))
-    src = tmp_path / "sources.yaml"
-    src.write_text(yaml.safe_dump({"sources": [{"id": "chan", "name": "Chan Show", "rss": "https://feed/c", "youtube_channel_id": "UCchan"}]}))
-
-    def get(url):
-        return LOOKUP if "lookup" in url else {"results": []}
-
-    def fetch(url, **k):
-        if "oembed" in url and "AAAAAAAAAAA" in url:
-            return json.dumps({"title": "Other episode entirely", "author_name": "Show"})
-        if "oembed" in url and "BBBBBBBBBBB" in url:
-            return json.dumps({"title": JASSY["title"], "author_name": "The a16z Show"})
-        if "oembed" in url:
-            return json.dumps({"title": "unrelated", "author_name": "Someone"})
-        if "videos.xml" in url:
-            return ("<feed><entry><yt:videoId>zzzzzzzzzzz</yt:videoId><title>Other episode</title><published>2026-10-23</published></entry>"
-                    "<entry><yt:videoId>ccccccccccc</yt:videoId><title>Amazon CEO Andy Jassy: $220 Billion, Still Can&#39;t Meet AI Demand</title>"
-                    "<published>2026-10-23T09:00:00+00:00</published></entry></feed>")
-        raise OSError("no network")
-
-    out = links.fill(run, src, get=get, fetch=fetch, show_links=sl)
-    listen = {k: v[1] for k, v in out.items()}
-    assert listen["home"].endswith("?i=111") and "&uo" not in listen["home"]
-    assert listen["good"] == "https://ok.example/episodes/1"
-    assert listen["nothing"] == APPLE and listen["part1"] == APPLE  # the show's page, not another part's page
-    assert listen[audio_eid].endswith("?i=7") and listen["enclosure"].endswith("?i=5") and listen["closest"].endswith("?i=24")
-    assert out["unverified"] == (None, "https://x.com/ep")
-    assert out["notes"][0] == "https://www.youtube.com/watch?v=BBBBBBBBBBB"  # the note's first link is another episode
-    assert out["channel"][0] == "https://www.youtube.com/watch?v=ccccccccccc"
-    chosen = {e["episode_id"]: e for e in json.loads((run / "selected.json").read_text())["episodes"]}
-    assert "youtube_url" not in chosen["unverified"] and chosen["notes"]["youtube_url"].endswith("BBBBBBBBBBB")
-    rows = {e["episode_id"]: e for e in json.loads((run / "manifest.json").read_text())["episodes"]}
-    assert rows["home"]["listen_url"] == chosen["home"]["listen_url"] and rows["channel"]["youtube_url"].endswith("ccccccccccc")
-    # a show whose Apple page cannot be read still gets its own page link
-    again = links.fill(run, src, get=lambda u: (_ for _ in ()).throw(OSError("down")), fetch=lambda u, **k: (_ for _ in ()).throw(OSError("down")),
-                       show_links=sl)
-    assert again["nothing"][1] == APPLE
 
 
 def test_a_youtube_video_must_look_like_the_episode_and_be_from_its_week():
@@ -282,7 +194,7 @@ def make_run(tmp_path):
     run.mkdir(parents=True)
     (run / "a.md").write_text("## Transcript\n\n[0:01:01] Capacity demand is running ahead of current supply.\n")
     (run / "b.md").write_text("## Transcript\n\n[0:01:01] Capacity demand is running ahead of current supply.\n")
-    (run / "manifest.json").write_text(json.dumps({"episodes": [
+    (run / "manifest.json").write_text(json.dumps({"kind": "weekly", "episodes": [
         {"episode_id": "rss:a", "title": "A", "source": "Show A", "published": "2026-10-20", "tier": 1, "file": "a.md",
          "has_transcript": True, "description": "private show notes", "audio_url": "https://x/a.mp3", "youtube_id": "abcdefghijk"},
         {"episode_id": "rss:b", "title": "B", "source": "Show B", "published": "2026-10-21", "tier": 1,
@@ -309,6 +221,7 @@ def names(h):
 def build_site(tmp_path, meta):
     d = tmp_path / "published" / "2026-10-17-weekly"
     d.mkdir(parents=True)
+    run_manifest(d, "weekly")
     ep = {"episode_id": "rss:a", "title": "Jassy on AWS", "source": "Show A", "tier": 1, "published": "2026-10-20", "score": 8,
           "url": "https://example.com/e", "rank": 1, "claims": [{"claim": "Capacity is sold out", "speaker": "Andy Jassy (Amazon CEO)",
                                                                   "timestamp": 90, "ticker": ["AMZN"]}]}
@@ -435,43 +348,11 @@ def test_published_files_and_the_site_carry_the_links_and_nothing_private(tmp_pa
     assert "[Spotify (show)](https://open.spotify.com/show/abc)" in (only_show / "runs/2026-10-17-weekly.md").read_text()
 
 
-def test_the_report_links_youtube_then_the_listen_page_and_refuses_tracking_and_audio_urls(tmp_path):
-    for url in ["https://pdst.fm/e/x", "https://a.com/ep.m4a?x=1", "ftp://x"]:
-        assert links.bad_url(url), url
-    for url in ["https://www.youtube.com/watch?v=abcdefghijk", "https://allinchamathjason.libsyn.com/some-episode"]:
-        assert links.bad_url(url) is None, url
-    data = copy.deepcopy(REPORT)
-    for e in data["episodes"]:
-        e["url"] = "https://traffic.megaphone.fm/a.mp3"
-    chosen = [{"episode_id": "yt:a", "youtube_url": "https://www.youtube.com/watch?v=aaaaaaaaaaa"},
-              {"episode_id": "yt:b", "listen_url": "https://podcasts.apple.com/us/podcast/x/id1?i=2"}, {"episode_id": "yt:c"}]
-    (tmp_path / "selected.json").write_text(json.dumps({"episodes": chosen}))
-    report.attach_links(data, tmp_path)
-    md = report.render(report.validate(data, "report"))
-    assert "1. **[Jane on robots](https://www.youtube.com/watch?v=aaaaaaaaaaa)**" in md
-    assert "2. **[Jane on robots](https://podcasts.apple.com/us/podcast/x/id1?i=2)**" in md
-    assert "3. **Jane on robots** Widget Show" in md and ".mp3" not in md
-    assert "## [Jane on robots](https://www.youtube.com/watch?v=aaaaaaaaaaa)" in md and "aaaaaaaaaaa&t=75s" in md
-    bad = copy.deepcopy(REPORT)
-    bad["essential"][0]["listen_url"] = "https://chrt.fm/track/x"
-    with pytest.raises(RankedError, match="tracking"):
-        report.validate(bad, "report")
-
-
-def chan_xml(chan, titles):
-    return f"<feed><title>{chan}</title>" + "".join(f"<entry><title>{t}</title></entry>" for t in titles) + "</feed>"
-
-
-def test_show_links_are_discovered_filled_verified_and_only_a_wrong_channel_is_blanked(tmp_path, monkeypatch):
+def test_show_links_are_discovered_and_filled_without_overwriting_a_person(tmp_path):
     out = ("https://www.youtube.com/channel/UCbloomberg\tBloomberg Podcasts\n"
            "https://www.youtube.com/channel/UCbigtech\tBig Technology Podcast\n")
     assert showlinks.yt_channel_search("Big Technology Podcast", run=lambda cmd: out) == "https://www.youtube.com/channel/UCbigtech"
     assert showlinks.yt_channel_search("Supply Chained", run=lambda cmd: "https://www.youtube.com/channel/UCnow\tSupply Chain Now\n") == ""
-
-    def dead(url, **k):
-        raise OSError("HTTP Error 404")
-
-    assert showlinks.channel_titles("UCx", dead, run=lambda cmd: "Semi Doped\tFirst video\nSemi Doped\tSecond video\n") == ("Semi Doped", ["First video", "Second video"])
     assert showlinks.name_like("Apple Events", "Apple") and showlinks.name_like("Sourcery", "Sourcery with Molly O'Shea")
     assert not showlinks.name_like("Supply Chained", "Supply Chain Now") and not showlinks.name_like("Big Technology Podcast", "Bloomberg Podcasts")
     src = {"id": "x", "name": "Show X", "rss": "https://feed/x", "youtube_channel_id": "UCabc"}
@@ -506,62 +387,15 @@ def test_show_links_are_discovered_filled_verified_and_only_a_wrong_channel_is_b
     assert changed == {"x": ["youtube"]} and "calls-y" not in showlinks.load(path) and showlinks.by_name(path)["show x"]["youtube"] == "https://yt"
     assert show_line({"site": "https://s", "youtube": "", "apple": "https://a", "spotify": ""}) == "Show: [Site](https://s) · [Apple](https://a)"
     assert show_line({}) == ""
-    # verify: reports, edits nothing; --fix blanks only a channel with another name and other videos
-    monkeypatch.setattr(links, "ytdlp_run", lambda *a, **k: (_ for _ in ()).throw(OSError("no yt-dlp in tests")))
-    chans = {"a": "Show A", "b": "Show B", "c": "Show C", "d": "Show D"}
-    vsrc, vpath = tmp_path / "v-sources.yaml", tmp_path / "v-show_links.yaml"
-    vsrc.write_text(yaml.safe_dump({"sources": [{"id": k, "name": v, "rss": f"https://feed/{k}"} for k, v in chans.items()]}))
-    vpath.write_text(yaml.safe_dump({k: {"name": v, "site": "", "youtube": f"https://www.youtube.com/channel/UC{k * 22}", "apple": "", "spotify": ""}
-                                     for k, v in chans.items()}))
-    before = vpath.read_text()
-    titles = ["Episode one about chips", "Episode two about power", "Episode three about bonds"]
-    xml = {"a": chan_xml("Show A", titles), "b": chan_xml("Other Network", ["Cooking pasta", "Cat videos", "Guitar lesson"]),  # wrong channel
-           "c": chan_xml("Show C", ["Cooking pasta", "Cat videos", "Guitar lesson"])}  # right name, retitled videos
-
-    def yt(url):
-        k = url.split("UC")[1][0]
-        if k == "d":
-            raise OSError("timeout")
-        return xml[k]
-
-    class Feed:
-        entries = [{"title": t} for t in titles]
-
-    rows = showlinks.verify(vsrc, vpath, yt_fetch=yt, parse=lambda u: Feed(), sleep=lambda s: None)
-    assert {r["id"]: r["status"] for r in rows} == {"a": "ok", "b": "mismatch", "c": "mismatch", "d": "unreachable"}
-    assert vpath.read_text() == before
-    assert [r["id"] for r in showlinks.apply_fix(vpath, rows)] == ["b"]  # c is named like the show, d is unreachable
-    data = showlinks.load(vpath)
-    assert data["b"]["youtube"] == "" and data["a"]["youtube"] and data["c"]["youtube"] and data["d"]["youtube"]
-    assert showlinks.classify_youtube(["Cooking pasta", "Cat videos"], ["only one"])[0] == "unreachable"  # thin evidence never blanks a link
-    calls = []
-
-    def blocked(url):
-        calls.append(url)
-        raise showlinks.Blocked("HTTP 429")
-
-    rows = showlinks.verify(vsrc, tmp_path / "v-show_links.yaml", yt_fetch=blocked, parse=lambda u: Feed(), sleep=lambda s: None)
-    assert len(calls) == 1 and {r["status"] for r in rows} == {"unreachable"}  # after one block it stops asking YouTube
-    assert showlinks.apply_fix(tmp_path / "v-show_links.yaml", rows) == []
 
 
 def test_transcript_links_prefer_the_publishers_page_then_youtube_captions(tmp_path):
-    from sigma.links import backfill_transcript_urls, transcript_link
+    from sigma.links import transcript_link
 
     assert transcript_link({"transcript_url": "https://cdn.example.com/t/1.html"}) == "https://cdn.example.com/t/1.html"
     assert transcript_link({"transcript_url": "https://x/ep.mp3"}) is None
     assert transcript_link({"transcript_source": "youtube-captions (mirror)", "youtube_id": "abcdefghijk"}) == "https://www.youtube.com/watch?v=abcdefghijk"
     assert transcript_link({"transcript_source": "whisper (30 min)", "youtube_id": "abcdefghijk"}) is None
-    (tmp_path / "manifest.json").write_text(json.dumps({"episodes": [
-        {"episode_id": "a", "title": "Episode One", "source_tag": "x", "transcript_source": "podcast:transcript"},
-        {"episode_id": "b", "title": "Unrelated", "source_tag": "x", "transcript_source": "podcast:transcript"}]}))
-    src = tmp_path / "sources.yaml"
-    src.write_text(yaml.safe_dump({"sources": [{"id": "x", "name": "X", "rss": "https://feed/x"}]}))
-    entry = {"title": "Episode One", "links": [{"rel": "transcript", "href": "https://t/1.vtt", "type": "text/vtt"}]}
-    feed = type("F", (), {"entries": [type("E", (dict,), {})(entry)]})()
-    assert backfill_transcript_urls(tmp_path, src, parse=lambda u: feed) == {"missing": 2, "found": 1}
-    rows = {r["episode_id"]: r for r in json.loads((tmp_path / "manifest.json").read_text())["episodes"]}
-    assert rows["a"]["transcript_url"] == "https://t/1.vtt" and "transcript_url" not in rows["b"]
     d = {"week_of": "2026-10-14", "run_dir": "runs/2026-10-21", "ranked_by": "editor", "episodes": [
         {"rank": 1, "episode_id": "yt:1", "title": "Ep 1", "url": "https://www.youtube.com/watch?v=1", "source": "S", "tier": 1,
          "published": "2026-10-19", "score": 9, "reason": "why", "claims": [], "transcript_url": "https://cdn.example.com/t.html"}]}

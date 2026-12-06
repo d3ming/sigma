@@ -3,10 +3,12 @@ import os
 import resource
 import tempfile
 import time
+from pathlib import Path
 
 import pytest
 
 os.environ["SIGMA_DATA_ROOT"] = tempfile.mkdtemp(prefix="sigma-tests-")
+(Path(os.environ["SIGMA_DATA_ROOT"]) / "site.json").write_text('{"base_url": "https://example.invalid"}\n')
 
 TEST_SECONDS = 1.0
 SUITE_TARGET_SECONDS = 5.0

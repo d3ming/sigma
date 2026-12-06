@@ -97,13 +97,12 @@ def partial(row: dict) -> str | None:
 
 
 def same_media(a: dict, b: dict) -> bool:
-    """Same episode, same enclosure or YouTube video, and lengths within LENGTH_TOLERANCE wherever both are known: an
-    ad-shifted enclosure or a different video is different media even under one episode id."""
-    if a["episode_id"] != b["episode_id"]:
-        return False
+    """Same enclosure or YouTube video (or, with neither known, the same episode id), and lengths within LENGTH_TOLERANCE
+    wherever both are known: an ad-shifted enclosure or a different video is different media even under one episode id,
+    and a show + title match is never evidence of the same media."""
     audio, other = norm_audio(a.get("audio_url")), norm_audio(b.get("audio_url"))
-    keyed = audio or other or video(a) or video(b)
-    if keyed and not ((audio and audio == other) or (video(a) and video(a) == video(b))):
+    shared = (audio and audio == other) or (video(a) and video(a) == video(b))
+    if not shared and (a["episode_id"] != b["episode_id"] or audio or other or video(a) or video(b)):
         return False
     for k in ("media_seconds", "duration"):
         x, y = a.get(k), b.get(k)
@@ -160,8 +159,7 @@ def choose(copies: list[Copy], target: dict | None = None) -> tuple[Copy | None,
     Copies come oldest run first, so a tie keeps the oldest."""
     skipped, eligible = [], []
     for c in copies:
-        why = (LEGACY if c.legacy else partial(c.row)
-               or ("different media" if target and c.row["episode_id"] == target["episode_id"] and not same_media(target, c.row) else None))
+        why = LEGACY if c.legacy else partial(c.row) or ("different media" if target and not same_media(target, c.row) else None)
         (skipped if why else eligible).append((c, why) if why else c)
     if not eligible:
         return None, skipped

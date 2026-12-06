@@ -37,7 +37,7 @@ and people before ingesting. Neither setup nor a local build publishes a site or
 
 For a request to ingest named sources and report on a topic, follow [ingest-request](skills/ingest-request/SKILL.md). Use [signal-discovery](skills/signal-discovery/SKILL.md) for a bounded US-market sweep and [source-reading](skills/source-reading/SKILL.md) to read the underlying evidence across source types. [The source comparison](docs/source-research.md) explains the design choices.
 
-Start with `sigma --help` and `sigma doctor`. For a complete day, use the [daily update skill](skills/daily-update/SKILL.md), which coordinates video ingest, the podcast issue, and the independent X scan. The existing [daily prompt](prompts/daily.md) and [X workflow](skills/x-daily/SKILL.md) remain their task instructions. Agents sharing one instance follow [docs/operators.md](docs/operators.md): one publisher, any number of contributors. Every claim needs a source, speaker and timestamp. Fix a failed grounding check before publishing.
+Start with `sigma --help` and `sigma doctor`. Agents sharing one instance follow [docs/operators.md](docs/operators.md): one publisher, any number of contributors. Every claim needs a source, speaker and timestamp. Fix a failed grounding check before publishing.
 
 Use `sigma transcribe <run> --language zh` for newly decoded Mandarin audio. Existing transcripts are reused.
 Use `sigma translate-audio <audio-file> --language zh --out <translation.json>` for a separate,

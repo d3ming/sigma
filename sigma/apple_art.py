@@ -11,7 +11,7 @@ from . import feedcache
 def collection_image(collection_id: int, get=None) -> str | None:
     url = f"https://itunes.apple.com/lookup?id={collection_id}"
     directory = feedcache.cache_dir()
-    cached = feedcache._read(url, directory)
+    cached = feedcache.read_cache(url, directory)
     if cached and cached.get("collection_id") == collection_id:
         return feedcache.image_url(cached.get("image_url"))
     try:
@@ -23,7 +23,7 @@ def collection_image(collection_id: int, get=None) -> str | None:
                     and (image := feedcache.image_url(row.get("artworkUrl600") or row.get("artworkUrl100")))), None)
         if not art:
             raise ValueError("matching collection artwork missing")
-        feedcache._write(url, directory, {"v": feedcache.VERSION, "url": url, "saved": time.time(),
+        feedcache.write_cache(url, directory, {"v": feedcache.VERSION, "url": url, "saved": time.time(),
                                          "collection_id": collection_id, "image_url": art})
         return art
     except (requests.RequestException, ValueError, TypeError, AttributeError) as error:

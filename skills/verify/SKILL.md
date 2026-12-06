@@ -26,7 +26,7 @@ DRIVER="$PWD/.agents/skills/verify/scripts/control.py"
 ```
 
 Launch requires an empty scratch directory. It seeds one current, scored, picked episode with an insight and two
-chronological sections; runs the normal checked `sigma publish` export and `sigma site` build; then starts a
+chronological sections; runs the normal checked `sigma export` and `sigma site` build; then starts a
 loopback static server on an unused port. Printed instance JSON means the seeded episode and homepage are usable.
 Helper subprocesses replace inherited `SIGMA_` overrides with scratch-only settings. All data, SQLite, output and logs stay under `VERIFY_WORK`. No operator configuration, scanner, media fetch or Vercel
 command is used. The static server mirrors clean HTML paths but does not run the serverless search API.

@@ -16,8 +16,8 @@ from pathlib import Path
 
 from .links import yt_id
 from .paths import data_root
-from .publication_policy import MIN_SCORE
-from .site import episode_scores, one_release, run_date, scored_here
+from .library import run_date
+from .catalog import episode_scores, one_release, scored_here, social_listed
 
 WITHHELD = "withheld.json"
 LISTS = ("episodes.json", "social/episodes.json")
@@ -134,9 +134,8 @@ def baseline(base_url: str, previous: Path | None, first: bool) -> tuple[dict, l
 
 def scored_runs(root: Path) -> dict[str, dict]:
     """{run name: {episode id: scored record}} for every run in runs/ with a ranking or scores: every interview score, and each
-    Social score the site lists. The Social list shows an episode whose score is at MIN_SCORE or higher and that has a page,
-    which its claims always give it. Its score is the site's choice (site.episode_scores over the scores each run made,
-    site.scored_here); an episode with no such score, which the site drops, is held to the scores the runs carry."""
+    Social score the site lists (site.social_listed). Its score is the site's choice (site.episode_scores over the scores each
+    run made, site.scored_here); an episode with no such score, which the site drops, is held to the scores the runs carry."""
     folders = [d for d in sorted((root / "runs").iterdir()) if d.is_dir()] if (root / "runs").is_dir() else []
     out, social = {}, []
     for d in folders:
@@ -147,14 +146,13 @@ def scored_runs(root: Path) -> dict[str, dict]:
         records = lambda name: [e for e in (read.get(name) or {}).get("episodes") or [] if isinstance(e, dict) and isinstance(e.get("score"), int)]
         out[d.name] = {e["episode_id"]: e for name in SCORED for e in records(name)}
         doc = read.get(SOCIAL_SCORED) or {}
-        social.append({"name": d.name, "date": run_date(d.name, read.get("ranked.json"), read.get("report.json")),
+        manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        social.append({"name": d.name, "date": run_date(d.name, manifest, read.get("ranked.json"), read.get("report.json")),
                        "rubric": doc.get("rubric") or 1, "carried": records(SOCIAL_SCORED)})
     social.sort(key=lambda r: (r["date"], r["name"]), reverse=True)
     kept = episode_scores([{**r, "scored": [e for e in r["carried"] if scored_here(e, r["name"])]} for r in social])
-    with_claims = {e["episode_id"] for r in social for e in r["carried"] if e.get("claims")}
     for r in social:
-        out[r["name"]].update({e["episode_id"]: e for e in r["carried"] if e["episode_id"] in with_claims
-                               and kept.get(e["episode_id"], (e, 0))[0]["score"] >= MIN_SCORE})
+        out[r["name"]].update({e["episode_id"]: e for e in r["carried"] if social_listed(kept.get(e["episode_id"], (e, 0))[0])})
     return out
 
 

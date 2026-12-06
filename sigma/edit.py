@@ -70,7 +70,7 @@ def edit_one(run: Path, row: dict, source: Path, fixes: int) -> tuple[dict | Non
     safe = row["episode_id"].replace(":", "_")
     draft, log = drafts / f"{safe}.json", drafts / f"{safe}.log"
     _, _, role = agent()
-    facts = {"repo": ROOT, "transcript": source, "draft": draft, "episode_id": row["episode_id"], "entities": entities.ENTITIES_FILE}
+    facts = {"repo": ROOT, "transcript": source, "draft": draft, "episode_id": row["episode_id"], "entities": entities.entities_file()}
     entry, error, mine = check_draft(run, draft, row["episode_id"], source)
     runs = 0
     while entry is None and runs <= fixes:
@@ -130,3 +130,34 @@ def edit_cmd(args) -> None:
     print(f"[editor] {len(checked)} episodes in {editor.FILE}")
     if failed:
         sys.exit(f"[edit] {len(failed)} episode(s) have no entry: {', '.join(failed)}")
+
+
+def safe(episode_id: str) -> str:
+    return episode_id.replace(":", "_")
+
+
+def read_speakers(run_dir: str | Path, ids: list[str] | None = None, jobs: int = 4) -> list[str]:
+    """Have Codex read each episode's description and whole transcript (prompts/speakers.md) and write rank/speakers-<id>-out.json,
+    for the episodes that have a transcript and no such file yet, or just `ids`. Returns the ids it read. Run `speakers.record_run` after."""
+    run_dir = Path(run_dir)
+    rank = run_dir / "rank"
+    rank.mkdir(exist_ok=True)
+    man = json.loads((run_dir / "manifest.json").read_text())
+    todo = [e for e in man["episodes"] if e.get("file") and (run_dir / e["file"]).is_file()
+            and (e["episode_id"] in ids if ids else not (rank / f"speakers-{safe(e['episode_id'])}-out.json").exists())]
+    template = (ROOT / "prompts" / "speakers.md").read_text()
+    model, effort, _ = agent()
+
+    def one(e: dict) -> str:
+        out = rank / f"speakers-{safe(e['episode_id'])}-out.json"
+        out.unlink(missing_ok=True)
+        facts = {"episode_id": e["episode_id"], "title": e.get("title") or "", "description": e.get("description") or "",
+                 "transcript": (run_dir / e["file"]).resolve(), "out": out.resolve()}
+        failure = codex(template.format(**facts), rank, rank / f"speakers-{safe(e['episode_id'])}.log")
+        if failure or not out.is_file():
+            raise RuntimeError(f"{e['episode_id']}: {failure or 'the reader wrote no output'}")
+        return e["episode_id"]
+
+    print(f"[speakers] {len(todo)} episode(s) to read with {model} ({effort}), {jobs} at a time")
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        return list(pool.map(one, todo))

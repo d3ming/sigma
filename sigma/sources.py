@@ -17,8 +17,8 @@ from datetime import date
 from pathlib import Path
 
 from .config import Source, load_sources
-from .entities import ENTITIES_FILE, slug
-from .links import _get, similar
+from .entities import slug
+from .links import get_json, similar
 from .publication_policy import MIN_SCORE
 from .showlinks import fill, name_like
 
@@ -66,7 +66,7 @@ def _itunes_by_name(name: str, get) -> dict:
     return {}
 
 
-def resolve(url: str, get=_get, ytdlp=_ytdlp, parse=None) -> dict:
+def resolve(url: str, get=get_json, ytdlp=_ytdlp, parse=None) -> dict:
     """{name, rss, itunes_id, youtube_channel_id} for an Apple Podcasts, YouTube or feed url. Keys it cannot find are empty."""
     out = {"name": "", "rss": "", "itunes_id": None, "youtube_channel_id": ""}
     hit: dict = {}
@@ -154,7 +154,7 @@ def add_cmd(args) -> None:
     sources_path.write_text(new, encoding="utf-8")
     print(f'[source] added "{name}" ({sid}) at tier {args.tier}{styled}\n{line}')
     if topics:
-        from .site import person_slug
+        from .catalog import person_slug
 
         ents.setdefault("show_topics", {})[person_slug(name)] = topics
         ent_path.write_text(json.dumps(ents, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -175,9 +175,9 @@ def add_cmd(args) -> None:
 def stats_by_source(sources: list[Source], published: Path) -> dict:
     """{source id: scores, newest first} from published/, matching a show to its source by name or alias. These are interview scores
     only (the site's episode registry leaves influencer episodes out), so a `style: influencer` source has none to review yet."""
-    from . import site
+    from . import catalog
 
-    reg = site.build_episodes(site.load_runs(published))
+    reg = catalog.build_episodes(catalog.load_runs(published))
     by_name = {}
     for s in sources:
         for n in [s.name, *s.aliases]:
@@ -206,7 +206,7 @@ def advice(tier: int, scores: list[int], bar: int) -> str:
 
 
 def review_cmd(args) -> None:
-    from .site import person_slug
+    from .catalog import person_slug
 
     sources, _ = load_sources(args.sources)
     scores = stats_by_source(sources, Path(args.published))

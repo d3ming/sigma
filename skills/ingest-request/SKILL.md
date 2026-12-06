@@ -1,6 +1,6 @@
 ---
 name: ingest-request
-description: Run a one-off request to ingest named sources (episodes, videos, X posts, articles, PDFs, filings) and turn them into grounded notes and, when asked, a report or post. Use for "ingest A, B and C, then report on D"; not for the scheduled daily or weekly editions.
+description: Handle owner-sent episode links, one-off ingestion of named sources, and on-demand scans of the followed podcasts and YouTube channels over a date range, for grounded notes, reports or publication.
 ---
 
 # Ingest on request
@@ -11,7 +11,7 @@ its source, and write only what the sources support. Do not widen it into a swee
 ## 1. Record the request
 
 Write `$SIGMA_DATA_ROOT/requests/<YYYY-MM-DD>-<slug>.md` before ingesting: who asked, the sources as given, the topic, the
-output wanted (notes only, a private report, or a public post), the deadline if any, and the model and transcription
+output wanted (a Picks entry, notes, a private report, or a public post), the deadline if any, and the model and transcription
 budget the job will use. Add one line per source as it lands
 (ingested, partial, or unreadable and why). This file is how the requester follows the job.
 
@@ -19,13 +19,19 @@ budget the job will use. Add one line per source as it lands
 
 | Source | How | State |
 |---|---|---|
-| Podcast episode or YouTube video | `sigma custom-run <slug> --url <url>`, then the transcribe and status commands it prints | Checked; claims cite seconds |
+| Podcast episode or YouTube video | `sigma custom-run <slug> --url <url>` for Picks. For a private request, use `sigma custom-run <slug> --notes-only <url>` in its own run. | Claims cite seconds |
 | X post or thread | [Bird](https://github.com/steipete/bird), read-only, signed in through the operator's browser. Run `bird thread <id> --all --json` and keep the tweets whose `authorId` is the root's: that is the whole multi-tweet thread plus the author's own replies, which often hold the links the post leaves out | Fails when the browser session is unreadable or expired; then recover below or record it unreadable |
+| Every followed podcast and YouTube channel over a date range | `sigma scan --since YYYY-MM-DD --until YYYY-MM-DD` (Pacific days, inclusive; `--until` defaults to today). It also runs the people.yaml search and queues transcription | Claims cite seconds |
 | Article, PDF, filing, release | [source-reading](../source-reading/SKILL.md): read the original, keep the canonical URL and a section or paragraph locator | Private notes only; no publish check yet |
 
-An episode the owner sends gets this full run even when a weekly run already holds it: `custom-run` reuses that
-transcript, so nothing is transcribed twice. Run `rank-prep --rescore` on the new run: without it the weekly run's stored
-score is reused.
+For a scan, take the dates from the request and ask when it gives none: a guessed window silently drops or adds episodes.
+Then follow `sigma status <run>` through transcription, scoring, `sigma edit` and export, as for a weekly run.
+
+Follow `sigma status <run>` through each Picks stage. Reuse a complete transcript when available and score the Pick
+in its own run. At export, complete the independent source review below. The publisher runs `make publish` from
+reviewed main, then checks the production episode page and its entry under Picks before closing the private request.
+Contributors hand off through the private data PR in [operators.md](../../docs/operators.md). Record the live link or
+the exact failed gate in the request.
 
 When an X read fails, look for a public copy instead of working around the login: search the post's numeric ID in
 quotes, then the handle with a distinctive phrase, and prefer a copy the author controls. A mirror or archive is a
@@ -41,8 +47,7 @@ Follow [source-reading](../source-reading/SKILL.md) for each source: speaker or 
 URL, locator, what the source says, what corroborates it, and your inference, kept apart. Save them in the data root's
 private notes beside the request.
 
-For an episode editorial headed to the site, have the existing independent reviewer check what the edit leaves
-out. For market-relevant episodes, use the [source-first review](../../prompts/edit.md#source-first-review-before-publication)
+For a Picks editorial, have the existing independent reviewer check what the edit leaves out. For market-relevant episodes, use the [source-first review](../../prompts/edit.md#source-first-review-before-publication)
 before comparing the draft with the source. For other episodes, compare the source's strongest conclusion, concrete
 evidence and material caveat with the homepage insights and chronology. Restore important omissions at their
 source timestamps and rerun editor validation. Keep the review with the private request.

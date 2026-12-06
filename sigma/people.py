@@ -2,14 +2,15 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import quote_plus
 
 import yaml
 
 from .feedcache import image_url
-from .ingest import Episode, _yt_json, canonical_id, in_window, parse_date
+from .paths import data_root
+from .ingest import Episode, yt_json, canonical_id, in_window, parse_date
 from .config import check
 from .speakers import check_profile
 from .transcribe import title_match
@@ -51,6 +52,10 @@ class Person:
     @property
     def tag(self) -> str:
         return f"person:{self.name}"
+
+
+def people_file() -> Path:
+    return data_root() / "people.yaml"
 
 
 def load_people(path: str | Path) -> list[Person]:
@@ -113,16 +118,18 @@ def youtube_candidates(person: Person, min_minutes: int, rows: list[dict]) -> li
             and not is_clip(r.get("title", ""), r.get("channel", ""), r.get("description", ""), r.get("duration"), min_minutes)]
 
 
-def _youtube_rows(term: str, days: int) -> list[dict]:
-    sp = next(code for d, code in WINDOW if days <= d)
-    return _yt_json(["--flat-playlist", "-I", "1:20", f"https://www.youtube.com/results?search_query={quote_plus(term)}&sp={sp}"])
+def _youtube_rows(term: str, since: datetime) -> list[dict]:
+    """YouTube's upload-date filter counts back from today, so a window that ended in the past needs the reach to its start."""
+    reach = (datetime.now(timezone.utc) - since).total_seconds() / 86400
+    sp = next(code for d, code in WINDOW if reach <= d)
+    return yt_json(["--flat-playlist", "-I", "1:20", f"https://www.youtube.com/results?search_query={quote_plus(term)}&sp={sp}"])
 
 
 def _youtube_episodes(rows: list[dict], tag: str, now: datetime, days: int, limit: int) -> list[Episode]:
     """Look each search row up for its release time and keep those inside the window."""
     out = []
     for r in rows[:limit * 2]:
-        info = (_yt_json([f"https://www.youtube.com/watch?v={r['id']}"]) or [None])[0]
+        info = (yt_json([f"https://www.youtube.com/watch?v={r['id']}"]) or [None])[0]
         if not info:
             continue
         ts = info.get("release_timestamp") or info.get("timestamp")
@@ -139,7 +146,7 @@ def _youtube_episodes(rows: list[dict], tag: str, now: datetime, days: int, limi
 
 
 def from_youtube_search(person: Person, now: datetime, days: int, limit: int = 3, min_minutes: int = 20) -> list[Episode]:
-    rows = youtube_candidates(person, min_minutes, _youtube_rows(person.name + " interview", days))
+    rows = youtube_candidates(person, min_minutes, _youtube_rows(person.name + " interview", now - timedelta(days=days)))
     return _youtube_episodes(rows, person.tag, now, days, limit)
 
 
@@ -153,7 +160,7 @@ def mentions_all(query: str, *texts: str) -> bool:
 def from_youtube_query(query: str, now: datetime, days: int, limit: int = 5, min_minutes: int = 20) -> list[Episode]:
     """Free-text YouTube search (not tied to a person): full-length videos whose title or description has every query word."""
     generic = Person(name=query, role="", priority="watch")
-    rows = [r for r in _youtube_rows(query + " interview", days)
+    rows = [r for r in _youtube_rows(query + " interview", now - timedelta(days=days))
             if mentions_all(query, r.get("title"), r.get("description"), r.get("channel"))
             and on_topic(generic, r.get("title", ""), r.get("description", ""), r.get("channel", ""))
             and not is_clip(r.get("title", ""), r.get("channel", ""), r.get("description", ""), r.get("duration"), min_minutes)]

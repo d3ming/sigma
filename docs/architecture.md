@@ -46,6 +46,6 @@ YouTube thumbnails remain on episode headers. Neither artwork selection nor edit
 
 ## Transcript links
 
-Copy for LLM includes the Sigma transcript URL when a copy is approved for public redistribution. Otherwise it uses the publisher’s transcript link when available or the local `sigma transcript` lookup. The episode ID is always included.
+Sigma serves complete timestamped transcripts for published episodes with a public source link by default. The site copies only the transcript body from the source run and checks it for private content. Copy for LLM includes the episode ID and prefers that Sigma URL, then the publisher’s transcript URL, then the local `sigma transcript` lookup.
 
-To serve a cleared transcript, add an entry to the private data root’s `transcript-publications.json`. Each key is an episode ID. Its value has `run` (the published source run), `sha256` (the fingerprint of the exact transcript file), and `permission` (a note or reference documenting public redistribution rights). The release copies only the timestamped body from the canonical transcript into the generated site. A changed fingerprint requires a new review. The approval record and transcript file stay in the same private data root.
+For a takedown, add the episode ID and a reason to `transcript-withheld.json` in the private data root and run the normal release. This removes the hosted copy from the new deployment and leaves the canonical transcript available for grounding. Existing deployment archives and caches may require separate removal.

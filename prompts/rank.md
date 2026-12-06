@@ -10,7 +10,7 @@ that measures drift), written by `sigma rank-prep` (episodes with real transcrip
 30 s). Output: the same name ending `-out.json`, a JSON list of `{episode_id, title, url, source,
 tier, published, score, reason, claims, speakers}`, one entry per input episode. Cite timestamps from the condensed text.
 `rank-merge` combines the batches into `ranked.json` (`schema/ranked.schema.json`) and rejects ids it does not know;
-`publish` rejects timestamps or numbers the transcripts do not support. Merge does not rescale scores, so score against
+`sigma export` rejects timestamps or numbers the transcripts do not support. Merge does not rescale scores, so score against
 the absolute anchors below, not against the other episodes in your batch.
 
 ## 1. Read and extract claims

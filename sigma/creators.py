@@ -18,10 +18,6 @@ from pathlib import Path
 
 from .paths import data_root
 
-DATA = data_root()
-CREATORS_FILE = DATA / "creators.json"
-SOURCES_FILE = DATA / "sources.yaml"
-X_ACCOUNTS_FILE = DATA / "x-accounts.json"
 
 
 @dataclass
@@ -30,19 +26,25 @@ class Creator:
     name: str
     sources: list[str] = field(default_factory=list)  # ids in sources.yaml
     x: list[str] = field(default_factory=list)        # handles in x-accounts.json
-    hosts: list[str] = field(default_factory=list)    # names the show's own hosts go by, when the creator's name is not one (calls.py)
+    hosts: list[str] = field(default_factory=list)    # names the show's own hosts go by, when the creator's name is not one
 
 
 def read_raw(path: Path | None = None) -> dict:
-    try:
-        d = json.loads(Path(path or CREATORS_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    """creators.json as written. A missing file lists no creators; an unreadable or malformed one raises."""
+    path = Path(path or data_root() / "creators.json")
+    if not path.exists():
         return {}
-    return d if isinstance(d, dict) else {}
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"{path}: {exc}") from exc
+    if not isinstance(d, dict) or not isinstance(d.get("creators", []), list):
+        raise ValueError(f"{path}: expected {{\"creators\": [...]}}")
+    return d
 
 
 def load(path: Path | None = None) -> list[Creator]:
-    """The creators in the file. A missing or broken file gives none, so the site still builds; `problems` says what is wrong."""
+    """The creators in the file; `problems` says which entries or references are wrong."""
     out = []
     for c in read_raw(path).get("creators") or []:
         if isinstance(c, dict) and c.get("id") and c.get("name"):
@@ -57,24 +59,14 @@ def norm_show(name) -> str:
 
 
 def source_names(path: Path | None = None) -> dict[str, list[str]]:
-    """{source id: [name, *aliases]} from sources.yaml. The site host has no YAML parser; every source is one flow-style line."""
-    path = Path(path or SOURCES_FILE)
-    try:
-        import yaml
-    except ImportError:
-        out = {}
-        for line in path.read_text(encoding="utf-8").splitlines():
-            if m := re.match(r"\s*- \{.*?\bid: ([\w-]+).*?\bname: (\"[^\"]*\"|[^,}]+)", line):
-                al = re.search(r"\baliases: \[([^\]]*)\]", line)
-                names = [json.loads(m[2]) if m[2].startswith('"') else m[2].strip()]
-                names += [q or b.strip() for q, b in re.findall(r'"([^"]*)"|([^,"]+)', al[1])] if al else []
-                out[m[1]] = names
-        return out
-    return {s["id"]: [s["name"], *(s.get("aliases") or [])] for s in yaml.safe_load(path.read_text(encoding="utf-8"))["sources"]}
+    """{source id: [name, *aliases]} from sources.yaml."""
+    from .config import load_sources
+
+    return {s.id: [s.name, *s.aliases] for s in load_sources(Path(path or data_root() / "sources.yaml"))[0]}
 
 
 def x_handles(path: Path | None = None) -> list[str]:
-    path = Path(path or X_ACCOUNTS_FILE)
+    path = Path(path or data_root() / "x-accounts.json")
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

@@ -8,6 +8,8 @@ tasks do not deploy the site.
 
 ## X edition (weekdays, after the scan lands)
 
+Paused (2026-12-05) until the owner's word, with the scanner below.
+
 > You are the Sigma operator. Repo: <repo>. Read AGENTS.md, then follow skills/x-daily/SKILL.md exactly, using
 > .venv/bin/sigma. That skill is the source of truth: the status loop, the edition per prompts/x-daily.md, stances,
 > prune, the Signals index (`sigma signals-index`), and save the private data. This is the X-only edition:
@@ -16,33 +18,16 @@ tasks do not deploy the site.
 > If there is no usable scan, write no edition from any other source and run no X tool yourself; publish nothing and
 > report "X edition skipped: <reason>".
 >
-> First, before anything else, tell the owner the run has started (time, and the time it was due) and run
-> `sigma step begin --scheduled <HH:MM>` with the scheduled time. Time every step as skills/x-daily's Step timing says.
+> First, before anything else, tell the owner the run has started (time, and the time it was due).
 >
-> Finish with 3 lines: X edition written or skipped and its headline, the private data save status, and its path; then the
-> output of `sigma step table`.
-
-## Podcasts plus X (weekdays, after the fetch job finishes)
-
-> You own Sigma, at <repo>. Prepare today's daily issue and X edition: cd to the repo, read
-> AGENTS.md, then follow prompts/daily.md exactly (the launchd job has fetched and transcribed), then
-> skills/x-daily/SKILL.md for the X edition. These two files are the single source of truth for this run.
-> The X edition rebuilds today's date from the whole day and is saved with the daily data.
->
-> Run `sigma signals-index <today>` after labelling today's X scan (prompts/daily.md); the X step runs it again.
->
-> After the run, make sure today's operator standup exists where the deployment keeps standups (Done, Next, Blocked
-> on the owner), based on this run and today's entries in data/decisions.md. Nothing about holdings, buy or sell calls,
-> or secrets. If one exists, leave it alone.
->
-> Finish with the issue and X edition headlines, the private data save status, and any preview URL actually checked.
+> Finish with 3 lines: X edition written or skipped and its headline, the private data save status, and its path.
 
 ## Weekly digest (once a week, after the weekly fetch job)
 
 > You own Sigma, at <repo>. Prepare this week's weekly digest with themes: cd to the repo, read AGENTS.md, then follow
 > prompts/weekly.md exactly. That file is the single source of truth for this run.
 
-## The scanner (another agent)
+## The scanner (another agent, paused with the X edition)
 
 > Follow skills/x-scan in the Sigma repo for today's date, then skills/x-digest. Pull the repo first.
 

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from sigma import claimdedupe, library, published, site
+from sigma import catalog, claimdedupe, library, published
+from tests.helpers import run_manifest
 
 EP = "rss:example-guest"
 G = "Guest Placeholder"
@@ -104,46 +105,26 @@ def test_ingest_lists_a_restated_point_once_with_the_ranking_readers_tag(tmp_pat
     assert len(rows) == 1 and "NVDA" in rows[0]["tickers"]  # three wordings in, one claim out, with the ranking reader's tags
 
 
-def test_published_claims_are_collapsed_in_place_and_only_that_file_changes(tmp_path):
-    d = tmp_path / "2026-10-28"
-    d.mkdir()
-    (d / "episodes.json").write_text("[]")
-    rows = three() + [claim("An unrelated point about hiring.", 900, title="T")]
-    (d / "claims.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    res = published.dedupe_claims(tmp_path)
-    assert res["2026-10-28"]["before"] == 4 and res["2026-10-28"]["after"] == 2
-    assert res["2026-10-28"]["episodes"][EP]["removed"] == 2
-    left = [json.loads(line) for line in (d / "claims.jsonl").read_text().splitlines()]
-    assert [c["text"] for c in left] == [REPORT, "An unrelated point about hiring."] and left[0]["tickers"] == ["private:Northwind"]
-    assert (d / "episodes.json").read_text() == "[]"
-    assert published.dedupe_claims(tmp_path)["2026-10-28"]["after"] == 2  # re-running changes nothing
-
-
 def test_an_episode_page_lists_a_point_once_even_when_two_runs_worded_it_differently(tmp_path):
     root = tmp_path / "published"
     for name, text in (("2026-10-27", RANKED), ("2026-10-28", REPORT)):
         d = root / name
         d.mkdir(parents=True)
+        run_manifest(d, "daily")
         (d / "episodes.json").write_text(json.dumps([{"episode_id": EP, "title": "A guest on the S-1", "source": "Show", "has_transcript": True}]))
         (d / "report.json").write_text(json.dumps({"date": name, "title": "t", "key_insights": ["x"], "episodes": [{"episode_id": EP, "headline": "h"}]}))
         row = claim(text, 185, title="A guest on the S-1", show="Show", published=name, run=name, url="https://example.com/e", link="https://example.com/e")
         (d / "claims.jsonl").write_text(json.dumps(row) + "\n")
-    reg = site.build_episodes(site.load_runs(root))
+    reg = catalog.build_episodes(catalog.load_runs(root))
     assert [c["text"] for c in reg[EP]["claims"]] == [REPORT]
 
 
-def test_the_data_check_names_every_pair_that_restates_a_point_and_passes_clean_data(tmp_path):
+def test_the_data_check_names_every_pair_that_restates_a_point_and_passes_clean_data():
     """Owner, 2026-10-28: this should have been caught by a test over the data. `restated_problems` compares all pairs."""
     problems = published.restated_problems(three(), "published/2026-10-28")
     assert len(problems) == 3 and all("published/2026-10-28" in m and "@3:05" in m for m in problems)  # every pair of the three
     assert published.restated_problems(claimdedupe.dedupe(three())[0], "x") == []
     assert published.restated_problems([claim(REPORT, 185), claim(REPORT, 400), claim(REPORT, None), claim(SHORT, 185, speaker="Other")], "x") == []
-    d = tmp_path / "2026-10-28"
-    d.mkdir()
-    (d / "claims.jsonl").write_text("".join(json.dumps(r) + "\n" for r in three()))
-    assert len(published.check_claims(tmp_path)) == 3
-    published.dedupe_claims(tmp_path)
-    assert published.check_claims(tmp_path) == []
 
 
 def test_an_export_that_would_list_a_point_twice_is_refused_and_leaves_nothing_behind(tmp_path, monkeypatch):
@@ -154,7 +135,7 @@ def test_an_export_that_would_list_a_point_twice_is_refused_and_leaves_nothing_b
     (run / "report.json").write_text(json.dumps(rep))
     root = tmp_path / "published"
     published.export(run, root=root, resolver=lambda *a, **k: {})  # merged at ingest: exports fine
-    assert published.check_claims(root) == []
+    assert published.restated_problems(published._read_claims(root / run.name / "claims.jsonl"), "x") == []
     monkeypatch.setattr(library, "_merge_restated", lambda claims: claims)  # a regression in the merge
     with pytest.raises(ValueError, match="listed twice"):
         published.export(run, root=root, name="again", resolver=lambda *a, **k: {})
@@ -206,23 +187,16 @@ def test_export_includes_reused_score_claims_without_assigning_them_to_a_new_lib
     assert not any(c["episode_id"] == "ep1" and "NVDA" in c["tickers"] for c in stored)
 
 
-def test_report_command_refuses_a_number_not_supported_by_its_transcript(tmp_path, monkeypatch):
-    from sigma.cli import main
-
+def test_a_published_report_with_a_number_not_supported_by_its_transcript_fails_the_release_check(tmp_path):
     run = publishable_run(tmp_path / "runs")
     data = json.loads((run / "report.json").read_text())
     data["episodes"][0]["signal"][0]["text"] = "Revenue increased 91%."
     (run / "report.json").write_text(json.dumps(data))
-    monkeypatch.setenv("SIGMA_NO_PUBLISHED", "1")
-    monkeypatch.setenv("SIGMA_NO_LIBRARY", "1")
-    with pytest.raises(SystemExit, match="number 91 not spoken"):
-        main(["report", str(run / "report.json")])
-    assert not (run / "report.md").exists()
+    with pytest.raises(ValueError, match="number 91 not spoken"):
+        published.validate_claim_inputs(run)
 
 
-def test_report_command_refuses_a_speaker_that_conflicts_with_the_cited_transcript_segment(tmp_path, monkeypatch):
-    from sigma.cli import main
-
+def test_a_published_report_whose_speaker_conflicts_with_the_cited_segment_fails_the_release_check(tmp_path):
     run = publishable_run(tmp_path / "runs")
     transcript = run / "ep1.md"
     transcript.write_text(transcript.read_text().replace(
@@ -230,11 +204,8 @@ def test_report_command_refuses_a_speaker_that_conflicts_with_the_cited_transcri
     data = json.loads((run / "report.json").read_text())
     data["episodes"][0]["signal"][0]["speaker"] = "Wrong speaker"
     (run / "report.json").write_text(json.dumps(data))
-    monkeypatch.setenv("SIGMA_NO_PUBLISHED", "1")
-    monkeypatch.setenv("SIGMA_NO_LIBRARY", "1")
-    with pytest.raises(SystemExit, match="speaker 'Wrong speaker' does not match transcript label 'Actual speaker'"):
-        main(["report", str(run / "report.json")])
-    assert not (run / "report.md").exists()
+    with pytest.raises(ValueError, match="speaker 'Wrong speaker' does not match transcript label 'Actual speaker'"):
+        published.validate_claim_inputs(run)
 
 
 @pytest.mark.parametrize("a, b", [

@@ -15,7 +15,6 @@ from pathlib import Path
 
 from .paths import data_root
 
-DEFAULT_DB = data_root() / "library.sqlite"
 CHUNK_SECONDS = 60
 CHUNK_CHARS = 1200
 
@@ -59,10 +58,14 @@ class LibraryMissing(ValueError):
 BUSY_MS = 30000
 
 
+def default_db() -> Path:
+    return data_root() / "library.sqlite"
+
+
 def connect(db: str | Path | None = None, write: bool = False) -> sqlite3.Connection:
     """Read commands open the file read-only and never touch the schema, so they do not need the write lock an
     ingest holds. Only the ingest path (write=True) creates the file and the schema."""
-    path = Path(db or DEFAULT_DB)
+    path = Path(db or default_db())
     if write:
         path.parent.mkdir(parents=True, exist_ok=True)
         con = sqlite3.connect(path, timeout=BUSY_MS / 1000)
@@ -94,9 +97,20 @@ def _day(value) -> str | None:
     raw = str(value or "")
     if not re.match(r"\d{4}-\d{2}-\d{2}", raw):
         return None
-    from . import board
+    from . import clock
 
-    return board.publication_day(raw)
+    return clock.publication_day(raw)
+
+
+def run_date(name: str, manifest: dict, ranked: dict | None, report: dict | None) -> str:
+    """The date a run is filed and ordered under: a ranked issue's week_of when it lists episodes or a title, else the report's
+    date, else the date its name starts with, else the Pacific day it was created."""
+    listed = (ranked or {}).get("title") or (ranked or {}).get("episodes")
+    value = ((ranked or {}).get("week_of") if listed else None) or (report or {}).get("date") or \
+        (re.match(r"\d{4}-\d{2}-\d{2}", name) or [""])[0] or _day(manifest.get("run_at"))
+    if not value:
+        raise ValueError(f"run {name} has no date: no listed ranked week_of, report date, dated name or manifest run_at")
+    return value
 
 
 def _ticker(t: str) -> str:
@@ -172,7 +186,7 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
     influencer = _read(run_dir / "scores-influencer.json") or {}  # influencer episodes, scored under prompts/rank-influencer.md
     if not (manifest.get("episodes") or report or ranked):
         raise FileNotFoundError(f"nothing to ingest in {run_dir} (need manifest.json, report.json or ranked.json)")
-    run_date = _day(report.get("date")) or _day(ranked.get("week_of")) or _day(influencer.get("week_of")) or _day(manifest.get("run_at")) or _day(run)
+    filed = run_date(run, manifest, _read(run_dir / "ranked.json"), report)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     eps: dict[str, dict] = {}
@@ -257,7 +271,7 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
                         "ingested_at=excluded.ingested_at",
                         (eid, d.get("title"), d.get("show"), d.get("published"), d.get("url"), d.get("youtube_url"),
                          d.get("transcript_url"), str(path) if has_t else None, int(has_t), d.get("tier"), None,
-                         run, run_date, now))
+                         run, filed, now))
             if has_t and transcripts:
                 _drop_chunks(con, eid)
                 for ts, text in chunk_transcript(path.read_text(errors="replace")):
@@ -269,16 +283,16 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
         con.execute("DELETE FROM scores WHERE run=? AND kind='primary'", (run,))
         con.executemany("INSERT INTO scores (episode_id, run, run_date, kind, score, reason, scored_at, rubric, style, "
                         "transcript_sha256, transcript_end, media_seconds) VALUES (?,?,?,'primary',?,?,?,?,?,?,?,?)",
-                        [(eid, run, run_date, sc, why, first.get(eid, now), ranked.get("rubric", 1), "interview",
+                        [(eid, run, filed, sc, why, first.get(eid, now), ranked.get("rubric", 1), "interview",
                           t.get("sha256"), t.get("end_seconds"), t.get("media_seconds")) for eid, (sc, why, t) in own.items()]
-                        + [(eid, run, run_date, sc, why, first.get(eid, now), influencer.get("rubric", 1), "influencer",
+                        + [(eid, run, filed, sc, why, first.get(eid, now), influencer.get("rubric", 1), "influencer",
                             t.get("sha256"), t.get("end_seconds"), t.get("media_seconds")) for eid, (sc, why, t) in own_influencer.items()])
         _canonical(con, list(eps))
         for eid, source, text, speaker, ts, tickers, nov, ver, score in claims:
             d = eps.get(eid, {})
             cur = con.execute("INSERT INTO claims(episode_id, run, run_date, date, source, text, speaker, timestamp, novelty, "
                               "verifiable, score) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                              (eid, run, run_date, d.get("published") or run_date, source, text, speaker, ts, nov, ver, score))
+                              (eid, run, filed, d.get("published") or filed, source, text, speaker, ts, nov, ver, score))
             con.execute("INSERT INTO claims_fts(rowid, text, speaker, title) VALUES (?,?,?,?)",
                         (cur.lastrowid, text, speaker or "", d.get("title") or ""))
             con.executemany("INSERT INTO claim_tickers VALUES (?,?)", [(cur.lastrowid, t) for t in dict.fromkeys(tickers)])
@@ -551,6 +565,6 @@ def stats(db=None) -> dict:
             "SELECT ticker, COUNT(*) n FROM claim_tickers GROUP BY ticker ORDER BY n DESC, ticker LIMIT 10")],
     }
     con.close()
-    p = Path(db or DEFAULT_DB)
+    p = Path(db or default_db())
     out["db_bytes"] = p.stat().st_size if p.exists() else 0
     return out

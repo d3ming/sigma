@@ -6,7 +6,7 @@ list and a claims.jsonl. Transcripts and show descriptions stay in the run folde
 What a published/<run>/ folder holds, for the programs and agents that read it (the site and `sigma stance-prep`):
   FILES and digest-*.md   the run's outputs as the agent wrote them, in the schemas under schema/; one over MAX_BYTES is skipped
   episodes.json           one row per episode with EPISODE_KEYS (metadata and `speakers` only; `style` is "influencer" for creators who pick
-                          stocks) and the listen links LINK_KEYS found at export
+                          stocks) and the listen links LINK_KEYS the run's manifest holds (resolve_links)
   claims.jsonl            one claim per line, the shape of `library export` (schema/library-claim.schema.json) with `run` and
                           without `transcript_path`
   themes.json             a weekly with themes only: the resolved form (themes.resolve)
@@ -27,7 +27,6 @@ from urllib.parse import urlsplit
 
 from .paths import data_root
 
-ROOT = data_root() / "published"
 FILES = ("selected.json", "report.json", "report.md", "ranked.json", "scores.json", "scores-influencer.json", "editor.json")
 STANCES = "stances.jsonl"
 MAX_BYTES = 1_000_000  # a published file this large is almost certainly not a report; keep it out of git
@@ -36,7 +35,6 @@ EPISODE_KEYS = ("episode_id", "title", "source", "tier", "style", "published", "
 
 
 LINK_KEYS = ("youtube_url", "apple_url", "spotify_url", "spotify_kind")
-DATA = data_root()
 
 
 def episodes(manifest: dict, found: dict | None = None, edits: dict | None = None) -> list[dict]:
@@ -75,32 +73,77 @@ def has_episode_link(links: dict) -> bool:
     return bool(links.get("youtube_url") or links.get("apple_url") or (links.get("spotify_url") and links.get("spotify_kind") != "show"))
 
 
-def default_resolver(rows: list[dict]) -> dict:
-    """Network lookup (YouTube through yt-dlp, Apple through iTunes, Spotify's public pages). Best effort."""
+def default_resolver(rows: list[dict], failed: set) -> dict:
+    """Network lookup (YouTube through yt-dlp, Apple through iTunes, Spotify's public pages). Best effort; the episodes a
+    network failure kept from an answer go into `failed`."""
     from . import links, showlinks
 
-    return links.listen_links(rows, showlinks.by_name(DATA / "show_links.yaml"), links.sources_by_name(DATA / "sources.yaml"))
+    return links.listen_links(rows, showlinks.by_name(data_root() / "show_links.yaml"), links.sources_by_name(data_root() / "sources.yaml"),
+                              failed=failed)
 
 
-def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=None) -> dict:
-    """{episode_id: {youtube_url, apple_url, spotify_url, spotify_kind}} for the episodes the run publishes (listed_ids). Anything
-    an earlier export already had is kept when the lookup finds nothing, so a network failure never loses a link, and an episode
-    that already has a YouTube and an Apple link is not looked up again. Episodes still without a link of their own are printed
-    as a warning, never an error. `resolver` is a function(rows) -> dict; None means the real lookup unless SIGMA_NO_LINK_LOOKUP is
-    set; False skips it."""
-    found = {e["episode_id"]: {k: e[k] for k in LINK_KEYS if e.get(k)} for e in previous if e.get("episode_id")}
-    if resolver is False or (resolver is None and os.environ.get("SIGMA_NO_LINK_LOOKUP")):
-        return found
+MANIFEST_LINKS = "listen_links"
+RECHECK_DAYS = 14
+
+
+def _due(links: dict, today) -> bool:
+    if links.get("youtube_url") and links.get("apple_url"):
+        return False
+    try:
+        return (today - datetime.strptime(links["checked"], "%Y-%m-%d").date()).days >= RECHECK_DAYS
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
+def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=None, recheck: bool = False) -> dict:
+    """{episode_id: {youtube_url, apple_url, spotify_url, spotify_kind}} for the episodes the run publishes (listed_ids).
+    The run's manifest row owns the result (MANIFEST_LINKS: the links plus `checked`, the UTC day of the last lookup that got
+    an answer, "nothing found" included); a row that has none yet starts from what an earlier export published. Only rows
+    without a YouTube and an Apple link whose last check is missing or RECHECK_DAYS old are looked up (`recheck` asks for
+    every row without both). A lookup keeps what was already known, so a network failure never loses a link, and a row the
+    network failed for is not stamped. Episodes still without a link of their own are printed as a warning, never an error.
+    `resolver` is a function(rows) -> dict; None means the real lookup unless SIGMA_NO_LINK_LOOKUP is set; False skips it."""
+    from datetime import timezone
+
+    from .manifest import update as update_manifest
+
+    published = {e["episode_id"]: {k: e[k] for k in LINK_KEYS if e.get(k)} for e in previous if e.get("episode_id")}
     ids = set(listed_ids(run_dir))
     rows = [{**e, "show": e.get("source")} for e in manifest.get("episodes", []) if e.get("episode_id") in ids]
-    todo = [r for r in rows if not (found.get(r["episode_id"], {}).get("youtube_url") and found[r["episode_id"]].get("apple_url"))]
+    owned = {r["episode_id"]: r[MANIFEST_LINKS] for r in rows if isinstance(r.get(MANIFEST_LINKS), dict)}
+    found = dict(published)
+    for r in rows:
+        eid = r["episode_id"]
+        found[eid] = {k: v for k, v in owned.get(eid, published.get(eid, {})).items() if k in LINK_KEYS}
+    if resolver is False or (resolver is None and os.environ.get("SIGMA_NO_LINK_LOOKUP")):
+        return found
+    today = datetime.now(timezone.utc).date()
+    todo = [r for r in rows if _due({**found[r["episode_id"]], **({} if recheck else
+                                     {"checked": owned.get(r["episode_id"], {}).get("checked")})}, today)]
+    failed: set = set()
     try:
-        new = (resolver or default_resolver)(todo)
+        new = default_resolver(todo, failed) if resolver is None else resolver(todo)
     except Exception as exc:
         print(f"[published] warning: listen links not looked up ({type(exc).__name__}: {exc})")
-        new = {}
+        new, failed = {}, {r["episode_id"] for r in todo}
     for eid, links in new.items():
         found.setdefault(eid, {}).update({k: v for k, v in links.items() if k in LINK_KEYS and v})
+    answered = {r["episode_id"] for r in todo} - failed
+    write = {}
+    for r in rows:
+        eid, old = r["episode_id"], owned.get(r["episode_id"])
+        checked = today.isoformat() if eid in answered else (old or {}).get("checked")
+        value = {**found[eid], **({"checked": checked} if checked else {})}
+        if value != old and (value or old is not None):
+            write[eid] = value
+    if write and (run_dir / "manifest.json").is_file():
+        def apply(m: dict) -> None:
+            for row in m.get("episodes", []):
+                if row.get("episode_id") in write:
+                    row[MANIFEST_LINKS] = write[row["episode_id"]]
+
+        update_manifest(run_dir / "manifest.json", apply)
+    print(f"[published] listen links: looked up {len(todo)} of {len(rows)} episodes, {len(answered)} answered")
     bare = [r for r in rows if not has_episode_link({**found.get(r["episode_id"], {}), **({"youtube_url": "y"} if r.get("youtube_id") else {})})]
     if bare:
         print(f"[published] warning: {len(bare)} of {len(rows)} episodes have no Apple, Spotify or YouTube link: "
@@ -109,11 +152,12 @@ def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=
 
 
 def relink(run_dir: str | Path, root: str | Path | None = None, name: str | None = None, resolver=None) -> dict:
-    """Look the links up again for a run that is already in published/<name>/ and write only them, into episodes.json and the
-    youtube_url/link of claims.jsonl. Nothing else in the folder changes. The run folder supplies what a lookup needs (guid,
-    audio url, length, show notes). Returns {"episodes": n listed, "before": n without a link, "after": n without a link}."""
+    """Look the links up again, however recently checked, for a run that is already in published/<name>/ and write only them,
+    into the manifest rows, episodes.json and the youtube_url/link of claims.jsonl. Nothing else in the folder changes. The run
+    folder supplies what a lookup needs (guid, audio url, length, show notes). Returns {"episodes": n listed, "before": n
+    without a link, "after": n without a link}."""
     run_dir = Path(run_dir).resolve()
-    dest = Path(root or ROOT) / (name or run_dir.name)
+    dest = Path(root or data_root() / "published") / (name or run_dir.name)
     try:
         previous = json.loads((dest / "episodes.json").read_text())
         manifest = json.loads((run_dir / "manifest.json").read_text())
@@ -123,7 +167,7 @@ def relink(run_dir: str | Path, root: str | Path | None = None, name: str | None
     own = lambda rows: sum(1 for e in rows if e.get("episode_id") in ids and not has_episode_link(
         {**e, **({"youtube_url": "y"} if e.get("youtube_id") else {})}))
     before = own(previous)
-    found = resolve_links(run_dir, manifest, previous, resolver)
+    found = resolve_links(run_dir, manifest, previous, resolver, recheck=True)
     for row in previous:
         links = dict(found.get(row.get("episode_id"), {}))
         if row.get("youtube_id") and not links.get("youtube_url"):
@@ -191,12 +235,14 @@ def validate_claim_inputs(run_dir: str | Path) -> None:
     from . import ranked, report
 
     run_dir = Path(run_dir)
+    manifest_path = run_dir / "manifest.json"
+    picks = ranked.owner_pick_ids(json.loads(manifest_path.read_text())) if manifest_path.is_file() else set()
     for filename in ("ranked.json", "scores.json", "scores-influencer.json"):
         path = run_dir / filename
         if not path.is_file():
             continue
         data = json.loads(path.read_text())
-        ranked.validate(data, ranking=filename == "ranked.json")
+        ranked.validate(data, ranking=filename == "ranked.json", picks=picks)
         if any(e.get("claims") for e in data.get("episodes", [])):
             errors, warnings = report.ranked_check(data, run_dir)
             problems = [message for _, _, message in errors] + warnings
@@ -207,7 +253,7 @@ def validate_claim_inputs(run_dir: str | Path) -> None:
     if path.is_file():
         data = json.loads(path.read_text())
         report.validate(data, "report")
-        if any(any(True for _ in report._cites(e)) for e in data.get("episodes", [])):
+        if any(any(True for _ in report.cites(e)) for e in data.get("episodes", [])):
             problems = report.verify("report", data, run_dir) + report.warn("report", data, run_dir)
             if problems:
                 raise ValueError("[published] report.json failed claim grounding:\n" + "\n".join(problems[:10]))
@@ -374,14 +420,16 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
         day = f.stem
         try:
             actual = json.loads(f.read_text(encoding="utf-8"))
-            generated = datetime.fromisoformat(actual["generated_at"])
-            expected = signals_index.build(day, published_root, now=generated)
-        except (KeyError, OSError, ValueError) as exc:
+        except (OSError, ValueError) as exc:
             raise ValueError(f"[published] Signals source check failed for {day}") from exc
         if problems := signals_index.check(actual, published_root):
             raise ValueError(f"[published] Signals validation failed for {day}: {problems[0]}")
-        if actual != expected:
-            raise ValueError(f"[published] Signals differ from source labels for {day}")
+        try:
+            problems = signals_index.source_problems(actual, published_root)
+        except (KeyError, OSError, ValueError) as exc:
+            raise ValueError(f"[published] Signals source check failed for {day}") from exc
+        if problems:
+            raise ValueError(f"[published] Signals differ from source labels for {day}: {problems[0]}")
         if any(row.get("source_kind") == "x" for row in actual.get("signals", [])):
             scans.add(day)
 
@@ -407,13 +455,13 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
             scans.add(day)
 
     if scans:
-        from . import board, stance, xdaily
+        from . import clock, stance, xdaily
 
     posts_by_day, thread_members_by_day = {}, {}
     for day in sorted(stance_days):
         posts = xdaily.read_jsonl(x_root / "scan" / day / "posts.jsonl")
         posts_by_day[day] = {str(p.get("id")): p for p in posts}
-        roots = stance._thread_roots(posts)
+        roots = stance.thread_roots(posts)
         members = {}
         for post_id, root_id in roots.items():
             if post_id != root_id:
@@ -438,7 +486,7 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
         ) if "thread" in row else True
         if (row.get("key") != stance.post_key(post_id) or post is None or
                 row.get("handle") != post.get("handle") or
-                row.get("date") != stance._pacific_day(post.get("created_at"), board.pacific_tz()) or
+                row.get("date") != clock.publication_day(post.get("created_at")) or
                 not valid_thread):
             raise ValueError(f"[published] X stance source mismatch for {day}")
     if sentence_days:
@@ -459,7 +507,7 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
 
     data_root, snapshot_root = Path(data_root).resolve(), Path(snapshot_root).resolve()
     (snapshot_root / "published").mkdir(parents=True, exist_ok=True)
-    cleared = transcript_publication.approvals(data_root)
+    withheld = transcript_publication.withheld(data_root)
     for name in ("published", "creators.json", "entities.json", "people.yaml", "sources.yaml", "show_links.yaml",
                  "x-accounts.json", "research", transcript_publication.POLICY):
         source = data_root / name
@@ -507,7 +555,11 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
                 raise ValueError(f"[published] themes.json missing from source run {public_run.name}")
             shutil.copy2(theme_source, dest_run / theme_source.name)
         data = json.loads(manifest.read_text())
-        cited_episodes = {eid for eid, record in cleared.items() if record["run"] == public_run.name}
+        exported = public_run / "episodes.json"
+        cited_episodes = {
+            row["episode_id"] for row in json.loads(exported.read_text())
+            if row.get("has_transcript") and row["episode_id"] not in withheld
+        } if exported.is_file() else set()
         if editor_source.is_file():
             cited_episodes.update(e["episode_id"] for e in json.loads(editor_source.read_text())["episodes"])
         for filename in claim_files:
@@ -525,8 +577,9 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
             filename = episode.get("file")
             if not filename:
                 continue
-            source = (source_run / filename).resolve()
-            if source.parent != source_run.resolve() and source_run.resolve() not in source.parents:
+            candidate = source_run / filename
+            source = candidate.resolve()
+            if candidate.is_symlink() or source_run.resolve() not in source.parents:
                 raise ValueError(f"[published] transcript path escapes source run {public_run.name}")
             if source.is_file():
                 target = dest_run / source.relative_to(source_run.resolve())
@@ -573,37 +626,23 @@ def restated_problems(rows: list[dict], where: str) -> list[str]:
             f"restates @{at(b)} \"{(b.get('text') or '')[:70]}\"" for a, b in claimdedupe.restated_pairs(rows)]
 
 
-def check_claims(root: str | Path | None = None) -> list[str]:
-    """The data-quality check: the problems (restated_problems) in every published/<name>/claims.jsonl. Nothing is changed."""
-    root = Path(root or ROOT)
-    return [m for d in sorted(p for p in root.iterdir() if (p / "claims.jsonl").is_file())
-            for m in restated_problems(_read_claims(d / "claims.jsonl"), f"published/{d.name}")]
+def _swap(a: Path, b: Path) -> None:
+    """Exchange two existing directories in one step, so a reader or a crash sees one or the other at each path, never
+    neither: renamex_np(RENAME_SWAP) on macOS, renameat2(RENAME_EXCHANGE) on Linux."""
+    import ctypes
+    import sys
 
-
-def dedupe_claims(root: str | Path | None = None, names: list[str] | None = None, write: bool = True) -> dict:
-    """Collapse the restated claims (claimdedupe) in the claims.jsonl of published/<name>/ for each name (all when None), in
-    place and nothing else. Re-running changes nothing. Returns {name: {"before": n, "after": n, "episodes": {episode_id:
-    {"title", "removed"}}}} for the folders that have a claims.jsonl."""
-    from . import claimdedupe
-
-    root = Path(root or ROOT)
-    out = {}
-    for d in sorted(p for p in root.iterdir() if p.is_dir() and (names is None or p.name in names)):
-        f = d / "claims.jsonl"
-        if not f.is_file():
-            continue
-        rows = _read_claims(f)
-        for r in rows:  # the published shape names the tags `tickers`, which claimdedupe unions
-            r.setdefault("tickers", [])
-        kept, merged = claimdedupe.dedupe(rows)
-        per: dict = {}
-        for keep, dropped in merged:
-            e = per.setdefault(keep["episode_id"], {"title": keep.get("title"), "removed": 0})
-            e["removed"] += len(dropped)
-        if write and len(kept) != len(rows):
-            f.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept))
-        out[d.name] = {"before": len(rows), "after": len(kept), "episodes": per}
-    return out
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst, swap = os.fsencode(a), os.fsencode(b), ctypes.c_uint(2)
+    if sys.platform == "darwin":
+        rc = libc.renamex_np(src, dst, swap)
+    elif sys.platform.startswith("linux"):
+        rc = libc.renameat2(-100, src, -100, dst, swap)
+    else:
+        raise OSError(f"[published] no atomic directory swap on {sys.platform}")
+    if rc != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, f"[published] swap failed: {os.strerror(err)}", str(b))
 
 
 def export(run_dir: str | Path, root: str | Path | None = None, name: str | None = None, resolver=None,
@@ -615,7 +654,7 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
     from . import editor, themes
 
     run_dir = Path(run_dir).resolve()
-    dest = Path(root or ROOT) / (name or run_dir.name)
+    dest = Path(root or data_root() / "published") / (name or run_dir.name)
     srcs = [run_dir / f for f in FILES] + sorted(run_dir.glob("digest-*.md"))
     srcs = [p for p in srcs if p.is_file()]
     if not srcs:
@@ -644,6 +683,9 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
     stances = dest / STANCES  # labels (stance.py) are made after the export and outlive it: a re-export keeps them
     kept = stances.read_bytes() if stances.is_file() else None
     dest.parent.mkdir(parents=True, exist_ok=True)
+    for left in dest.parent.glob(f".{dest.name}.*"):
+        if left.is_dir() and not left.is_symlink():
+            shutil.rmtree(left)
     stage = Path(tempfile.mkdtemp(prefix=f".{dest.name}.", dir=dest.parent))
     try:
         if kept is not None:
@@ -668,8 +710,9 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
                 if hits := private_hits_file(p):
                     raise ValueError(f"[published] {p.name} looks private ({hits}); fix it before export")
         if dest.exists():
-            shutil.rmtree(dest)
-        os.replace(stage, dest)
+            _swap(stage, dest)
+        else:
+            os.rename(stage, dest)
     finally:
         if stage.exists():
             shutil.rmtree(stage)

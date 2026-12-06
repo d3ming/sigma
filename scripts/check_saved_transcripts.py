@@ -58,7 +58,7 @@ def check(root: Path, prefix: Path, main: str, candidate: str) -> None:
         for episode_id in sorted(episode_ids):
             row = episodes.get(episode_id, {})
             source = run / (row.get("file") or "")
-            if not row.get("has_transcript") or run not in source.resolve().parents:
+            if not row.get("has_transcript") or run.resolve() not in source.resolve().parents:
                 raise ValueError(f"{run.name}: {episode_id} has no source path inside its run")
             content = saved(source)
             if end_seconds(content.decode("utf-8")) is None:

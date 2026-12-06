@@ -10,6 +10,7 @@ import urllib.request
 from urllib.parse import quote, urldefrag, urljoin
 
 from . import events
+from .paths import data_root
 
 REFRESH = re.compile(r'<meta http-equiv="refresh" content="\d+; *url=([^"]+)"', re.I)  # site.redirect_page's stand-in for a moved page
 
@@ -30,7 +31,6 @@ def get(url: str, timeout: float = 20) -> tuple[int, str, int, str]:
 def signals_problems(base: str, day: str, counts: dict) -> list[str]:
     """The Signals index of `day` and the list of days, as the live site serves them (sigma signals-index; schema/signals-index.schema.json)."""
     import json
-    from pathlib import Path
 
     out = []
     for key, url in (("signals", f"{base}/signals/{day}.json"), ("signals_list", f"{base}/signals/index.json")):
@@ -48,7 +48,7 @@ def signals_problems(base: str, day: str, counts: dict) -> list[str]:
         if key == "signals":
             from . import signals_index
 
-            out += [f"{url}: {p}" for p in signals_index.check(doc, signals_index.PUBLISHED)]
+            out += [f"{url}: {p}" for p in signals_index.check(doc, data_root() / "published")]
             if doc.get("date") != day:
                 out.append(f"{url}: the file is for {doc.get('date')}")
         elif day not in {d.get("date") for d in doc.get("days") or []}:

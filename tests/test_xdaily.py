@@ -11,8 +11,8 @@ def test_an_edition_publishes_only_numbers_its_cited_posts_state_and_never_the_p
     from sigma import xdaily
 
     monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
-    (tmp_path / "accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", "type": "news"}]}))
-    monkeypatch.setattr(xdaily, "ACCOUNTS", tmp_path / "accounts.json")
+    (tmp_path / "x-accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", "type": "news"}]}))
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
     sd = tmp_path / "scan" / "2026-10-26"
     sd.mkdir(parents=True)
     text = "Northwind S-1: H1 revenue $2.4B, compute commitments of $31.5B with three cloud providers, plus a $50m deal and 5%."
@@ -37,9 +37,9 @@ def test_an_edition_publishes_only_numbers_its_cited_posts_state_and_never_the_p
     man_p.write_text(json.dumps(man))
     # stated-rule: an account's type is one of a fixed set; a list with any other is refused
     for bad in ({"type": "views"}, {"type": "howto"}, {}, {"type": "news", "type2": "news"}, {"type": "news", "lens": "si"}):
-        (tmp_path / "accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", **bad}]}))
+        (tmp_path / "x-accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", **bad}]}))
         assert any("@someanalyst" in p for p in xdaily.scan_problems("2026-10-26")), bad
-    (tmp_path / "accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", "type": "news"}]}))
+    (tmp_path / "x-accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", "type": "news"}]}))
     ed = {"date": "2026-10-26", "signals": [{"text": "Posters fixed on $90B of compute commitments in the S-1.", "cites": [post["id"]]}],
           "posts": [{"id": post["id"]}]}
     errs, _ = xdaily.edition_problems("2026-10-26", ed)
@@ -64,7 +64,7 @@ def test_a_post_the_scan_reports_gone_leaves_every_file_sigma_keeps_and_the_next
     run changes nothing."""
     import pytest
 
-    from sigma import entities, published, signals_index, stance, xdaily, xprune
+    from sigma import published, signals_index, stance, xdaily, xprune
 
     gone, kept, thread = "2114775956821061744", "2114752489476309203", "2114881103018574324"
     unlabelled_gone = "2114775956821061745"
@@ -76,9 +76,7 @@ def test_a_post_the_scan_reports_gone_leaves_every_file_sigma_keeps_and_the_next
     accounts = local_data / "x-accounts.json"
     accounts.write_text(json.dumps({"accounts": [{"handle": "h", "tier": "core", "type": "news"}]}))
     (local_data / "entities.json").write_text("{}")
-    monkeypatch.setattr(xdaily, "ACCOUNTS", accounts)
-    monkeypatch.setattr(signals_index, "DATA", local_data)
-    monkeypatch.setattr(entities, "ENTITIES_FILE", local_data / "entities.json")
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(local_data))
     (x / "scan/2026-10-26").mkdir(parents=True)
     (x / "days/2026-10-26").mkdir(parents=True)
     (pub / "x/editions").mkdir(parents=True)
@@ -212,8 +210,8 @@ def test_a_day_is_rebuilt_when_the_scan_grows_after_its_edition_and_done_again_o
 
     x, pub = tmp_path / "x", tmp_path / "pub"
     monkeypatch.setenv("SIGMA_X_DIR", str(x))
-    (tmp_path / "accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", "type": "news"}]}))
-    monkeypatch.setattr(xdaily, "ACCOUNTS", tmp_path / "accounts.json")
+    (tmp_path / "x-accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", "type": "news"}]}))
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
     d, sd = "2026-10-26", x / "scan" / "2026-10-26"
     sd.mkdir(parents=True)
     posts = [{"id": "2114705686513033360", "handle": "someanalyst", "created_at": "2026-10-26T13:08:00Z",
@@ -272,8 +270,8 @@ def test_scan_check_warns_about_accounts_the_scan_missed_but_still_passes(monkey
 
     monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
     rows = [{"handle": h, "tier": "core", "type": "news"} for h in ("Active", "Quiet", "bot")]
-    (tmp_path / "accounts.json").write_text(json.dumps({"accounts": rows}))
-    monkeypatch.setattr(xdaily, "ACCOUNTS", tmp_path / "accounts.json")
+    (tmp_path / "x-accounts.json").write_text(json.dumps({"accounts": rows}))
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
     sd = tmp_path / "scan" / "2026-10-26"
     sd.mkdir(parents=True)
     base = {"created_at": "2026-10-26T13:08:00Z", "text": "x" * 50, "metrics": {}}
@@ -302,8 +300,8 @@ def test_a_declared_sample_is_complete_only_while_the_scan_keeps_what_it_declare
 
     monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
     rows = [{"handle": h, "tier": "core", "type": "news"} for h in ("Busy", "Calm")]
-    (tmp_path / "accounts.json").write_text(json.dumps({"accounts": rows}))
-    monkeypatch.setattr(xdaily, "ACCOUNTS", tmp_path / "accounts.json")
+    (tmp_path / "x-accounts.json").write_text(json.dumps({"accounts": rows}))
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
     sd = tmp_path / "scan" / "2026-10-26"
     sd.mkdir(parents=True)
     base = {"created_at": "2026-10-26T13:08:00Z", "text": "x" * 50, "metrics": {}}
@@ -348,34 +346,12 @@ def test_today_is_the_pacific_date_even_when_the_machine_clock_is_utc(monkeypatc
     """stated-rule (AGENTS.md: Sigma dates everything in Pacific time): 02:30 UTC on Oct 28 is 19:30 PDT on Oct 27, hand-worked."""
     from datetime import datetime, timezone
 
-    from sigma import xdaily
+    from sigma import clock, xdaily
 
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
             return datetime(2026, 10, 28, 2, 30, tzinfo=timezone.utc).astimezone(tz)
 
-    monkeypatch.setattr(xdaily, "datetime", Clock)
+    monkeypatch.setattr(clock, "datetime", Clock)
     assert xdaily.today() == "2026-10-27"
-
-
-def test_health_says_which_stage_went_quiet_from_the_x_dir_alone(monkeypatch, tmp_path):
-    """stated-rule (the scan is nightly, the edition follows it): a stage with no signal for over the limit is stale, and a
-    scan's own manifest counts as a signal, so the check works before the scanner ever writes a heartbeat. Hours worked by hand."""
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
-
-    from sigma import xdaily
-
-    monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
-    now = datetime(2026, 10, 28, 12, 0, tzinfo=timezone.utc)
-    assert len(xdaily.health(now)[1]) == 2  # nothing written yet: both stages report no heartbeat
-    sd = tmp_path / "scan" / "2026-10-27"
-    sd.mkdir(parents=True)
-    (sd / "manifest.json").write_text(json.dumps({"window_end": "2026-10-28T04:00:00Z"}))  # 8 h ago
-    xdaily.heartbeat_cmd(SimpleNamespace(stage="edition", by="editor", date="2026-10-27"))
-    hb = tmp_path / "heartbeat" / "edition.json"
-    hb.write_text(json.dumps({**json.loads(hb.read_text()), "at": "2026-10-27T08:00:00Z"}))  # 28 h ago
-    lines, probs = xdaily.health(now)
-    assert len(probs) == 1 and probs[0].startswith("edition: nothing for 28 h") and lines[0].startswith("scan: last signal 8.0 h ago")
-    assert xdaily.health(now, max_hours=30)[1] == []

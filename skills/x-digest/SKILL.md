@@ -3,6 +3,8 @@ name: x-digest
 description: Write the private X digest for one scan day - a cited read of what the followed accounts said about the market and tickers, quoting the posts - and keep that day's one report page current with it. For the scanner agent, after every scan it delivers (daily or on demand). The deployment says where the page lives.
 ---
 
+The X edition is paused (2026-12-05) and resumes only on the owner's word.
+
 # X digest (analyst)
 
 The scan collects posts (`skills/x-scan`); the X edition (`skills/x-daily`) is Sigma's public, quote-free write-up. The
@@ -36,5 +38,5 @@ In this order, about two screens, plain and specific (numbers over adjectives, n
 - A poster's trade, call, weights or positions are theirs when the poster shared them publicly: attribute and link. No buy or sell advice of the digest's own, and nothing about the owner's holdings.
 - Link posts as `https://x.com/i/status/<id>`, only ids in the scan, and quote a post only in its own words.
 - Re-read before saving: every link is in the scan, every quote matches its post, every claim is labelled.
-- Deliver the checked scan and heartbeat before preparing the digest; the digest never delays that handoff. Commit only `digest/D.md` to the scanner's date-specific private delivery branch and update its open PR. If the scan PR has merged, open a separate digest PR against the configured data branch. Never push the digest directly to that base branch or merge the PR yourself.
+- Deliver the checked scan before preparing the digest; the digest never delays that handoff. Commit only `digest/D.md` to the scanner's date-specific private delivery branch and update its open PR. If the scan PR has merged, open a separate digest PR against the configured data branch. Never push the digest directly to that base branch or merge the PR yourself.
 - Report the PR URL and new head SHA so the coordinator can validate the changed head again. End with your delivery branch clean. A pushed digest or an accepted scan does not authorize a report-page write or public publication.

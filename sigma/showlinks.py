@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from .links import _get, bad_url, similar
+from .links import get_json, bad_url, similar
 
 FIELDS = ("site", "youtube", "apple", "spotify")
 HEADER = ("# Per-podcast links, keyed by the id in sources.yaml. Edit any value to correct it: `sigma show-links`\n"
@@ -54,7 +54,7 @@ def _first(pattern: re.Pattern, text: str) -> str:
     return m.group(0) if m else ""
 
 
-def apple_show(src: dict, get=_get) -> str:
+def apple_show(src: dict, get=get_json) -> str:
     """Apple Podcasts show page: by itunes_id if the source has one, else a search that must match the feed URL."""
     feed = (src.get("rss") or "").rstrip("/")
     if src.get("itunes_id"):
@@ -113,12 +113,12 @@ def spotify_search(name: str, fetch=None) -> list[str]:
     are made in this process. Candidates still have to pass the Spotify title check."""
     import urllib.parse
 
-    from .links import _text
+    from .links import get_text
 
     if _DDG["blocked"]:
         return []
     q = urllib.parse.urlencode({"q": f"site:open.spotify.com/show {name} podcast"}).encode()
-    page = (fetch or _text)("https://html.duckduckgo.com/html/", data=q)
+    page = (fetch or get_text)("https://html.duckduckgo.com/html/", data=q)
     if "anomaly" in page.lower():
         _DDG["blocked"] = True
         return []
@@ -143,7 +143,7 @@ def yt_channel_search(name: str, run=None) -> str:
     return ""
 
 
-def discover(src: dict, get=_get, fetch=_page, parse=None, ytsearch: bool = False, search=None) -> dict:
+def discover(src: dict, get=get_json, fetch=_page, parse=None, ytsearch: bool = False, search=None) -> dict:
     found = {f: "" for f in FIELDS}
     if src.get("youtube_channel_id"):
         found["youtube"] = f"https://www.youtube.com/channel/{src['youtube_channel_id']}"
@@ -222,86 +222,6 @@ def fill(sources: Path, links_path: Path, only: set[str] | None = None, discover
 
 # --- verify -----------------------------------------------------------------------------------------------------------
 
-class Blocked(Exception):
-    """YouTube answered with a rate-limit / consent / bot-check signal: stop asking."""
-
-
-def _yt_get(url: str, timeout: float = 20) -> str:
-    import urllib.error
-    import urllib.request
-
-    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120 Safari/537.36",
-                                               "Accept-Language": "en-US,en;q=0.9"})
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            if "consent.youtube.com" in r.geturl():
-                raise Blocked("redirected to the consent page")
-            body = r.read().decode("utf-8", "replace")
-    except urllib.error.HTTPError as exc:
-        if exc.code in (429, 403):
-            raise Blocked(f"HTTP {exc.code}") from None
-        raise
-    if "unusual traffic" in body[:20000].lower():
-        raise Blocked("bot check page")
-    return body
-
-
-def channel_id(url: str, fetch=_yt_get) -> str:
-    """UC id from /channel/UC..., else read it from the channel page (@handle and /c/ urls)."""
-    if m := re.search(r"/channel/(UC[\w-]{22})", url):
-        return m.group(1)
-    html = fetch(url)
-    m = (re.search(r'<link rel="canonical" href="https://www\.youtube\.com/channel/(UC[\w-]{22})"', html)
-         or re.search(r'"(?:channelId|externalId|browseId)":"(UC[\w-]{22})"', html)
-         or re.search(r'channel_id=(UC[\w-]{22})', html))
-    if not m:
-        raise ValueError("no channel id on the page")
-    return m.group(1)
-
-
-def channel_titles_ytdlp(cid: str, limit: int = 15, run=None) -> tuple[str, list[str]]:
-    """(channel name, titles of the newest uploads) through yt-dlp, for when the RSS feed is gone. Mac/residential IP."""
-    import sys
-
-    from .links import ytdlp_run
-
-    out = (run or ytdlp_run)([sys.executable, "-m", "yt_dlp", "--flat-playlist", "--playlist-end", str(limit), "--print",
-                              "%(playlist_channel)s\t%(title)s", f"https://www.youtube.com/channel/{cid}/videos"])
-    rows = [ln.split("\t", 1) for ln in out.splitlines() if "\t" in ln]
-    return (rows[0][0].strip() if rows and rows[0][0] != "NA" else ""), [r[1].strip() for r in rows]
-
-
-def channel_titles(cid: str, fetch=_yt_get, limit: int = 15, run=None) -> tuple[str, list[str]]:
-    """(channel name, titles of the latest videos) from the channel's RSS feed; YouTube answers 404 for that feed now, so
-    fall back to yt-dlp's listing of the channel."""
-    try:
-        xml = fetch(f"https://www.youtube.com/feeds/videos.xml?channel_id={cid}")
-    except Blocked:
-        raise
-    except Exception:
-        return channel_titles_ytdlp(cid, limit, run)
-    entries = re.findall(r"<entry>(.*?)</entry>", xml, re.S)
-    head = xml.split("<entry>", 1)[0]
-    name = unescape(m.group(1)).strip() if (m := re.search(r"<title>([^<]*)", head)) else ""
-    out = []
-    for entry in entries[:limit]:
-        if m := re.search(r"<title>([^<]*)", entry):
-            out.append(unescape(m.group(1)).strip())
-    return name, out
-
-
-def classify_youtube(video_titles: list[str], feed_titles: list[str], need: int = 2, min_sim: float = 0.6) -> tuple[str, str]:
-    """(status, evidence). ok: >= `need` recent videos are titled like a recent feed episode. mismatch: both lists are
-    long enough to judge and fewer match. unreachable: too little data to call it either way."""
-    hits = [v for v in video_titles if feed_titles and max(similar(v, f) for f in feed_titles) >= min_sim]
-    ev = f"{len(hits)}/{len(video_titles)} recent videos match {len(feed_titles)} feed titles"
-    if len(hits) >= need:
-        return "ok", ev + f" (e.g. {hits[0][:50]!r})"
-    if len(video_titles) < need or len(feed_titles) < need:
-        return "unreachable", ev + "; too few titles to judge"
-    return "mismatch", ev + (f" (videos like {video_titles[0][:50]!r})" if video_titles else "")
-
-
 def name_like(show: str, channel: str) -> bool:
     """Channel name and show name share every word of one of them ("Apple" / "Apple Events", "Sourcery with Molly O'Shea" /
     "Sourcery"). Stricter than similar(): "Supply Chain Now" is not "Supply Chained"."""
@@ -309,86 +229,3 @@ def name_like(show: str, channel: str) -> bool:
         return {w for w in re.sub(r"[^a-z0-9]+", " ", t.lower()).split() if w not in {"the", "show", "podcast", "podcasts", "with", "from"}}
     a, b = words(show), words(channel)
     return bool(a and b) and (a <= b or b <= a)
-
-
-def verify_youtube(url: str, feed_titles: list[str], fetch=_yt_get, show_name: str = "") -> tuple[str, str, bool]:
-    """(status, evidence, name_ok). name_ok: the channel is named like the show, so a title mismatch alone (YouTube retitles
-    episodes, posts clips) is not proof the channel is wrong; --fix keeps such channels."""
-    try:
-        chan, vids = channel_titles(channel_id(url, fetch), fetch)
-    except Blocked:
-        raise
-    except Exception as exc:
-        return "unreachable", f"{type(exc).__name__}: {str(exc)[:60]}", False
-    status, ev = classify_youtube(vids, feed_titles)
-    name_ok = bool(show_name) and name_like(show_name, chan)
-    ev += f"; channel {chan!r}" + (" is named like the show" if name_ok else "")
-    return status, ev, name_ok
-
-
-def verify_spotify(url: str, name: str, fetch=_page) -> tuple[str, str]:
-    try:
-        m = re.search(r"<title>([^<|]*)", fetch(url))
-    except Exception as exc:
-        return "unreachable", f"{type(exc).__name__}: {str(exc)[:60]}"
-    title = unescape(m.group(1)).strip() if m else ""
-    if not title:
-        return "unreachable", "no <title> on the page"
-    return ("ok" if similar(name, title) >= 0.5 else "mismatch"), f"page title {title[:50]!r}"
-
-
-def feed_titles_of(src: dict, parse=None, limit: int = 40) -> list[str]:
-    if parse is None:
-        import feedparser
-        parse = feedparser.parse
-    return [e.get("title", "") for e in parse(src["rss"]).entries[:limit] if e.get("title")]
-
-
-def verify(sources: Path, links_path: Path, only: set[str] | None = None, yt_fetch=_yt_get, page_fetch=_page, parse=None,
-           pause: float = 0.0, sleep=None) -> list[dict]:
-    """Check every set youtube and spotify value. Returns rows {id, name, field, value, status, evidence}. After the first
-    YouTube block signal no more YouTube requests are made; the remaining channels are reported unreachable."""
-    import time
-
-    sleep = sleep or time.sleep
-    srcs = {s.get("id"): s for s in (yaml.safe_load(sources.read_text()) or {}).get("sources", [])}
-    rows, blocked = [], ""
-    for sid, row in load(links_path).items():
-        if only and sid not in only:
-            continue
-        for field in ("youtube", "spotify"):
-            val = row.get(field) or ""
-            if not val:
-                continue
-            rec = {"id": sid, "name": row.get("name", sid), "field": field, "value": val}
-            if field == "youtube":
-                if blocked:
-                    rec.update(status="unreachable", evidence=f"skipped after YouTube block ({blocked})")
-                elif sid not in srcs:
-                    rec.update(status="unreachable", evidence="no entry in sources.yaml to read feed titles from")
-                else:
-                    try:
-                        titles = feed_titles_of(srcs[sid], parse)
-                        sleep(pause)
-                        rec["status"], rec["evidence"], rec["name_ok"] = verify_youtube(val, titles, yt_fetch, rec["name"])
-                    except Blocked as exc:
-                        blocked = str(exc)
-                        rec.update(status="unreachable", evidence=f"YouTube block signal: {blocked}; stopped asking")
-                    except Exception as exc:
-                        rec.update(status="unreachable", evidence=f"feed: {type(exc).__name__}: {str(exc)[:60]}")
-            else:
-                rec["status"], rec["evidence"] = verify_spotify(val, row.get("name", sid), page_fetch)
-            rows.append(rec)
-    return rows
-
-
-def apply_fix(links_path: Path, results: list[dict]) -> list[dict]:
-    """Blank the values whose status is mismatch (never unreachable), except a YouTube channel named like the show: its titles
-    differ but nothing says it is the wrong channel. Returns the rows blanked."""
-    bad = [r for r in results if r["status"] == "mismatch" and not r.get("name_ok")]
-    if bad:
-        data = load(links_path)
-        for r in bad:
-            data[r["id"]][r["field"]] = ""
-        save(links_path, data)
-    return bad

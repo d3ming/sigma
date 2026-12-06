@@ -72,7 +72,7 @@ def seed(work):
                           {'title': 'Review the application', 'text': 'The guest says to review the resulting application as well as the code; passing checks alone do not establish a useful interface.', 'start': 30, 'end': 50}]}]})
     save(work / 'data/entities.json', {'topic_names': {'verification': 'Verification'}, 'topic_groups': [{'id': 'verification', 'name': 'Verification', 'topics': ['verification']}]})
     save(work / 'data/site.json', {'site_name': 'Sigma verification', 'picks_label': 'User picks', 'base_url': 'http://localhost'})
-    command(work, 'publish-fixture', [sys.executable, '-m', 'sigma.cli', 'publish', str(run / 'ranked.json')])
+    command(work, 'publish-fixture', [sys.executable, '-m', 'sigma.cli', 'export', str(run)])
 
 
 def read_state(work):

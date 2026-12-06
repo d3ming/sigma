@@ -72,6 +72,9 @@ def test_the_index_never_waits_names_what_is_missing_and_every_published_file_is
     (custom_run / "claims.jsonl").write_text(json.dumps(custom_claim) + "\n")
     earnings_run = score_four_pub / f"{day}-earnings"
     earnings_run.mkdir()
+    from tests.helpers import run_manifest
+    for r, k in ((run, "daily"), (video_run, "custom"), (weekly_run, "weekly"), (custom_run, "custom"), (earnings_run, "custom")):
+        run_manifest(r, k)
     (earnings_run / "claims.jsonl").write_text(json.dumps(earnings_claim) + "\n")
     (earnings_run / "scores.json").write_text(json.dumps({"episodes": []}))
     (earnings_run / "scores-influencer.json").write_text(json.dumps({"episodes": [
@@ -117,7 +120,6 @@ def test_the_index_never_waits_names_what_is_missing_and_every_published_file_is
     standalone_file.write_text(json.dumps(standalone) + "\n")
     monkeypatch.setenv("SIGMA_DATA_ROOT", str(data))
     monkeypatch.setenv("SIGMA_X_DIR", str(data / "x"))
-    monkeypatch.setattr(signals_index, "DATA", data)
     now = datetime.fromisoformat("2026-10-27T06:00:00+00:00")
     doc = signals_index.build(day, score_four_pub, {"NVDA": "NVIDIA", "AMZN": "Amazon"}, now=now)
     signals = doc["signals"]
@@ -170,3 +172,12 @@ def test_the_index_never_waits_names_what_is_missing_and_every_published_file_is
     (standalone_scan / "posts.jsonl").write_bytes(source_posts)
     assert (standalone_scan / "posts.jsonl").read_bytes() == source_posts
     assert (frozen / "published" / "signals" / day_file.name).read_bytes() == accepted
+
+    # failure-seen (2026-12-05 audit probe): changing one account's type after the day was built refused every release
+    (data / "x-accounts.json").write_text(json.dumps({"accounts": [{"handle": "reader", "type": "calls"}]}))
+    published.freeze_publication_inputs(data, tmp_path / "follow-list-edit")
+    stored = json.loads(day_file.read_text())
+    stored["signals"][0]["reason"] = "A reason no label gave"
+    day_file.write_text(json.dumps(stored))
+    with pytest.raises(ValueError, match="Signals differ from source labels"):
+        published.freeze_publication_inputs(data, tmp_path / "ungrounded")

@@ -21,16 +21,14 @@ import hashlib
 import json
 import re
 import sys
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from pathlib import Path
 
-from . import signals_sentiment, board, stance, tickers
+from . import signals_sentiment, board, clock, manifest, stance, tickers
 from .paths import data_root
 from .publication_policy import MIN_SCORE
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = data_root()
-PUBLISHED = DATA / "published"
 SCHEMA_VERSION = 1
 HORIZONS = (5, 21, 63)       # trading days: the ledger grades a call at each
 HOSTS = {"host", "co-host", "cohost", "hosts", "anchor", "interviewer", "narrator"}
@@ -45,14 +43,14 @@ class SignalsError(ValueError):
     pass
 
 
-def signals_dir(published: Path = PUBLISHED) -> Path:
+def signals_dir(published: Path) -> Path:
     return Path(published) / "signals"
 
 
 def post_time(post_id, tz=None) -> str:
     """When a post was made, from its id (X ids carry the time), as ISO 8601 in Pacific time."""
     ms = (int(post_id) >> 22) + SNOWFLAKE_EPOCH_MS
-    return datetime.fromtimestamp(ms / 1000, tz or board.pacific_tz()).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(ms / 1000, tz or clock.PACIFIC).isoformat(timespec="seconds")
 
 
 def _row_id(key: str, ticker: str) -> str:
@@ -76,7 +74,7 @@ def _roles(published: Path, run: str) -> dict[str, str]:
     try:
         from . import people
 
-        for p in people.load_people(DATA / "people.yaml"):
+        for p in people.load_people(data_root() / "people.yaml"):
             if p.role:
                 out.setdefault(p.name.lower(), p.role)
     except Exception:  # no yaml parser on the site host, or no file: the selected guests are enough
@@ -86,7 +84,7 @@ def _roles(published: Path, run: str) -> dict[str, str]:
 
 def _x_accounts() -> dict[str, dict]:
     try:
-        rows = json.loads((DATA / "x-accounts.json").read_text(encoding="utf-8")).get("accounts") or []
+        rows = json.loads((data_root() / "x-accounts.json").read_text(encoding="utf-8")).get("accounts") or []
     except (OSError, ValueError):
         return {}
     return {str(a["handle"]).lower(): a for a in rows if isinstance(a, dict) and a.get("handle")}
@@ -126,10 +124,14 @@ def _podcast_runs(published: Path, day: str) -> list[Path]:
     for p in sorted(root.iterdir()) if root.is_dir() else []:
         if not p.is_dir() or not (p / "claims.jsonl").is_file():
             continue
-        if p.name == day:
+        if p.name != day and not p.name.startswith(day + "-"):
+            continue
+        man = root.parent / "runs" / p.name / "manifest.json"
+        run_kind = manifest.kind(json.loads(man.read_text(encoding="utf-8")), man)
+        if run_kind == "daily":
             runs.append(p)
             continue
-        if not p.name.startswith(day + "-") or p.name.endswith("-weekly"):
+        if run_kind != "custom":
             continue
         if (p / "scores.json").is_file() or (p / "report.json").is_file():
             runs.append(p)
@@ -206,7 +208,7 @@ def podcast_rows(published: Path, day: str, labels: dict, names: dict, us: dict,
         for lab in labels[key]:
             if not lab.get("stance"):
                 continue
-            out.append(_row(key=key, date_=board.publication_day(c.get("published") or c.get("date") or day), lab=lab, names=names,
+            out.append(_row(key=key, date_=clock.publication_day(c.get("published") or c.get("date") or day), lab=lab, names=names,
                             speaker=speaker or "unknown", role=role, link=link,
                             source_kind=kind,
                             source_id=c.get("episode_id"), source_name=c.get("show") or "", origin_d=origin,
@@ -272,7 +274,7 @@ def _x_unlabelled(published: Path, day: str, labels: dict, us: dict) -> int | No
     return sum(1 for it in items if it["key"] not in labels)
 
 
-def build(day: str, published: Path = PUBLISHED, us: dict | None = None, now: datetime | None = None) -> dict:
+def build(day: str, published: Path, us: dict | None = None, now: datetime | None = None) -> dict:
     """The day's index document. Never raises for a missing source: it says what is missing."""
     try:
         d = date.fromisoformat(day)
@@ -310,17 +312,54 @@ def build(day: str, published: Path = PUBLISHED, us: dict | None = None, now: da
         left = _x_unlabelled(published, day, labels, us)
         if left:
             missing.append({"source": "x", "reason": f"{left} scanned posts of {day} have no stance label yet"})
-    signals = sorted(pod + xs, key=lambda r: (-abs(r["stance"]), r["origin"] != "primary", r["ticker"], r["id"]))
-    now = now or datetime.now(board.pacific_tz())
-    neutral = x_neutral(published, day, labels) if (published / "x" / "stances" / f"{day}.jsonl").exists() else {}
+    signals = sorted(pod + xs, key=_order)
+    now = now or datetime.now(clock.PACIFIC)
     return {"schema_version": SCHEMA_VERSION, "date": day, "generated_at": now.isoformat(timespec="minutes"),
             "complete": not missing, "missing": missing,
-            "counts": _counts(signals),
-            **sentiment(signals, neutral),
+            **_summary(signals, published, day, labels),
             "signals": signals}
 
 
-def write_index(published: Path = PUBLISHED) -> Path:
+def _order(r: dict) -> tuple:
+    return -abs(r["stance"]), r["origin"] != "primary", r["ticker"], r["id"]
+
+
+def _summary(signals: list[dict], published: Path, day: str, labels: dict) -> dict:
+    neutral = x_neutral(published, day, labels) if (published / "x" / "stances" / f"{day}.jsonl").exists() else {}
+    return {"counts": _counts(signals), **sentiment(signals, neutral)}
+
+
+def _of_the_day(row: dict) -> set[str]:
+    """Fields a stored row took from the follow lists of the day it was built (x-accounts.json types, people.yaml roles):
+    the role always, origin and horizon_days where the label had none (`inferred`)."""
+    return {"role", *row.get("inferred", [])}
+
+
+def source_problems(doc: dict, published: Path) -> list[str]:
+    """A stored day checked against its sources without re-deriving it from today's follow lists: the same rows as a rebuild,
+    equal in every field the labels and scans decide, and counts, aggregates and order that follow from the stored rows.
+    A row's role, and its origin and horizon where the label gave none, belong to the day (_of_the_day)."""
+    day, published = doc["date"], Path(published)
+    fresh = build(day, published, now=datetime.fromisoformat(doc["generated_at"]))
+    problems = [f"`{k}` differs from a rebuild" for k in sorted(set(doc) | set(fresh))
+                if k not in ("signals", "counts", "tickers", "markets") and doc.get(k) != fresh.get(k)]
+    stored, rebuilt = {r["id"]: r for r in doc["signals"]}, {r["id"]: r for r in fresh["signals"]}
+    if stored.keys() != rebuilt.keys():
+        problems.append(f"signals differ from source labels: {len(stored.keys() - rebuilt.keys())} without a source, "
+                        f"{len(rebuilt.keys() - stored.keys())} missing")
+    for rid in sorted(stored.keys() & rebuilt.keys()):
+        keep = _of_the_day(stored[rid])
+        if keep != _of_the_day(rebuilt[rid]) or {k: v for k, v in stored[rid].items() if k not in keep} != \
+                {k: v for k, v in rebuilt[rid].items() if k not in keep}:
+            problems.append(f"{rid}: differs from its source label")
+    if doc["signals"] != sorted(doc["signals"], key=_order):
+        problems.append("signals are out of order")
+    if {k: doc.get(k) for k in ("counts", "tickers", "markets")} != _summary(doc["signals"], published, day, stance.labelled(published)):
+        problems.append("counts or aggregates do not follow from the stored signals")
+    return problems
+
+
+def write_index(published: Path) -> Path:
     """published/signals/index.json: every day's file, newest first."""
     ad = signals_dir(published)
     days = []
@@ -378,12 +417,11 @@ def prune(published: Path, gone: set[str], affected_days=()) -> int:
     return removed
 
 
-def check(doc: dict, published: Path = PUBLISHED) -> list[str]:
+def check(doc: dict, published: Path) -> list[str]:
     """Problems with a document: the schema, a gradable row without target, direction or horizon, copied words, and (when
     `published` holds the labels) an X row whose post was pruned."""
     import jsonschema
 
-    from . import xdaily
     from .ranked import private_hits
 
     schema = json.loads((ROOT / "schema" / "signals-index.schema.json").read_text(encoding="utf-8"))

@@ -14,18 +14,10 @@ NOW = datetime(2026, 10, 22, 12, tzinfo=timezone.utc)
 LONG = [{"start": i * 10, "speaker": None, "text": "word " * 100} for i in range(20)]
 _SCHEMA = json.loads((Path(__file__).parent.parent / "schema" / "status.schema.json").read_text())
 STATUS_SHAPE = jsonschema.validators.validator_for(_SCHEMA)(_SCHEMA)  # built once: jsonschema.validate re-checks the schema on every call
-SIG = {"text": "t", "speaker": "Jane Placeholder", "timestamp": 75, "our_read": "r"}
-REPORT = {"date": "2026-10-21", "title": "Podcast Intel: test", "run_dir": "runs/x", "key_insights": ["k1", "k2", "k3"],
-          "essential": [{"episode_id": f"yt:{k}", "headline": "Jane on robots", "show": "Widget Show", "guests": "Host and Jane, CEO"}
-                        for k in "abc"],
-          "episodes": [{"episode_id": f"yt:{k}", "headline": "Jane on robots", "url": f"https://www.youtube.com/watch?v={k}",
-                        "signal": [SIG, SIG, {**SIG, "timestamp": None}],
-                        "sections": [{"title": "Demand", "body": "b", "claims": [{"text": "c", "speaker": "host", "timestamp": 3}]}]}
-                       for k in "abc"]}
 
 
 def targs(run, **kw):
-    return SimpleNamespace(**{"run": str(run), "minutes": 600, "per_episode": None, "db": None, "force": False, "retry_errors": False,
+    return SimpleNamespace(**{"run": str(run), "minutes": 600, "per_episode": None, "force": False, "retry_errors": False,
                               "include_reruns": False, "min_transcript_chars": 5000, "news": True, **kw})
 
 
@@ -54,21 +46,7 @@ def sandbox(tmp_path, monkeypatch):
     (data / "people.yaml").write_text("people:\n  - {name: Jane Placeholder, role: CEO, priority: core}\n")
     (data / "show_links.yaml").write_text("{}\n")
     monkeypatch.setattr(cli, "ROOT", tmp_path)
-    monkeypatch.setattr(cli, "DATA", data)
     monkeypatch.setenv("SIGMA_DATA_ROOT", str(data))
-    from sigma import creators, entities, library, published, signals_index, stance
-
-    monkeypatch.setattr(creators, "DATA", data)
-    monkeypatch.setattr(creators, "CREATORS_FILE", data / "creators.json")
-    monkeypatch.setattr(creators, "SOURCES_FILE", data / "sources.yaml")
-    monkeypatch.setattr(creators, "X_ACCOUNTS_FILE", data / "x-accounts.json")
-    monkeypatch.setattr(entities, "ENTITIES_FILE", data / "entities.json")
-    monkeypatch.setattr(library, "DEFAULT_DB", data / "library.sqlite")
-    monkeypatch.setattr(published, "ROOT", data / "published")
-    monkeypatch.setattr(published, "DATA", data)
-    monkeypatch.setattr(stance, "PUBLISHED", data / "published")
-    monkeypatch.setattr(signals_index, "DATA", data)
-    monkeypatch.setattr(signals_index, "PUBLISHED", data / "published")
     return tmp_path
 
 
@@ -109,3 +87,10 @@ def private_hits(*texts):
     """File:line style hits for any private word in the given texts, from the committed hash list; [] means clean."""
     salt, hashes = private_words.load()
     return [h for i, t in enumerate(texts) for h in private_words.scan_text(t, f"text-{i}", salt, hashes)]
+
+
+def run_manifest(published_run, kind, **fields):
+    """The source run's manifest beside a published run, which is where the site reads the run's kind."""
+    d = published_run.parent.parent / "runs" / published_run.name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "manifest.json").write_text(json.dumps({"kind": kind, "episodes": [], **fields}))

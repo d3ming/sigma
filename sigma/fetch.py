@@ -6,21 +6,24 @@ import os
 import re
 import sys
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
 
 from . import events
+from .clock import PACIFIC
 from .config import load_sources
 from .ingest import Episode, discover
 from .people import apply_source_tiers, discover_people, load_people
-from .ingest import counterparts, different_youtube_videos, in_window, is_rerun, video_id
+from .ingest import counterparts, different_youtube_videos, is_rerun, video_id
+from .links import is_homepage
 from .manifest import update as update_manifest
 from .transcribe import MIN_TRANSCRIPT_CHARS, fmt_ts, get_transcript, is_fallback, title_match, transcript_chars
 from .transcripts import Copy, choose, copy_of, norm_audio, partial
-from .triage import DEFAULT_TOP
+from .triage import DEFAULT_TOP, can_whisper
 from .whisper import Budget
 
 DEFAULT_AUDIO_MINUTES = 3600
@@ -30,7 +33,13 @@ def slug(text: str, n: int = 60) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:n].rstrip("-")
 
 
-def same_episode(ep, known) -> bool:
+def shared_urls(eps) -> set[str]:
+    """Links that more than one episode of one feed carries: the show's page, not an episode's."""
+    seen = Counter((e.source_id, e.url) for e in eps if e.url)
+    return {url for (_, url), n in seen.items() if n > 1}
+
+
+def same_episode(ep, known, shared: set[str]) -> bool:
     if ep.id == known.id:
         return True
     if different_youtube_videos(ep.id, known.id, video_id(ep), video_id(known)):
@@ -43,7 +52,7 @@ def same_episode(ep, known) -> bool:
     old_numbers = re.findall(r"\d+(?:[.,]\d+)*", known.title)
     if numbers != old_numbers:
         return False
-    if ep.url and getattr(known, "url", None) and ep.url == known.url:
+    if ep.url and ep.url == getattr(known, "url", None) and ep.url not in shared and not is_homepage(ep.url):
         return True
     if title_match(known.title, ep.title) < 0.8:
         return False
@@ -98,13 +107,6 @@ def write_episode(run_dir: Path, ep: Episode, segs, tsrc, min_chars: int = MIN_T
             "description": re.sub(r"<[^>]+>", " ", ep.description or "")[:1500]}
 
 
-def load_manifest(run_dir: Path, now: datetime, days) -> dict:
-    p = run_dir / "manifest.json"
-    if p.exists():
-        return json.loads(p.read_text())
-    return {"run_at": now.isoformat(timespec="seconds"), "days": days, "episodes": [], "skipped_seen": []}
-
-
 FAILED = "lookup-failed"
 YT_COOLDOWN = float(os.environ.get("SIGMA_YT_COOLDOWN", "1200"))  # seconds; a YouTube bot check has cleared within ~20 min
 
@@ -118,45 +120,80 @@ def safe_transcript(ep, budget):
         return None, FAILED
 
 
-def fetch(args) -> Path:
-    now = datetime.now(timezone.utc)
-    from .store import Store
+def window(since: date, until: date | None, now: datetime) -> tuple[datetime, datetime]:
+    """UTC start and end of the Pacific days `since` through `until` (default today), inclusive; it never ends after now."""
+    until = until or now.astimezone(PACIFIC).date()
+    if until < since:
+        raise SystemExit(f"[scan] --until {until} is before --since {since}")
+    start = datetime.combine(since, datetime.min.time(), PACIFIC).astimezone(timezone.utc)
+    end = min(datetime.combine(until + timedelta(days=1), datetime.min.time(), PACIFIC).astimezone(timezone.utc), now)
+    if end <= start:
+        raise SystemExit(f"[scan] the window starts {start.astimezone(PACIFIC):%Y-%m-%d %H:%M} Pacific, after now")
+    return start, end
 
+
+def scan_plan(args, now: datetime) -> tuple[str, str, date, date]:
+    """(kind, run name, first day, last day). `--weekly` is the weekly issue's window: the 7 days before today, then today."""
+    today = now.astimezone(PACIFIC).date()
+    if args.weekly:
+        if args.until:
+            raise SystemExit("[scan] --weekly sets its own window; drop --until")
+        since, until, kind = today - timedelta(days=7), today, "weekly"
+        name = f"{today - timedelta(days=today.weekday())}-weekly"
+    else:
+        since, until, kind = args.since, args.until or today, "scan"
+        name = f"{since}-scan" if since == until else f"{since}-to-{until}-scan"
+    return kind, args.run_name or name, since, until
+
+
+def scan(args) -> Path:
+    """Fetch the followed shows and the people search for one window into a run folder, then queue transcribe."""
+    now = datetime.now(timezone.utc)
+    kind, name, since, until = scan_plan(args, now)
+    start, end = window(since, until, now)
+    days = (end - start).total_seconds() / 86400
+    python = None if args.no_transcribe else whisper_python()  # fail fast, before the slow fetch
     sources, t3_cap = load_sources(args.sources)
     if args.only:
         sources = [s for s in sources if s.id in args.only.split(",")]
-    store = Store(args.db)
-    run_dir = Path(args.runs) / (args.run_name or now.strftime("%Y-%m-%d"))
+    run_dir = Path(args.runs) / name
     run_dir.mkdir(parents=True, exist_ok=True)
-    lock = run_dir / "transcribe.lock"
-    if lock.exists() and pid_alive(pid := lock.read_text().strip()):
-        raise SystemExit(f"[fetch] {lock} held by running transcribe pid {pid}; wait for it to finish, then rerun")
+    if pid := transcriber(run_dir):
+        raise SystemExit(f"[scan] {run_dir / 'transcribe.lock'} held by running transcribe pid {pid}; wait for it to finish, then rerun")
     path = run_dir / "manifest.json"
     prior = json.loads(path.read_text()) if path.exists() else None
+    span = {"since": since.isoformat(), "until": until.isoformat()}
+    if prior and prior.get("kind") != kind:
+        raise SystemExit(f"[scan] {run_dir} is a {prior.get('kind') or 'kind-less'} run, not a {kind} run; pick another name")
+    if prior and {k: (prior.get("window") or {}).get(k) for k in span} != span:
+        raise SystemExit(f"[scan] {run_dir} covers {prior.get('window')}, not {span}; pick another name")
     have = {e["episode_id"] for e in (prior or {}).get("episodes", [])}
     if prior:
         print(f"[run] {run_dir} exists ({len(have)} episodes); adding only new ones")
-    manifest = {"run_at": now.isoformat(timespec="seconds"), "days": args.days, "episodes": [], "skipped_seen": []}
+    manifest = {"run_at": now.isoformat(timespec="seconds"), "kind": kind,
+                "window": {**span, "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds")},
+                "episodes": [], "skipped_seen": []}
+    print(f"[scan] {kind} {since} to {until} (Pacific): {len(sources)} sources" + (" and the people search" if args.people else ""))
     from .timing import apply as timing_apply
 
     timing_apply(manifest, "fetch", "start", now.isoformat(timespec="seconds"))
-    known = store.known_since(now - timedelta(days=args.days + 7))
-    people_first = getattr(args, "people_first", False)
     health = {}
-    person_eps, eps = [], [] if people_first else discover(sources, now, args.days, t3_cap, per_source=args.per_source,
-                                                           health=health)
-    if args.people:
-        person_eps, manifest["people"] = discover_people(load_people(args.people), now, args.days, eps + known, args.per_person)
-        apply_source_tiers(person_eps, load_sources(args.sources)[0])
-    if people_first:
-        eps = [e for e in discover(sources, now, args.days, t3_cap, per_source=args.per_source, health=health)
-               if not any(same_episode(p, e) for p in person_eps)]
-    eps += person_eps
+    with ThreadPoolExecutor(2) as pool:
+        feeds = pool.submit(discover, sources, end, days, t3_cap, per_source=args.per_source, health=health)
+        found = pool.submit(discover_people, load_people(args.people), end, days, [], args.per_person) if args.people else None
+        eps = feeds.result()
+        person_eps, people = found.result() if found else ([], None)
+    if people is not None:
+        manifest["people"] = people
+    apply_source_tiers(person_eps, load_sources(args.sources)[0])
+    shared = shared_urls(eps + person_eps)
+    eps += [p for p in person_eps if not any(same_episode(p, e, shared) for e in eps)]
     manifest["sources"] = health
     manifest["excluded"] = []
     keep_reruns = getattr(args, "include_reruns", False)
+    limit = end + timedelta(hours=1) if end == now else end  # a feed may stamp an episode released now a little ahead
     for e in list(eps):
-        why = "outside window" if not in_window(e.published_at, now, args.days) else (
+        why = "outside window" if not start <= e.published_at < limit else (
             "rerun" if is_rerun(e.title, e.description) and not keep_reruns else None)
         if why:
             eps.remove(e)
@@ -164,7 +201,7 @@ def fetch(args) -> Path:
             print(f"[window] skip {why}: {e.title[:60]}")
     budget = Budget(args.whisper_minutes or 0, args.whisper_per_episode)
     news_ids = {s.id for s in sources if s.news}
-    eps.sort(key=lambda e: (e.source_id.startswith("person:") != people_first, e.tier, -e.published_at.timestamp()))
+    eps.sort(key=lambda e: (e.source_id.startswith("person:"), e.tier, -e.published_at.timestamp()))
     todo, queued = [], set()
     for ep in eps:
         if ep.id in have:
@@ -172,9 +209,7 @@ def fetch(args) -> Path:
         if getattr(args, "youtube_mirror", False) and "youtube_mirror" not in (ep.methods or []):
             ep.methods = [m for m in (ep.methods or ["podcast_transcript", "whisper"]) if m != "whisper"] + \
                 ["youtube_mirror", "whisper"]
-        dup = not args.refetch and (ep.id in queued or any(same_episode(ep, k) for k in todo) or store.seen(ep.id)
-                                    or any(same_episode(ep, k) for k in known))
-        if dup:
+        if ep.id in queued or any(same_episode(ep, k, shared) for k in todo):
             manifest["skipped_seen"].append(ep.id)
             print(f"[dedupe] skip {ep.id}")
             continue
@@ -185,14 +220,10 @@ def fetch(args) -> Path:
     workers = 1 if args.whisper_minutes else min(4, max(1, len(todo)))
     with ThreadPoolExecutor(workers) as pool:
         results = list(pool.map(lambda ep: safe_transcript(ep, budget), todo))
-    remembered = []
     for ep, (segs, tsrc) in zip(todo, results):
-        failed = tsrc == FAILED  # keep the row (it can still be whispered) but leave the dedupe DB alone so a later run retries
-        row = write_episode(run_dir, ep, segs, None if failed else tsrc, getattr(args, "min_transcript_chars", MIN_TRANSCRIPT_CHARS))
+        row = write_episode(run_dir, ep, segs, None if tsrc == FAILED else tsrc, getattr(args, "min_transcript_chars", MIN_TRANSCRIPT_CHARS))
         row["news"] = ep.source_id in news_ids
         manifest["episodes"].append(row)
-        if not failed:
-            remembered.append((ep, tsrc))
     manifest["whisper_minutes"] = round(budget.used / 60, 1)
     timing_apply(manifest, "fetch", "end")
     new = manifest
@@ -216,10 +247,17 @@ def fetch(args) -> Path:
             timing_apply(m, "fetch", "end", new["timing"]["fetch"]["end"])
 
     final = update_manifest(path, apply, lambda: new)
-    for ep, tsrc in remembered:
-        store.add_episode(ep, tsrc)
     print(f"[run] {run_dir} ({len(final['episodes'])} episodes, +{len(new['episodes'])} new)")
-    events.note(episodes=len(final["episodes"]), new=len(new["episodes"]), skipped_seen=len(new["skipped_seen"]))
+    bad = [f"{k} ({v['error']})" for k, v in health.items() if v.get("error")]
+    print(f"[scan] source errors {len(bad)}/{len(health)}" + (f": {'; '.join(bad)}" if bad else ""))
+    events.note(episodes=len(final["episodes"]), new=len(new["episodes"]), skipped_seen=len(new["skipped_seen"]),
+                sources=len(health), source_errors=len(bad))
+    if args.no_transcribe:
+        print(f"[scan] transcribe later: sigma transcribe {run_dir}")
+    else:
+        pid = queue_transcribe(run_dir, args.minutes, python, args.news, args.top, args.people or None, not args.no_tier1_floor)
+        print(f"[scan] transcribe queued pid={pid} log={run_dir / 'transcribe.log'}")
+    print(f"[scan] next: sigma status {run_dir}")
     return run_dir
 
 
@@ -290,12 +328,12 @@ def skip_reason(e: dict, *, top: int, skip_news: bool, reruns: bool, retry: bool
 
 
 def transcribe_run(args) -> Path:
-    from .store import Store
     from . import whisper
+    from .triage import candidates, triage, verdict
 
     run_dir = Path(args.run)
     path = run_dir / "manifest.json"
-    budget, store = Budget(args.minutes, args.per_episode), Store(args.db) if args.db else None
+    budget = Budget(args.minutes, args.per_episode)
     retry, reruns = getattr(args, "retry_errors", False), getattr(args, "include_reruns", False)
     min_chars, tried = getattr(args, "min_transcript_chars", MIN_TRANSCRIPT_CHARS), set()
     custom = path.exists() and json.loads(path.read_text()).get("kind") == "custom"  # every pick is wanted: no triage
@@ -306,28 +344,20 @@ def transcribe_run(args) -> Path:
         model = whisper.model_name()
     except ValueError as exc:
         raise SystemExit(f"[transcribe] {exc}")
-    # News and market-recap shows are not whispered unless asked (--news): select.md rejects them, so their audio is
-    # mostly wasted GPU time. A free transcript is still kept, and a custom run's picks are always wanted.
+    # News and market-recap shows are not whispered unless asked (--news): their audio is mostly wasted GPU time.
+    # A free transcript is still kept, and a custom run's picks are always wanted.
     skip_news = not custom and not getattr(args, "news", False)
-    lock = run_dir / "transcribe.lock"
-    if lock.exists() and not args.force:
-        pid = lock.read_text().strip()
-        if pid_alive(pid):
-            raise SystemExit(f"[transcribe] {lock} held by running pid {pid} (use --force)")
-        log(f"stale lock from dead pid {pid or '?'}; taking over")
-    lock.write_text(str(os.getpid()))
+    lock = take_run(run_dir)
     reuse = ReuseIndex(run_dir.parent, exclude=run_dir)
-    from .timing import apply as timing_apply
+    from .timing import apply as timing_apply, restore as timing_restore
 
     top = 0 if custom else getattr(args, "top", 0) or 0
     prior_timing: dict = {}
 
     def start(m):
-        prior_timing.update(json.loads(json.dumps(m.get("timing") or {})))
+        prior_timing.update(json.loads(json.dumps((m.get("timing") or {}).get("transcribe") or {})))
         timing_apply(refresh_flags(m, run_dir, min_chars), "transcribe", "start")
-        if top and ("triage" not in m or getattr(args, "retriage", False)):
-            from .triage import triage
-
+        if top and (getattr(args, "retriage", False) or any(verdict(e) is None for e in candidates(m["episodes"]))):
             people = load_people(args.people) if getattr(args, "people", None) and Path(args.people).exists() else []
             floor = not getattr(args, "no_tier1_floor", False)
             picked = triage(m, people, top, is_news=is_news, run_dir=run_dir, tier1_floor=floor)
@@ -345,7 +375,7 @@ def transcribe_run(args) -> Path:
             todo = [e for e in manifest["episodes"] if not e["has_transcript"] and can_whisper(e)
                     and e["episode_id"] not in tried and (retry or not e.get("whisper_error"))
                     and not (e.get("rerun") and not reruns) and not (skip_news and is_news(e))
-                    and (not top or e.get("triage", {}).get("whisper", True))]
+                    and (not top or verdict(e) is True)]
             todo.sort(key=lambda e: (is_news(e), -e.get("triage", {}).get("score", 0),
                                      not e.get("source_tag", "").startswith("person:"), e["episode_id"]))
             if yt_blocked is not None:
@@ -412,8 +442,6 @@ def transcribe_run(args) -> Path:
                 e.update(has_transcript=fields.get("transcript_complete") is not False, transcript_source=tsrc,
                          transcript_minutes=round(segs[-1]["start"] / 60), fallback_text=False,
                          transcript_chars=transcript_chars(segs), **fields)
-                if store and e["has_transcript"]:
-                    store.set_transcript(e["episode_id"], tsrc)
             elif not e.get("whisper_error"):
                 e["whisper_error"] = "empty"
             changed = {k: v for k, v in e.items() if k not in before or before[k] != v}
@@ -436,11 +464,10 @@ def transcribe_run(args) -> Path:
     finally:
         for pf in prefetched.values():
             pf.cleanup()
-        lock.unlink(missing_ok=True)
 
         def finish(m):
-            if done_ok + done_fail == 0 and prior_timing.get("transcribe", {}).get("end"):
-                m["timing"] = prior_timing
+            if done_ok + done_fail == 0 and prior_timing.get("end"):
+                timing_restore(m, "transcribe", prior_timing)
             else:
                 timing_apply(m, "transcribe", "end")
             yt_left = {e["episode_id"] for e in m["episodes"] if yt_blocked is not None and not e.get("audio_url")}
@@ -454,6 +481,7 @@ def transcribe_run(args) -> Path:
             update_manifest(path, finish)
         except (OSError, ValueError):
             pass
+        os.close(lock)
     events.note(transcribed=done_ok, failed=done_fail, whisper_min=round(budget.used / 60, 1))
     log(f"finished, {round(budget.used / 60, 1)} min used")
     return run_dir
@@ -467,18 +495,42 @@ def is_news(e: dict) -> bool:
     return bool(e.get("news")) or bool(NEWS.search(f"{e.get('source', '')} {e.get('source_tag', '')}"))
 
 
-def pid_alive(pid: str) -> bool:
+def take_run(run_dir: Path) -> int:
+    """Hold the run's transcribe.lock for the life of this process (the kernel frees it when the process dies), with this
+    pid written in it for `sigma status`. A second transcribe of the run stops."""
+    import fcntl
+
+    fd = os.open(run_dir / "transcribe.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    for _ in range(10):  # transcriber() in `sigma status` holds a shared lock for an instant
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(0.05)
+    else:
+        pid = os.read(fd, 32).decode(errors="replace").strip() or "?"
+        os.close(fd)
+        raise SystemExit(f"[transcribe] {run_dir / 'transcribe.lock'} held by running pid {pid}")
+    os.ftruncate(fd, 0)
+    os.write(fd, str(os.getpid()).encode())
+    return fd
+
+
+def transcriber(run_dir: Path) -> str | None:
+    """Pid of the transcribe holding the run's lock ("?" before it has written it), else None."""
+    import fcntl
+
     try:
-        os.kill(int(pid), 0)
-    except (ValueError, ProcessLookupError):
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def norm_title(t: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
+        fd = os.open(run_dir / "transcribe.lock", os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        return os.read(fd, 32).decode(errors="replace").strip() or "?"
+    finally:
+        os.close(fd)
 
 
 def segments_from_md(text: str) -> list[dict]:
@@ -498,7 +550,7 @@ def segments_from_md(text: str) -> list[dict]:
 
 
 class ReuseIndex:
-    """Transcripts already made in other run folders, keyed by episode id, enclosure, and show + title."""
+    """Transcripts already made in other run folders, keyed by episode id, enclosure and YouTube video."""
 
     def __init__(self, runs: Path, exclude: Path | None = None):
         self.by: dict[str, list] = {}
@@ -524,25 +576,21 @@ class ReuseIndex:
             ks.append(f"youtube:{video}")
         if norm_audio(e.get("audio_url")):
             ks.append(f"audio:{norm_audio(e.get('audio_url'))}")
-        if norm_title(e.get("title")):
-            ks.append(f"title:{norm_title(e.get('source') or e.get('source_tag', '').split(',')[0])}|{norm_title(e['title'])}")
         return ks
 
     def identity(self, e: dict):
         for k in self.keys(e):
-            if k.startswith("title:"):
-                continue
             if k in self.identities:
                 return self.identities[k]
         return None
 
     def best(self, e: dict) -> Copy | None:
-        """The fullest complete copy of this episode (sigma.transcripts.choose) long enough to stand as its transcript."""
+        """The fullest complete copy of this episode's own media (sigma.transcripts.choose) long enough to stand as its
+        transcript."""
         seen, copies = set(), []
         for k in self.keys(e):
             for d, old in self.by.get(k, []):
-                if (d, old["file"]) in seen or (k.startswith("title:") and different_youtube_videos(
-                        e["episode_id"], old["episode_id"], e.get("youtube_id"), old.get("youtube_id"))):
+                if (d, old["file"]) in seen:
                     continue
                 seen.add((d, old["file"]))
                 if (c := copy_of(d, old)) and transcript_chars(segments_from_md(c.path.read_text())) >= MIN_TRANSCRIPT_CHARS:
@@ -562,11 +610,6 @@ class ReuseIndex:
             return None
         old = c.row
         return segments_from_md(c.path.read_text()), old["transcript_source"], f"{c.run}/{old['file']}", old.get("transcript_url"), old
-
-
-def can_whisper(e: dict) -> bool:
-    """Audio to download: the feed enclosure, or else a YouTube video (yt-dlp audio)."""
-    return bool(e.get("audio_url") or e.get("youtube_id"))
 
 
 def refresh_flags(manifest: dict, run_dir: Path, min_chars: int) -> dict:
@@ -616,17 +659,15 @@ def whisper_python() -> str:
     for c in dict.fromkeys(x for x in cands if x):
         if (c == sys.executable or Path(c).exists()) and has_whisper(c):
             return c
-    raise SystemExit("[daily] no interpreter with mlx_whisper or faster_whisper (tried " + ", ".join(x for x in cands if x) +
+    raise SystemExit("[scan] no interpreter with mlx_whisper or faster_whisper (tried " + ", ".join(x for x in cands if x) +
                      "). Install with `pip install -e '.[whisper]'` (Mac: `'.[whisper,mac]'`) or set SIGMA_PYTHON; rerun with --no-transcribe to skip.")
 
 
-def queue_transcribe(run_dir: Path, minutes: float, db: str | None, python: str | None = None, news: bool = False,
+def queue_transcribe(run_dir: Path, minutes: float, python: str | None = None, news: bool = False,
                      top: int = DEFAULT_TOP, people: str | None = None, tier1_floor: bool = True) -> int:
     import subprocess
 
     cmd = [python or whisper_python(), "-m", "sigma.cli", "transcribe", str(run_dir), "--minutes", str(minutes)]
-    if db:
-        cmd += ["--db", db]
     if news:
         cmd.append("--news")
     cmd += ["--top", str(top)] + (["--people", str(people)] if people else []) + ([] if tier1_floor else ["--no-tier1-floor"])
@@ -634,27 +675,5 @@ def queue_transcribe(run_dir: Path, minutes: float, db: str | None, python: str 
         proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
                                 cwd=Path(__file__).resolve().parent.parent)
     # The child takes transcribe.lock a moment after it starts; until then `status` reads this marker as "starting".
-    # (Not the lock itself: the child refuses a lock naming a live pid.)
     (run_dir / "transcribe.queued").write_text(str(proc.pid))
     return proc.pid
-
-
-def daily(args) -> Path:
-    args.days, args.people_first = args.hours / 24, True
-    python = None if args.no_transcribe else whisper_python()  # fail fast, before the slow fetch
-    run_dir = fetch(args)
-    from .timing import errored_sources
-
-    health = json.loads((run_dir / "manifest.json").read_text()).get("sources") or {}
-    bad = errored_sources(health)
-    print(f"[daily] source errors {len(bad)}/{len(health)}: {'; '.join(bad)}" if bad else
-          f"[daily] source errors 0/{len(health)}")
-    events.note(sources=len(health), source_errors=len(bad))
-    if args.no_transcribe:
-        print(f"[daily] transcribe later: .venv/bin/sigma transcribe {run_dir}")
-    else:
-        pid = queue_transcribe(run_dir, args.minutes, args.db, python, getattr(args, "news", False),
-                               getattr(args, "top", DEFAULT_TOP), getattr(args, "people", None),
-                               not getattr(args, "no_tier1_floor", False))
-        print(f"[daily] transcribe queued pid={pid} python={python} log={run_dir / 'transcribe.log'}")
-    return run_dir

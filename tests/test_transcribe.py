@@ -28,10 +28,11 @@ def test_the_python_with_whisper_is_chosen_and_a_run_needs_one(monkeypatch, tmp_
         fetch_mod.transcribe_run(targs(run))
     monkeypatch.setattr(whisper, "available", lambda: True)
     (run / "transcribe.lock").write_text("999999999")
-    fetch_mod.transcribe_run(targs(run))  # a dead pid's lock is taken over
-    (run / "transcribe.lock").write_text(str(os.getpid()))
-    with pytest.raises(SystemExit, match="held by running pid"):
+    fetch_mod.transcribe_run(targs(run))  # a dead process's lock file is no lock
+    held = fetch_mod.take_run(run)  # audit probe: two transcribers started together both whispered the run
+    with pytest.raises(SystemExit, match=f"held by running pid {os.getpid()}"):
         fetch_mod.transcribe_run(targs(run))
+    os.close(held)
 
 
 def test_a_transcript_from_another_run_is_reused_and_news_is_whispered_last_or_not_at_all(monkeypatch, tmp_path):

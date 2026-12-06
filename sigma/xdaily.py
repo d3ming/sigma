@@ -63,9 +63,6 @@ def read_jsonl(p: Path) -> list[dict]:
     return [json.loads(line) for line in p.read_text(encoding="utf-8").split("\n") if line.strip()] if p.exists() else []
 
 
-ACCOUNTS = data_root() / "x-accounts.json"
-
-
 ACCOUNT_TYPES = ("calls", "analysis", "data", "macro", "news")
 
 
@@ -88,7 +85,7 @@ def account_problems(rows: list[dict]) -> list[str]:
 
 def accounts(path: Path | None = None) -> list[dict]:
     """The account list. A list with an unknown or missing type raises ValueError naming the bad entries."""
-    p = path or ACCOUNTS
+    p = path or data_root() / "x-accounts.json"
     rows = json.loads(p.read_text(encoding="utf-8")).get("accounts", []) if p.exists() else []
     if bad := account_problems(rows):
         raise ValueError(f"{p.name}: " + "; ".join(bad[:10]) + (f"; and {len(bad) - 10} more" if len(bad) > 10 else ""))
@@ -276,66 +273,6 @@ def scan_check_cmd(args) -> None:
     print(f"[x] scan {args.date} ok: {len(read_jsonl(scan_dir(args.date) / 'posts.jsonl'))} posts"
           + (f"; {man['ids_checked']} of {man['ids_requested']} published ids checked, {len(man['ids_gone'])} gone"
              if "ids_checked" in man else ""))
-
-
-# ---------------------------------------------------------------- heartbeat
-
-HEARTBEAT_STAGES = ("scan", "edition")  # who beats: the scanner after each run (even a failed one), the editor after publishing
-HEARTBEAT_MAX_HOURS = 26                # a nightly job plus slack for an on-demand run's drift
-
-
-def heartbeat_path(stage: str) -> Path:
-    return x_dir() / "heartbeat" / f"{stage}.json"
-
-
-def heartbeat_cmd(args) -> None:
-    """`sigma x heartbeat <stage> --by NAME`: record that a stage ran, in <x dir>/heartbeat/<stage>.json (private data, one
-    file per stage so the scanner's and the editor's clones never conflict). Commit and push it with the stage's other output."""
-    p = heartbeat_path(args.stage)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    rec = {"stage": args.stage, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "by": args.by, "date": args.date}
-    p.write_text(json.dumps(rec) + "\n", encoding="utf-8")
-    print(f"[x] heartbeat {args.stage}: {p}")
-
-
-def health(now: datetime, max_hours: float = HEARTBEAT_MAX_HOURS) -> tuple[list[str], list[str]]:
-    """(status lines, problems). A stage is stale when its newest signal is older than max_hours: the scan's is the later of its
-    heartbeat and the newest manifest's window_end; the edition's is its heartbeat. It reads only the x dir, so any machine with
-    the scanner or the editor can report that it has run."""
-    lines, probs = [], []
-    for stage in HEARTBEAT_STAGES:
-        seen: list[tuple[datetime, str]] = []
-        try:
-            hb = json.loads(heartbeat_path(stage).read_text(encoding="utf-8"))
-            seen.append((_ts(hb["at"]), f"heartbeat from {hb.get('by') or 'unknown'}"))
-        except (OSError, ValueError, KeyError):
-            pass
-        if stage == "scan":
-            for m in sorted((x_dir() / "scan").glob("*/manifest.json")):
-                try:
-                    seen.append((_ts(json.loads(m.read_text(encoding="utf-8"))["window_end"]), f"scan {m.parent.name}"))
-                except (OSError, ValueError, KeyError):
-                    pass
-        if not seen:
-            lines.append(f"{stage}: no heartbeat")
-            probs.append(f"{stage}: no heartbeat yet in {x_dir()}/heartbeat/")
-            continue
-        at, what = max(seen)
-        age = (now - at).total_seconds() / 3600
-        lines.append(f"{stage}: last signal {age:.1f} h ago ({what})")
-        if age > max_hours:
-            probs.append(f"{stage}: nothing for {age:.0f} h (limit {max_hours:g} h); last was {what}")
-    return lines, probs
-
-
-def health_cmd(args) -> None:
-    lines, probs = health(datetime.now(timezone.utc), args.max_hours)
-    for ln in lines:
-        print(f"[x] {ln}")
-    for p in probs:
-        print(f"[x] stale: {p}")
-    if probs:
-        raise SystemExit(1)
 
 
 def account_handles() -> set[str]:
@@ -703,9 +640,9 @@ def status_cmd(args) -> None:
 def today() -> str:
     """Today's date in Pacific time, where Sigma dates everything, whatever the machine's own zone (a UTC server would roll
     over at 5 PM PT)."""
-    from zoneinfo import ZoneInfo
+    from . import clock
 
-    return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    return clock.pacific_today().isoformat()
 
 
 def doctor_check() -> tuple[str, str]:
@@ -718,7 +655,7 @@ def doctor_check() -> tuple[str, str]:
     n = len(rows)
     scans = sorted((x_dir() / "scan").glob("*/manifest.json")) if (x_dir() / "scan").is_dir() else []
     if not n:
-        return "warn", f"no accounts in {ACCOUNTS}"
+        return "warn", f"no accounts in {data_root() / 'x-accounts.json'}"
     if not scans:
         return "warn", f"{n} accounts; no scan yet in {x_dir() / 'scan'}"
     age = (datetime.now(timezone.utc).date() - date.fromisoformat(scans[-1].parent.name)).days
