@@ -142,7 +142,7 @@ def load_run(d: Path) -> dict | None:
                               "text": c.get("claim"), "tickers": [t for t in c.get("ticker") or [] if isinstance(t, str) and t],
                               "novelty": c.get("novelty"), "verifiable": c.get("verifiable"), "link": ""}
                              for e in own for c in e.get("claims") or [] if isinstance(c, dict) and c.get("claim")]}
-    return {"name": name, "kind": kind, "title": title, "date": date_, "episodes": eps, "claims": claims, "dir": d, "meta": meta,
+    return {"name": name, "kind": kind, "title": title, "date": date_, "until": (manifest.get("window") or {}).get("until"), "episodes": eps, "claims": claims, "dir": d, "meta": meta,
             "influencer": influencer, "themes": load_themes(d) if ranked else None, "scored": scored,
             "rubric": (ranked or (scores if isinstance(scores, dict) else None) or {}).get("rubric") or 1}
 

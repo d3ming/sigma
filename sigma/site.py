@@ -62,13 +62,22 @@ def ext_link(u, text: str, cls: str = "") -> str:
     return f'<a{c} href="{esc(u)}" rel="noopener noreferrer">{esc(text)}</a>'
 
 
+def scan_title(r: dict) -> str:
+    """'Scan Nov 29 – Dec 5, 2026': the whole window the scan covered, the year once when both ends share it."""
+    start, end = date.fromisoformat(r["date"]), date.fromisoformat(r["until"])
+    if end <= start:
+        return f"Scan {human_date(r['date'])}"
+    first = f"{MONTHS[start.month - 1]} {start.day}" + ("" if start.year == end.year else f", {start.year}")
+    return f"Scan {first} – {human_date(r['until'])}"
+
+
 def issue_title(r: dict) -> str:
     if r["title"]:
         return r["title"]
     if r["kind"] == "weekly":
         return f"Week of {human_date(r['date'])}"
     if r["kind"] == "scan":
-        return f"Scan from {human_date(r['date'])}"
+        return scan_title(r)
     return human_date(r["date"], weekday=r["kind"] == "daily")
 
 
