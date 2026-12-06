@@ -206,6 +206,28 @@ def apply_tier3(ranked: list[dict], picks: set[str]) -> tuple[list[dict], list[s
     return out, cut + moved
 
 
+def check_reader(out: Path) -> list[str]:
+    """Every problem `sigma export` and `rank-merge` would find in one reader output (rank/<name>-out.json), before the merge:
+    copied runs, timestamps, speaker labels, numbers and speaker names. The run is the folder holding rank/."""
+    from . import report, speakers
+
+    run_dir = out.resolve().parent.parent
+    rows = json.loads(out.read_text())
+    man = {e["episode_id"]: e for e in json.loads((run_dir / "manifest.json").read_text())["episodes"]}
+    errors, warnings = report.ranked_check({"episodes": [{**r, "claims": r.get("claims") or []} for r in rows]}, run_dir)
+    problems = [msg for _, _, msg in errors] + warnings
+    for r in rows:
+        e = man.get(r["episode_id"])
+        if e is None or not r.get("speakers"):
+            continue
+        transcript = (run_dir / e["file"]).read_text() if e.get("file") and (run_dir / e["file"]).is_file() else ""
+        try:
+            speakers.speakers_of(r["speakers"], [], e.get("title"), e.get("description"), transcript, f"{r['episode_id']}")
+        except ValueError as exc:
+            problems.append(str(exc))
+    return problems
+
+
 def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bool = True, influencer: bool = False) -> dict:
     """Merge rank/batch-*-out.json and rank/stored.json into ranked.json data. Same transcript on two feeds keeps the
     higher-scored row (then better tier); order is score, tier, newest first (prompts/rank.md). `ranking=False` (a

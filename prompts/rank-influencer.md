@@ -97,3 +97,15 @@ and give no claims.
 - Never write advice in Sigma's voice. Attribute the view to the creator in `reason` and `claim`.
 - Public statements a speaker makes about their own trades, portfolio weights or positions may be included with
   attribution to that speaker. Never include the owner's private holdings, account balances or position sizes.
+
+## 5. Check before you finish
+
+Claims that fail these checks are rejected after you hand them in, so check them first. For every claim:
+
+- No 12 or more words in a row copied from the transcript.
+- Every number in it is spoken within 120 s of its `timestamp`; otherwise fix the number or move the timestamp.
+- Where the transcript labels a line "Speaker N", the `speaker` is that label, or the role (host, guest). Never a name you guessed.
+- A speaker name (in `speaker` or `speakers`) only if the title, description or transcript writes the full name.
+
+Then run `sigma rank-check rank/influencer-N-out.json` (your output file, from the run folder). It prints each failing claim and
+exits non-zero; fix them and run it again until it prints `ok`.

@@ -104,3 +104,15 @@ Keep score-band comparisons internal. The viewer-facing summary describes the ep
   contain. An empty list is valid. This is identity only and does not change the score.
 - Order by score, then by tier, then by recency. `rank` starts at 1.
 - Never include the owner's holdings, weights or portfolio data in `ranked.json`, and never add a holdings-style field (`holdings`, `weight`, `market_pct`). A guest's public statement about their own portfolio is a claim to attribute in prose.
+
+## 5. Check before you finish
+
+Claims that fail these checks are rejected after you hand them in, so check them first. For every claim:
+
+- No 12 or more words in a row copied from the transcript.
+- Every number in it is spoken within 120 s of its `timestamp`; otherwise fix the number or move the timestamp.
+- Where the transcript labels a line "Speaker N", the `speaker` is that label, or the role (host, guest). Never a name you guessed.
+- A speaker name (in `speaker` or `speakers`) only if the title, description or transcript writes the full name.
+
+Then run `sigma rank-check rank/batch-N-out.json` (your output file, from the run folder). It prints each failing claim and
+exits non-zero; fix them and run it again until it prints `ok`.

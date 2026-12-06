@@ -222,6 +222,18 @@ def score_eval_cmd(args) -> None:
         print(scoreeval.table(flow))
 
 
+def rank_check(args) -> None:
+    from .rank import check_reader
+
+    try:
+        problems = check_reader(Path(args.out))
+    except (ValueError, KeyError, FileNotFoundError) as exc:
+        sys.exit(f"[rank-check] {exc}")
+    if problems:
+        sys.exit("\n".join(f"[rank-check] {p}" for p in problems))
+    print(f"[rank-check] {args.out}: ok")
+
+
 def rank_merge(args) -> None:
     from . import ranked
     from .rank import INFLUENCER_FILE, merge
@@ -618,6 +630,8 @@ def _main(argv=None):
     rp.add_argument("--batches", type=int, default=4)
     rp.add_argument("--rescore", action="store_true", help="score every episode again, ignoring stored scores")
     rp.add_argument("--eval", type=int, default=0, metavar="N", help="also write rank/eval-in.json: N stored episodes to re-score blind")
+    rc = sub.add_parser("rank-check", help="check one reader output (rank/<name>-out.json) against the transcripts, as export and rank-merge will")
+    rc.add_argument("out")
     rm = sub.add_parser("rank-merge", help="merge reader outputs and stored scores into ranked.json")
     rm.add_argument("run")
     rm.add_argument("--ranked-by", default="Claude")
@@ -795,7 +809,7 @@ def _main(argv=None):
         from . import heavy
 
         heavy.nice()
-    {"scan": scan, "transcribe": transcribe_run, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd](args)
+    {"scan": scan, "transcribe": transcribe_run, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-check": rank_check, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":
