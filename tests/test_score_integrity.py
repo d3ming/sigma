@@ -44,20 +44,23 @@ def test_a_budget_cut_transcript_is_never_complete_or_reused_and_the_fullest_sam
     run(tmp_path / "archive", "2026-10-27", (episode(), segs(2928), "whisper large-v3-turbo (49 min)"))
     (tmp_path / "operator.json").write_text(json.dumps({"legacy_transcripts": ["archive"]}))
     (runs / "2026-10-27" / "scores.json").write_text(json.dumps({"episodes": [{"episode_id": "rss:sosin", "score": 5}]}))
-    new = run(runs, "2026-11-04", (episode(), None, None), (episode("rss:other"), None, None))
+    rerelease = Episode(id="rss:rerelease", source_id="iltb", source_name="Invest Like the Best", tier=1, title="Episode rss:feedlong",
+                        url="https://show/r", published_at=datetime(2026, 11, 3, tzinfo=timezone.utc),
+                        audio_url="https://cdn/rss:rerelease.mp3", duration=600)
+    new = run(runs, "2026-11-04", (episode(), None, None), (episode("rss:other"), None, None), (rerelease, None, None))
     monkeypatch.setattr(whisper, "available", lambda: True)
     calls = []
     monkeypatch.setattr(whisper, "transcribe", lambda url, b: calls.append(url) or (b.spend(2940) or segs(2928), 2940.0, 3649.0))
     fetch_mod.transcribe_run(targs(new, top=0, people=None))
     got = rows(new)
-    assert calls == ["https://cdn/rss:other.mp3"]
+    assert calls == ["https://cdn/rss:other.mp3", "https://cdn/rss:rerelease.mp3"]  # audit probe: same show and title, another release
     assert got["rss:sosin"]["has_transcript"] and got["rss:sosin"]["transcript_source"] == "whisper large-v3-turbo (63 min)"
     assert "[1:02:30]" in (new / got["rss:sosin"]["file"]).read_text()
     cut = got["rss:other"]
     assert not cut["has_transcript"] and cut["transcript_complete"] is False and cut["media_seconds"] == 3649
     assert cut["transcribe_skip"].startswith("partial transcript (49 of 61 min)")
     assert "transcript_complete: false" in (new / cut["file"]).read_text()
-    assert status.inspect_run(new)["transcribe"]["whisper_pending"] == 1
+    assert status.inspect_run(new)["transcribe"]["whisper_pending"] == 2
     assert fetch_mod.ReuseIndex(runs).find(cut) is None
     index = fetch_mod.ReuseIndex(runs, exclude=new)
     for eid in ("rss:feedlong", "x:nomedia"):  # failures seen in review: a feed declaring 3 more minutes, an episode with no media keys

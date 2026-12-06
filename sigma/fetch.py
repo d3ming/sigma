@@ -477,10 +477,6 @@ def pid_alive(pid: str) -> bool:
     return True
 
 
-def norm_title(t: str) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (t or "").lower()).strip()
-
-
 def segments_from_md(text: str) -> list[dict]:
     def parse_ts(t: str) -> float:
         sec = 0
@@ -498,7 +494,7 @@ def segments_from_md(text: str) -> list[dict]:
 
 
 class ReuseIndex:
-    """Transcripts already made in other run folders, keyed by episode id, enclosure, and show + title."""
+    """Transcripts already made in other run folders, keyed by episode id, enclosure and YouTube video."""
 
     def __init__(self, runs: Path, exclude: Path | None = None):
         self.by: dict[str, list] = {}
@@ -524,25 +520,21 @@ class ReuseIndex:
             ks.append(f"youtube:{video}")
         if norm_audio(e.get("audio_url")):
             ks.append(f"audio:{norm_audio(e.get('audio_url'))}")
-        if norm_title(e.get("title")):
-            ks.append(f"title:{norm_title(e.get('source') or e.get('source_tag', '').split(',')[0])}|{norm_title(e['title'])}")
         return ks
 
     def identity(self, e: dict):
         for k in self.keys(e):
-            if k.startswith("title:"):
-                continue
             if k in self.identities:
                 return self.identities[k]
         return None
 
     def best(self, e: dict) -> Copy | None:
-        """The fullest complete copy of this episode (sigma.transcripts.choose) long enough to stand as its transcript."""
+        """The fullest complete copy of this episode's own media (sigma.transcripts.choose) long enough to stand as its
+        transcript."""
         seen, copies = set(), []
         for k in self.keys(e):
             for d, old in self.by.get(k, []):
-                if (d, old["file"]) in seen or (k.startswith("title:") and different_youtube_videos(
-                        e["episode_id"], old["episode_id"], e.get("youtube_id"), old.get("youtube_id"))):
+                if (d, old["file"]) in seen:
                     continue
                 seen.add((d, old["file"]))
                 if (c := copy_of(d, old)) and transcript_chars(segments_from_md(c.path.read_text())) >= MIN_TRANSCRIPT_CHARS:
