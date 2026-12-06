@@ -23,11 +23,9 @@ PRIVATE = re.compile(
     r"|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/", re.I)
 
 PEM_PRIVATE_KEY = re.compile(r"-----BEGIN (?:(?:ENCRYPTED|RSA|EC|OPENSSH|DSA) )?PRIVATE KEY-----", re.I)
-SECRET_VALUE = re.compile(r"\bvercel_blob_rw_[a-z0-9_-]{8,}\b|"
-                          r"\b(?:sk|rk)_(?:test|live|proj|ant|service_account)_[a-z0-9_-]{8,}\b|"
-                          r"\bsk-(?:proj|live|ant)-[a-z0-9_-]{8,}\b|"
-                          r"\bgh[pousr]_[a-z0-9]{20,}\b|\bgithub_pat_[a-z0-9_]{20,}\b|\bAKIA[0-9A-Z]{16}\b|"
-                          r"['\"]?\b[a-z0-9_]*(?:API_KEY|ACCESS_TOKEN|SECRET|PASSWORD|CREDENTIAL|BLOB_RW_TOKEN)[a-z0-9_]*['\"]?\s*[:=]\s*['\"]?[a-z0-9_./+=-]{8,}", re.I)
+SECRET_VALUE = re.compile(r"(?<!\w)(?:vercel_blob_rw_[a-z0-9_-]{8,}|(?:sk|rk)_(?:test|live|proj|ant|service_account)_[a-z0-9_-]{8,}|"
+                          r"sk-(?:proj|live|ant)-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9]{20,}|github_pat_[a-z0-9_]{20,}|akia[0-9a-z]{16})(?!\w)|"
+                          r"(?:api_key|access_token|secret|password|credential|blob_rw_token)[a-z0-9_]*['\"]?\s*[:=]\s*['\"]?[a-z0-9_./+=-]{8,}")
 
 
 def forbidden_key(value) -> str | None:
@@ -66,7 +64,7 @@ def private_hits(value) -> list[str]:
     credentials = False
     for text in texts:
         hits.extend(m.group(0) for m in PRIVATE.finditer(text))
-        credentials = credentials or bool(PEM_PRIVATE_KEY.search(text) or SECRET_VALUE.search(text))
+        credentials = credentials or bool(PEM_PRIVATE_KEY.search(text) or SECRET_VALUE.search(text.lower()))
         if len(hits) >= 5:
             hits = hits[:5]
     hits = list(dict.fromkeys(hits))[:5]
