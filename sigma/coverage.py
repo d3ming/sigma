@@ -17,7 +17,8 @@ from pathlib import Path
 from .links import yt_id
 from .paths import data_root
 from .publication_policy import MIN_SCORE
-from .site import episode_scores, one_release, run_date, scored_here
+from .library import run_date
+from .site import episode_scores, one_release, scored_here
 
 WITHHELD = "withheld.json"
 LISTS = ("episodes.json", "social/episodes.json")
@@ -147,7 +148,8 @@ def scored_runs(root: Path) -> dict[str, dict]:
         records = lambda name: [e for e in (read.get(name) or {}).get("episodes") or [] if isinstance(e, dict) and isinstance(e.get("score"), int)]
         out[d.name] = {e["episode_id"]: e for name in SCORED for e in records(name)}
         doc = read.get(SOCIAL_SCORED) or {}
-        social.append({"name": d.name, "date": run_date(d.name, read.get("ranked.json"), read.get("report.json")),
+        manifest = json.loads((d / "manifest.json").read_text(encoding="utf-8"))
+        social.append({"name": d.name, "date": run_date(d.name, manifest, read.get("ranked.json"), read.get("report.json")),
                        "rubric": doc.get("rubric") or 1, "carried": records(SOCIAL_SCORED)})
     social.sort(key=lambda r: (r["date"], r["name"]), reverse=True)
     kept = episode_scores([{**r, "scored": [e for e in r["carried"] if scored_here(e, r["name"])]} for r in social])

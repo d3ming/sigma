@@ -16,6 +16,7 @@ from urllib.parse import quote, unquote
 from . import board, claimdedupe, creators, speakers as spk, stance
 from . import entities as ents
 from .creators import norm_show
+from .library import run_date
 from .links import yt_id
 from .manifest import kind as run_kind
 from .tickers import normalize as norm_ticker
@@ -446,12 +447,6 @@ def scored_here(e: dict, run: str) -> bool:
     return e.get("scored_in") in (None, run)
 
 
-def run_date(name: str, ranked: dict | None, report: dict | None) -> str:
-    """The date a run is filed and ordered under: a weekly or special issue's week_of, else the report's date, else the name's."""
-    listed = (ranked or {}).get("title") or (ranked or {}).get("episodes")
-    return ((ranked or {}).get("week_of") if listed else None) or (report or {}).get("date") or (re.match(r"\d{4}-\d{2}-\d{2}", name) or [""])[0]
-
-
 def load_run(d: Path) -> dict | None:
     name = d.name
     ranked = read_json(d / "ranked.json")
@@ -477,8 +472,9 @@ def load_run(d: Path) -> dict | None:
         return None
     title = (ranked or {}).get("title")  # a one-off issue: a chosen set of episodes, titled instead of dated
     manifest_path = d.parent.parent / "runs" / name / "manifest.json"
-    kind = run_kind(json.loads(manifest_path.read_text(encoding="utf-8")), manifest_path)
-    date_ = run_date(name, ranked, report)
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    kind = run_kind(manifest, manifest_path)
+    date_ = run_date(name, manifest, ranked, report)
     by_ep: dict[str, list[dict]] = {}
     for c in claims:
         by_ep.setdefault(c.get("episode_id", ""), []).append(c)

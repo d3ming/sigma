@@ -7,6 +7,7 @@ from sigma import coverage
 
 def scored_run(root, name, published, episodes=()):
     (root / "runs" / name).mkdir(parents=True)
+    (root / "runs" / name / "manifest.json").write_text(json.dumps({"kind": "weekly", "episodes": []}))
     (root / "runs" / name / "ranked.json").write_text(json.dumps({"episodes": [{"episode_id": e, "score": 7} for e in episodes]}))
     if published:
         (root / "published" / name).mkdir(parents=True)
