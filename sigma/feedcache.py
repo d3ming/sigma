@@ -130,7 +130,7 @@ def _path(url: str, d: Path) -> Path:
     return d / (hashlib.sha1(url.encode()).hexdigest() + ".json")
 
 
-def _read(url: str, d: Path | None) -> dict | None:
+def read_cache(url: str, d: Path | None) -> dict | None:
     if d is None:
         return None
     try:
@@ -142,7 +142,7 @@ def _read(url: str, d: Path | None) -> dict | None:
     return c
 
 
-def _write(url: str, d: Path | None, cache: dict) -> None:
+def write_cache(url: str, d: Path | None, cache: dict) -> None:
     if d is None:
         return
     try:
@@ -163,7 +163,7 @@ def load_feed(url: str, *, get=None, parse=None, directory: Path | None | str = 
         get = requests.get
     parse = parse or pool_parse
     d = cache_dir() if directory == "default" else directory
-    cached = _read(url, d)
+    cached = read_cache(url, d)
     headers = {"User-Agent": "sigma (feedparser)", "Accept": ACCEPT, "Accept-Encoding": "gzip, deflate"}
     if cached and cached.get("etag"):
         headers["If-None-Match"] = cached["etag"]
@@ -184,7 +184,7 @@ def load_feed(url: str, *, get=None, parse=None, directory: Path | None | str = 
         parsed = parse(body, {"content-type": r.headers.get("content-type", ""), "content-location": getattr(r, "url", url) or url})
         if parsed.get("error"):
             raise ValueError(f"no entries from {url}: {parsed['error']}")
-    _write(url, d, {"v": VERSION, "url": url, "saved": time.time(), "sha": sha, "etag": r.headers.get("etag"),
+    write_cache(url, d, {"v": VERSION, "url": url, "saved": time.time(), "sha": sha, "etag": r.headers.get("etag"),
                     "last_modified": r.headers.get("last-modified"), "link": parsed["link"],
                     "image_url": parsed.get("image_url"), "entries": parsed["entries"]})
     return {"link": parsed["link"], "image_url": parsed.get("image_url"), "entries": parsed["entries"]}

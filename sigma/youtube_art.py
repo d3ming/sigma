@@ -23,7 +23,7 @@ def channel_image(source: Source) -> str | None:
         return None
     url = f"https://www.youtube.com/channel/{channel}/about"
     directory = feedcache.cache_dir()
-    cached = feedcache._read(url, directory)
+    cached = feedcache.read_cache(url, directory)
     if cached and cached.get("channel_id") == channel and (art := feedcache.image_url(cached.get("image_url"))):
         return art
     try:
@@ -40,7 +40,7 @@ def channel_image(source: Source) -> str | None:
                     if (valid := feedcache.image_url(item.get("url")))), None)
         if not art:
             raise ValueError("channel avatar missing")
-        feedcache._write(url, directory, {"v": feedcache.VERSION, "url": url, "saved": time.time(),
+        feedcache.write_cache(url, directory, {"v": feedcache.VERSION, "url": url, "saved": time.time(),
                                          "channel_id": channel, "image_url": art})
         return art
     except (requests.RequestException, ValueError, TypeError, AttributeError) as error:

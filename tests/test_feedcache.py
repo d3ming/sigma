@@ -128,7 +128,7 @@ def test_youtube_ingest_uses_verified_cached_channel_art_and_keeps_video_on_iden
     source = Source("channel", "Channel", 1, youtube=f"https://www.youtube.com/channel/{channel}/videos")
     video = {"id": "abcdefghijk", "title": "Interview", "timestamp": NOW.timestamp(), "duration": 3600,
              "thumbnail": "https://example.invalid/video.jpg"}
-    monkeypatch.setattr(ingest, "_yt_json", lambda args: [video])
+    monkeypatch.setattr(ingest, "yt_json", lambda args: [video])
     metadata = {"externalId": channel, "avatar": {"thumbnails": [
         {"url": "https://example.invalid/avatar.jpg", "width": 900, "height": 900}]}}
     def response(url, **kwargs):
@@ -163,7 +163,7 @@ def test_youtube_ingest_uses_verified_cached_channel_art_and_keeps_video_on_iden
             return [{"id": video_id} for video_id in ids[start - 1:end]]
         video_id = args[0].split("v=")[1]
         return [{"id": video_id, "title": "Full interview", "timestamp": dates[video_id].timestamp(), "duration": 3600}]
-    monkeypatch.setattr(ingest, "_yt_json", ordered_uploads)
+    monkeypatch.setattr(ingest, "yt_json", ordered_uploads)
     found = ingest.from_youtube(source, NOW, 30)
     assert {"yt:ZOH8Q401vt0", "yt:zlD-CkLVKtU"} <= {episode.id for episode in found}
     assert [episode.id for episode in found] == ["yt:" + video_id for video_id in ids[:14]]

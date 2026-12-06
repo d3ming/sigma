@@ -73,9 +73,9 @@ def found_links(d: str, head=None) -> dict[tuple[str, str], dict]:
 
 
 def youtube_meta(vid: str) -> dict | None:
-    from .ingest import _yt_json
+    from .ingest import yt_json
 
-    info = _yt_json([f"https://www.youtube.com/watch?v={vid}"])
+    info = yt_json([f"https://www.youtube.com/watch?v={vid}"])
     return info[0] if info else None
 
 

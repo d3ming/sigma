@@ -9,7 +9,7 @@ from urllib.parse import quote_plus
 import yaml
 
 from .feedcache import image_url
-from .ingest import Episode, _yt_json, canonical_id, in_window, parse_date
+from .ingest import Episode, yt_json, canonical_id, in_window, parse_date
 from .config import check
 from .speakers import check_profile
 from .transcribe import title_match
@@ -115,14 +115,14 @@ def youtube_candidates(person: Person, min_minutes: int, rows: list[dict]) -> li
 
 def _youtube_rows(term: str, days: int) -> list[dict]:
     sp = next(code for d, code in WINDOW if days <= d)
-    return _yt_json(["--flat-playlist", "-I", "1:20", f"https://www.youtube.com/results?search_query={quote_plus(term)}&sp={sp}"])
+    return yt_json(["--flat-playlist", "-I", "1:20", f"https://www.youtube.com/results?search_query={quote_plus(term)}&sp={sp}"])
 
 
 def _youtube_episodes(rows: list[dict], tag: str, now: datetime, days: int, limit: int) -> list[Episode]:
     """Look each search row up for its release time and keep those inside the window."""
     out = []
     for r in rows[:limit * 2]:
-        info = (_yt_json([f"https://www.youtube.com/watch?v={r['id']}"]) or [None])[0]
+        info = (yt_json([f"https://www.youtube.com/watch?v={r['id']}"]) or [None])[0]
         if not info:
             continue
         ts = info.get("release_timestamp") or info.get("timestamp")
