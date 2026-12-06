@@ -19,9 +19,23 @@ def apply(manifest: dict, stage: str, event: str, at: str | None = None) -> dict
     s = t.setdefault(stage, {})
     s[event] = at or now_iso()
     if event == "start":
-        s.pop("end", None), s.pop("seconds", None)
+        done, ended = s.pop("seconds", None), s.pop("end", None)
+        if ended and done is not None:
+            s["earlier_seconds"] = s.get("earlier_seconds", 0) + done
     elif s.get("start"):
-        s["seconds"] = round((datetime.fromisoformat(s["end"]) - datetime.fromisoformat(s["start"])).total_seconds())
+        s["seconds"] = s.get("earlier_seconds", 0) + round(
+            (datetime.fromisoformat(s["end"]) - datetime.fromisoformat(s["start"])).total_seconds())
+    return totals(manifest)
+
+
+def restore(manifest: dict, stage: str, entry: dict) -> dict:
+    """Put one stage's timing back as it was, leaving every other stage's marks as they are now."""
+    manifest.setdefault("timing", {})[stage] = entry
+    return totals(manifest)
+
+
+def totals(manifest: dict) -> dict:
+    t = manifest.setdefault("timing", {})
     starts = [v["start"] for k, v in t.items() if k in STAGES and v.get("start")]
     ends = [v["end"] for k, v in t.items() if k in STAGES and v.get("end")]
     if starts and ends:

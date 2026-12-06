@@ -20,6 +20,9 @@ def test_stage_times_split_idle_from_active_and_stats_prints_the_trend(tmp_path,
     assert m["timing"]["fetch"]["seconds"] == 300
     assert e2e["active_seconds"] == 20 * 60 and e2e["idle_seconds"] == 4 * 3600 + 45 * 60  # 04:15 to 09:00 is waiting, not work
     assert e2e["seconds"] == 5 * 3600 + 5 * 60
+    timing.apply(m, "transcribe", "start", "2026-10-23T10:00:00+00:00")  # failure seen: 2026-10-30 lost its first 37 minutes
+    timing.apply(m, "transcribe", "end", "2026-10-23T10:05:00+00:00")
+    assert m["timing"]["transcribe"]["seconds"] == 10 * 60 + 5 * 60
     run = tmp_path / "2026-10-22"
     run.mkdir()
     ep = {"title": "x", "source": "Show", "source_tag": "", "tier": 2, "audio_url": None, "published": "2026-10-22"}

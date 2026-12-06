@@ -311,13 +311,13 @@ def transcribe_run(args) -> Path:
     skip_news = not custom and not getattr(args, "news", False)
     lock = take_run(run_dir)
     reuse = ReuseIndex(run_dir.parent, exclude=run_dir)
-    from .timing import apply as timing_apply
+    from .timing import apply as timing_apply, restore as timing_restore
 
     top = 0 if custom else getattr(args, "top", 0) or 0
     prior_timing: dict = {}
 
     def start(m):
-        prior_timing.update(json.loads(json.dumps(m.get("timing") or {})))
+        prior_timing.update(json.loads(json.dumps((m.get("timing") or {}).get("transcribe") or {})))
         timing_apply(refresh_flags(m, run_dir, min_chars), "transcribe", "start")
         if top and (getattr(args, "retriage", False) or any(verdict(e) is None for e in candidates(m["episodes"]))):
             people = load_people(args.people) if getattr(args, "people", None) and Path(args.people).exists() else []
@@ -430,8 +430,8 @@ def transcribe_run(args) -> Path:
             pf.cleanup()
 
         def finish(m):
-            if done_ok + done_fail == 0 and prior_timing.get("transcribe", {}).get("end"):
-                m["timing"] = prior_timing
+            if done_ok + done_fail == 0 and prior_timing.get("end"):
+                timing_restore(m, "transcribe", prior_timing)
             else:
                 timing_apply(m, "transcribe", "end")
             yt_left = {e["episode_id"] for e in m["episodes"] if yt_blocked is not None and not e.get("audio_url")}
