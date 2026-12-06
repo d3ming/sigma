@@ -10,6 +10,7 @@ import jsonschema
 
 from . import links as _links
 from .digest import ts_link
+from .grounding import PARAPHRASE_WORDS, TS_SLACK, load_transcript, longest_copy, norm_name, speaker_error, stream
 from .ranked import RankedError, forbidden_key, private_hits
 
 SCHEMA = Path(__file__).resolve().parent.parent / "schema"
@@ -48,83 +49,6 @@ def validate(data: dict, kind: str) -> dict:
             if e.get("listen_url") and (why := bad_url(e["listen_url"])):
                 raise RankedError(f"report: {e['episode_id']} listen_url is {why}: {e['listen_url']}")
     return data
-
-
-PARAPHRASE_WORDS = 12  # a run this long copied verbatim from the transcript is a quote, not a paraphrase
-TS_SLACK = 30  # seconds a timestamp may run past the last transcript line
-
-
-def _words(text: str) -> list[str]:
-    return re.sub(r"[^a-z0-9]+", " ", text.lower()).split()
-
-
-def _norm_name(name: str) -> str:
-    return " ".join(_words(name))
-
-
-def _load_transcript(run_dir: Path, row: dict) -> tuple[float | None, set[tuple[str, ...]], list[tuple[float, str | None]]]:
-    """(last timestamp, copied-word runs, explicit speaker labels) for the episode's .md."""
-    from .fetch import segments_from_md
-
-    md = run_dir / row["file"] if row.get("file") else None
-    segs = segments_from_md(md.read_text()) if md and md.exists() else []
-    if not segs:
-        return None, set(), []
-    words = _words(" ".join(re.sub(r"^(?:speaker\s*\d+:)\s*", "", s["text"], flags=re.I) for s in segs))
-    n = PARAPHRASE_WORDS
-    grams = {tuple(words[i:i + n]) for i in range(len(words) - n + 1)}
-    return max(s["start"] for s in segs), grams, [(s["start"], _explicit_speaker(s["text"])) for s in segs]
-
-
-def _explicit_speaker(text: str) -> str | None:
-    m = re.match(
-        r"^([A-Z][A-Za-z0-9.'’\-]*(?:\s+(?:[A-Z][A-Za-z0-9.'’\-]*|speaker|host|guest|interviewer|moderator|analyst|ceo|cfo|of|de|van)){1,5}"
-        r"(?:\s+\([A-Za-z0-9 ._'-]{1,40}\))?):\s+\S", text)
-    if m:
-        return m.group(1).strip()
-    role = re.match(r"^(Host|Guest|Interviewer|Moderator|Analyst|CEO|CFO|Speaker\s+\d+):\s+\S", text, re.I)
-    return role.group(1).strip() if role else None
-
-
-def _speaker_keys(name: str) -> set[str]:
-    keys = {_norm_name(name)}
-    base = re.sub(r"\s*\([^)]*\)\s*$", "", name).strip()
-    if base != name:
-        keys.add(_norm_name(base))
-    return keys
-
-
-def _speaker_error(name: str | None, timestamp: int | None, labels: list[tuple[float, str | None]]) -> str | None:
-    if not name or _norm_name(name) in {"unknown", "unidentified"} or timestamp is None:
-        return None
-    starts = [ts for ts, _ in labels if ts <= timestamp]
-    if not starts:
-        return None
-    nearest = max(starts)
-    current = [label for ts, label in labels if ts == nearest]
-    if any(label is None for label in current):
-        return None
-    at_time = current
-    if not at_time or any(_speaker_keys(name) & _speaker_keys(label) for label in at_time):
-        return None
-    return ", ".join(dict.fromkeys(at_time))
-
-
-def _longest_copy(text: str, grams: set[tuple[str, ...]]) -> list[str]:
-    """The longest run of words from text that is also in the transcript (>= PARAPHRASE_WORDS), else []."""
-    words, n = _words(text), PARAPHRASE_WORDS
-    best: list[str] = []
-    i = 0
-    while i + n <= len(words):
-        if tuple(words[i:i + n]) in grams:
-            j = i + n
-            while j < len(words) and tuple(words[j - n + 1:j + 1]) in grams:
-                j += 1
-            if j - i > len(best):
-                best = words[i:j]
-            i = j - n + 1
-        i += 1
-    return best
 
 
 MIN_PICKS = 3  # a day surfaces at least this many episodes when the scores allow it, and every 6+ with no upper limit
@@ -191,9 +115,9 @@ def _verify_selected(data: dict, by_id: dict, scores: dict | None = None) -> lis
         if bool(e.get("fallback_text")) != bool(row.get("fallback_text")):
             errs.append(f"{where}: fallback_text is {bool(e.get('fallback_text'))} but manifest says {bool(row.get('fallback_text'))}")
         for g in e["guests"]:
-            if "host" in (g.get("role") or "").lower() or not _norm_name(g["name"]):
+            if "host" in (g.get("role") or "").lower() or not norm_name(g["name"]):
                 continue
-            key = _norm_name(g["name"])
+            key = norm_name(g["name"])
             if key in owner and owner[key] != eid:
                 errs.append(f"{where}: guest {g['name']!r} also picked in {owner[key]} (one pick per person)")
             owner.setdefault(key, eid)
@@ -211,7 +135,7 @@ def _podcast_scores(run_dir: Path) -> dict:
         return {}
 
 
-def _cites(ep: dict):
+def cites(ep: dict):
     for i, c in enumerate(ep["signal"]):
         yield f"signal[{i}]", c
     for si, s in enumerate(ep["sections"]):
@@ -243,14 +167,14 @@ def _verify_report(data: dict, by_id: dict, run_dir: Path) -> list[str]:
             errs.append(f"report: {eid}: not in manifest.json")
             continue
         real = bool(row.get("has_transcript"))
-        last, grams, speaker_labels = _load_transcript(run_dir, row)
+        last, grams, speaker_labels = load_transcript(run_dir, row)
         if real and last is None:
             errs.append(f"report: {eid}: manifest has_transcript but {row.get('file')} has no [h:mm:ss] transcript lines")
-        if not real and any(True for _ in _cites(ep)):
+        if not real and any(True for _ in cites(ep)):
             errs.append(f"report: {eid}: claims cannot be grounded because the manifest says there is no real transcript")
-        for where, c in _cites(ep):
+        for where, c in cites(ep):
             ts = c["timestamp"]
-            if labels := _speaker_error(c.get("speaker"), ts, speaker_labels):
+            if labels := speaker_error(c.get("speaker"), ts, speaker_labels):
                 errs.append(f"report: {eid} {where}: speaker {c.get('speaker')!r} does not match transcript label "
                             f"{labels!r} at {_clock(ts)}")
             if ts is None and real:
@@ -260,10 +184,10 @@ def _verify_report(data: dict, by_id: dict, run_dir: Path) -> list[str]:
             elif ts is not None and last is not None and ts > last + TS_SLACK:
                 errs.append(f"report: {eid} {where}: timestamp {ts}s is past the end of the transcript "
                             f"({int(last)}s, +{TS_SLACK}s allowed)")
-        fields = [(f"{w}.text", c["text"]) for w, c in _cites(ep)]
+        fields = [(f"{w}.text", c["text"]) for w, c in cites(ep)]
         fields += [(f"sections[{i}].body", s["body"]) for i, s in enumerate(ep["sections"])]
         for where, text in fields:
-            if run := _longest_copy(text, grams):
+            if run := longest_copy(text, grams):
                 errs.append(f"report: {eid} {where}: {len(run)} consecutive words copied verbatim from the transcript "
                             f"(paraphrase; {PARAPHRASE_WORDS}+ is rejected): \"{' '.join(run[:PARAPHRASE_WORDS])}...\"")
     return errs
@@ -278,7 +202,7 @@ def verify(kind: str, data: dict, run_dir: Path) -> list[str]:
     try:
         by_id = {e["episode_id"]: e for e in json.loads(man_p.read_text()).get("episodes", [])}
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        if kind == "report" and any(any(True for _ in _cites(e)) for e in data.get("episodes", [])):
+        if kind == "report" and any(any(True for _ in cites(e)) for e in data.get("episodes", [])):
             return [f"report: cannot ground claims; manifest.json is missing or unreadable ({exc})"]
         return []
     if kind == "selected":
@@ -300,7 +224,6 @@ _MAGNITUDE_SCALE = {"thousand": Decimal(1_000), "million": Decimal(1_000_000),
 _MAGNITUDE_SCALE.update({f"{unit}s": scale for unit, scale in tuple(_MAGNITUDE_SCALE.items()) if len(unit) > 1})
 _MAGNITUDES = set(_MAGNITUDE_SCALE)
 _PERCENT_WORDS = {"percent", "percentage", "%"}
-_NUM_TOKEN = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?|[a-z]+|%")
 _CITE_NUMBER = re.compile(
     r"(?<![A-Za-z\d.,])(?P<number>\d+(?:,\d{3})*(?:\.\d+)?)"
     r"(?P<volume>\s*(?:bcf|billion\s+cubic\s+(?:feet|foot))\b)?"
@@ -493,26 +416,11 @@ def _clock(sec: float) -> str:
     return f"{sec // 3600}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
 
 
-def _whisper_digits(text: str) -> str:
-    """Rejoin numbers Whisper splits: "$ 100, 000" or "70 000" -> 100,000; "$ 10, 950" -> 10,950; "$ 1. 1 trillion" -> 1.1 trillion."""
-    for _ in range(3):
-        text = re.sub(r"(?<![\d.])(\d{1,3}(?:,\d{3})*)(?:, | )(000)(?!\d)", r"\1,\2", text)
-    text = re.sub(r"(\$ ?\d{1,3}), (\d{3})(?!\d)", r"\1,\2", text)
-    return re.sub(r"(?<![\d.])(\d+)\. (\d+)(?=\s+(?:thousand|million|billion|trillion|percent)\b|%)", r"\1.\2", text, flags=re.I)
-
-
-def _stream(segs: list[dict]) -> list[tuple[str, float]]:
-    """(word, segment start) for every word of the segments; speaker prefixes and hyphens removed."""
-    return [(w, s["start"]) for s in segs
-            for w in _NUM_TOKEN.findall(_whisper_digits(re.sub(r"^(?:speaker\s*\d+:)\s*", "", s["text"], flags=re.I))
-                                        .lower().replace("-", " "))]
-
-
 def _number_index(run_dir: Path, row: dict) -> list[tuple[float, str]]:
     from .fetch import segments_from_md
 
     md = run_dir / row["file"] if row.get("file") else None
-    return spoken_numbers(_stream(segments_from_md(md.read_text()) if md and md.exists() else []))
+    return spoken_numbers(stream(segments_from_md(md.read_text()) if md and md.exists() else []))
 
 
 def _short(headline: str | None, n: int = 40) -> str:
@@ -525,7 +433,7 @@ def _number_warnings(ep: dict, index: list[tuple[float, str]], source: str = "tr
     Shape (parsed by dedupe_warnings): "report: <eid> "<headline>" <cite position>: number N not spoken within Ws of
     H:MM:SS (ts Ns) [source]; <nearest mention and what to do>"."""
     out = []
-    for where, c in _cites(ep):
+    for where, c in cites(ep):
         ts = c["timestamp"]
         if ts is None:
             continue
@@ -582,7 +490,7 @@ def warn(kind: str, data: dict, run_dir: Path) -> list[str]:
     for ep in data["episodes"]:
         row = by_id.get(ep["episode_id"])
         if row is not None and row.get("has_transcript"):
-            if _load_transcript(run_dir, row)[0] is None:
+            if load_transcript(run_dir, row)[0] is None:
                 out.append(f"report: {ep['episode_id']}{_short(ep.get('headline'))}: transcript {row.get('file')} is "
                            f"missing or has no [h:mm:ss] lines; number check skipped")
                 continue
@@ -628,7 +536,7 @@ def ranked_check(data: dict, run_dir: Path) -> tuple[list[tuple[str, int | None,
             if e["claims"]:
                 errs.append((eid, None, f"ranked: {eid}: has claims but the manifest says no real transcript"))
             continue
-        last, grams, speaker_labels = _load_transcript(run_dir, row)
+        last, grams, speaker_labels = load_transcript(run_dir, row)
         if last is None:
             if e["claims"]:
                 errs.append((eid, None, f"ranked: {eid}: transcript {row.get('file')} is missing or has no [h:mm:ss] lines; "
@@ -637,10 +545,10 @@ def ranked_check(data: dict, run_dir: Path) -> tuple[list[tuple[str, int | None,
         for i, c in enumerate(e["claims"]):
             if c["timestamp"] > last + TS_SLACK:
                 errs.append((eid, i, f"ranked: {eid} claims[{i}]: timestamp {c['timestamp']}s is past the end of the transcript ({int(last)}s)"))
-            if labels := _speaker_error(c.get("speaker"), c["timestamp"], speaker_labels):
+            if labels := speaker_error(c.get("speaker"), c["timestamp"], speaker_labels):
                 errs.append((eid, i, f"ranked: {eid} claims[{i}]: speaker {c.get('speaker')!r} does not match transcript label "
                                      f"{labels!r} at {_clock(c['timestamp'])}"))
-            if run := _longest_copy(c["claim"], grams):
+            if run := longest_copy(c["claim"], grams):
                 errs.append((eid, i, f"ranked: {eid} claims[{i}]: {len(run)} consecutive words copied verbatim from the transcript"))
         warns += _number_warnings(_ranked_cites(e), _number_index(run_dir, row))
     return errs, dedupe_warnings([w.replace("report: ", "ranked: ", 1).replace(" signal[", " claims[") for w in warns])
@@ -654,7 +562,7 @@ OFFSET_MAX_PAIR = 600  # a caption mention further than this from the cite is a 
 def estimate_offset(ep: dict, index: list[tuple[float, str]]) -> tuple[float, int] | None:
     """Median of (cited - spoken) seconds over cite numbers, using each number's nearest mention. (median, samples)."""
     deltas = []
-    for _, c in _cites(ep):
+    for _, c in cites(ep):
         if c["timestamp"] is None:
             continue
         for key, _ in cite_numbers(c["text"]):
@@ -707,7 +615,7 @@ def caption_warn(data: dict, run_dir: Path, fetch=None) -> list[str]:
             out.append(f"{who}: skipped: no YouTube captions for {vid}; cites not checked against captions")
             continue
         try:
-            index = spoken_numbers(_stream(segs))
+            index = spoken_numbers(stream(segs))
             lines = _number_warnings(ep, index, "captions")
             est = estimate_offset(ep, index)
         except Exception as exc:  # malformed caption segments

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import jsonschema
 
-from . import library, ranked as ranked_mod, report
+from . import grounding, library, ranked as ranked_mod, report
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schema" / "themes.schema.json"
 FILE = "themes.json"
@@ -86,12 +86,12 @@ def check(themes: dict, ranked: dict, run_dir: str | Path, top: int | None = Non
     def transcript_grams(eid: str) -> set:
         if eid not in grams:
             row = (man or {}).get(eid)
-            grams[eid] = report._load_transcript(run_dir, row)[1] if row and row.get("has_transcript") else set()
+            grams[eid] = grounding.load_transcript(run_dir, row)[1] if row and row.get("has_transcript") else set()
         return grams[eid]
 
     def copied(text: str, ids: list[str]) -> str | None:
         for eid in ids:
-            if run := report._longest_copy(text, transcript_grams(eid)):
+            if run := grounding.longest_copy(text, transcript_grams(eid)):
                 return f"{len(run)} consecutive words copied verbatim from the transcript of {eid}"
         return None
 

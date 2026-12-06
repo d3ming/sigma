@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from sigma import library, published, ranked as ranked_mod, report
+from sigma import grounding, library, published, ranked as ranked_mod, report
 from sigma.cli import after_stage, main
 from sigma.fetch import write_episode
 from sigma.ingest import Episode
@@ -37,9 +37,9 @@ def test_claim_grounding_fails_closed_without_a_manifest_or_transcript(tmp_path)
 
 
 def test_claim_speaker_must_match_an_explicit_label_at_the_cited_segment(tmp_path):
-    assert report._explicit_speaker("The point is: demand will rise through next year.") is None
-    assert report._explicit_speaker("Host: Demand will rise through next year.") == "Host"
-    assert report._explicit_speaker("Actual speaker (CEO): Demand will rise through next year.") == "Actual speaker (CEO)"
+    assert grounding.explicit_speaker("The point is: demand will rise through next year.") is None
+    assert grounding.explicit_speaker("Host: Demand will rise through next year.") == "Host"
+    assert grounding.explicit_speaker("Actual speaker (CEO): Demand will rise through next year.") == "Actual speaker (CEO)"
     (tmp_path / "e1.md").write_text("## Transcript\n\n[0:00:10] Actual speaker: Demand will rise through next year.\n"
                                       "[0:00:12] A separate comment follows without a speaker label.\n")
     (tmp_path / "e2.md").write_text("## Transcript\n\n[0:00:30] Demand will rise through next year.\n")

@@ -255,7 +255,7 @@ def validate_claim_inputs(run_dir: str | Path) -> None:
     if path.is_file():
         data = json.loads(path.read_text())
         report.validate(data, "report")
-        if any(any(True for _ in report._cites(e)) for e in data.get("episodes", [])):
+        if any(any(True for _ in report.cites(e)) for e in data.get("episodes", [])):
             problems = report.verify("report", data, run_dir) + report.warn("report", data, run_dir)
             if problems:
                 raise ValueError("[published] report.json failed claim grounding:\n" + "\n".join(problems[:10]))
