@@ -7,7 +7,7 @@ site is built separately from the configured private data root.
 
 | Cadence | launchd job | Scheduled agent |
 |---|---|---|
-| X edition, on weekdays | (none) | `skills/x-daily`: prepare the X edition and save private data |
+| X edition, on weekdays (paused 2026-12-05) | (none) | `skills/x-daily`: prepare the X edition and save private data |
 | Weekly digest, once a week | `run-weekly.sh`: fetch 7 days, transcribe | after the job finishes: `prompts/weekly.md` |
 
 The operator sets every time: the launchd jobs in `StartCalendarInterval` (the shipped plists use 14:30 as an example) and

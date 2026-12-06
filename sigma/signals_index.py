@@ -24,7 +24,7 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import signals_sentiment, board, clock, stance, tickers
+from . import signals_sentiment, board, clock, manifest, stance, tickers
 from .paths import data_root
 from .publication_policy import MIN_SCORE
 
@@ -126,10 +126,14 @@ def _podcast_runs(published: Path, day: str) -> list[Path]:
     for p in sorted(root.iterdir()) if root.is_dir() else []:
         if not p.is_dir() or not (p / "claims.jsonl").is_file():
             continue
-        if p.name == day:
+        if p.name != day and not p.name.startswith(day + "-"):
+            continue
+        man = root.parent / "runs" / p.name / "manifest.json"
+        run_kind = manifest.kind(json.loads(man.read_text(encoding="utf-8")), man)
+        if run_kind == "daily":
             runs.append(p)
             continue
-        if not p.name.startswith(day + "-") or p.name.endswith("-weekly"):
+        if run_kind != "custom":
             continue
         if (p / "scores.json").is_file() or (p / "report.json").is_file():
             runs.append(p)

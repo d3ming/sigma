@@ -3,6 +3,8 @@ name: x-digest
 description: Write the private X digest for one scan day - a cited read of what the followed accounts said about the market and tickers, quoting the posts - and keep that day's one report page current with it. For the scanner agent, after every scan it delivers (daily or on demand). The deployment says where the page lives.
 ---
 
+The X edition is paused (2026-12-05) and resumes only on the owner's word.
+
 # X digest (analyst)
 
 The scan collects posts (`skills/x-scan`); the X edition (`skills/x-daily`) is Sigma's public, quote-free write-up. The

@@ -4,6 +4,8 @@ description: Scan the X accounts Sigma follows and deliver the day's raw posts i
 contract_version: 3
 ---
 
+The X edition is paused (2026-12-05) and resumes only on the owner's word.
+
 # X scan (scanner)
 
 You collect the day's posts from the accounts in `x-accounts.json`; Sigma filters, ranks and writes the edition. Preserve

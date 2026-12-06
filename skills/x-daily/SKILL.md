@@ -3,6 +3,8 @@ name: x-daily
 description: Write Sigma's daily X edition from a completed scanner run, validate cited Signals sentences and synchronize deleted posts. Use for editing an edition, not for broad discovery or posting as an account owner.
 ---
 
+The X edition is paused (2026-12-05) and resumes only on the owner's word.
+
 # Edit the X edition
 
 Refresh the configured private scan data through its operator workflow. Loop on `sigma x status [D] --json` and follow `next` until done. The status output owns the order and paths.

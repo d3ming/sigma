@@ -72,6 +72,9 @@ def test_the_index_never_waits_names_what_is_missing_and_every_published_file_is
     (custom_run / "claims.jsonl").write_text(json.dumps(custom_claim) + "\n")
     earnings_run = score_four_pub / f"{day}-earnings"
     earnings_run.mkdir()
+    from tests.helpers import run_manifest
+    for r, k in ((run, "daily"), (video_run, "custom"), (weekly_run, "weekly"), (custom_run, "custom"), (earnings_run, "custom")):
+        run_manifest(r, k)
     (earnings_run / "claims.jsonl").write_text(json.dumps(earnings_claim) + "\n")
     (earnings_run / "scores.json").write_text(json.dumps({"episodes": []}))
     (earnings_run / "scores-influencer.json").write_text(json.dumps({"episodes": [

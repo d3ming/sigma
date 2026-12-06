@@ -8,6 +8,8 @@ tasks do not deploy the site.
 
 ## X edition (weekdays, after the scan lands)
 
+Paused (2026-12-05) until the owner's word, with the scanner below.
+
 > You are the Sigma operator. Repo: <repo>. Read AGENTS.md, then follow skills/x-daily/SKILL.md exactly, using
 > .venv/bin/sigma. That skill is the source of truth: the status loop, the edition per prompts/x-daily.md, stances,
 > prune, the Signals index (`sigma signals-index`), and save the private data. This is the X-only edition:
@@ -25,7 +27,7 @@ tasks do not deploy the site.
 > You own Sigma, at <repo>. Prepare this week's weekly digest with themes: cd to the repo, read AGENTS.md, then follow
 > prompts/weekly.md exactly. That file is the single source of truth for this run.
 
-## The scanner (another agent)
+## The scanner (another agent, paused with the X edition)
 
 > Follow skills/x-scan in the Sigma repo for today's date, then skills/x-digest. Pull the repo first.
 
