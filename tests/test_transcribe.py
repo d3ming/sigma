@@ -59,6 +59,21 @@ def test_a_transcript_from_another_run_is_reused_and_news_is_whispered_last_or_n
     assert fetch_mod.is_news({"source": "CNBC Power Lunch"})
 
 
+def test_a_scan_whispers_every_episode_with_audio_news_last_whatever_top_and_news_say(monkeypatch, tmp_path):
+    """The owner's rule: nothing in a scan is ignored. A rerun is the one thing a scan still leaves."""
+    run = make_run(tmp_path / "scan", [ep("rss:h", "Halftime", "cnbc-halftime"), ep("rss:x", "Deep dive", "no-priors"),
+                                       ep("rss:y", "Founder chat", "a16z"), ep("rss:r", "Replay", "a16z")],
+                   **{"rss:h": {"news": True}, "rss:r": {"rerun": True}})
+    manifest = json.loads((run / "manifest.json").read_text())
+    (run / "manifest.json").write_text(json.dumps({**manifest, "kind": "scan"}))
+    monkeypatch.setattr(whisper, "available", lambda: True)
+    monkeypatch.setattr(fetch_mod, "is_news", lambda e: e.get("news", False))
+    calls = []
+    monkeypatch.setattr(whisper, "transcribe", lambda url, b: calls.append(url.split("/")[-1]) or (LONG, 60.0, 60.0))
+    main(["transcribe", str(run), "--top", "1", "--people", ""])
+    assert sorted(calls) == ["rss:h.mp3", "rss:x.mp3", "rss:y.mp3"] and calls[-1] == "rss:h.mp3"
+
+
 class Resp:
     def __init__(self, code, body=b"audio"):
         self.status_code, self.body = code, body

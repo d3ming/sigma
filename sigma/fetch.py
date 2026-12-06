@@ -336,7 +336,8 @@ def transcribe_run(args) -> Path:
     budget = Budget(args.minutes, args.per_episode)
     retry, reruns = getattr(args, "retry_errors", False), getattr(args, "include_reruns", False)
     min_chars, tried = getattr(args, "min_transcript_chars", MIN_TRANSCRIPT_CHARS), set()
-    custom = path.exists() and json.loads(path.read_text()).get("kind") == "custom"  # every pick is wanted: no triage
+    kind = json.loads(path.read_text()).get("kind") if path.exists() else None
+    custom, scan = kind == "custom", kind == "scan"  # a custom run wants every pick, no triage; a scan wants every episode, triage only orders and sets clips aside
     if not whisper.available():
         raise SystemExit(f"[transcribe] neither mlx_whisper nor faster_whisper is importable from {sys.executable}; "
                          "run with the venv that has one (.venv/bin/sigma) or set SIGMA_PYTHON")
@@ -345,23 +346,24 @@ def transcribe_run(args) -> Path:
     except ValueError as exc:
         raise SystemExit(f"[transcribe] {exc}")
     # News and market-recap shows are not whispered unless asked (--news): their audio is mostly wasted GPU time.
-    # A free transcript is still kept, and a custom run's picks are always wanted.
-    skip_news = not custom and not getattr(args, "news", False)
+    # A free transcript is still kept, and a custom run's picks and every scan episode are always wanted.
+    skip_news = not (custom or scan) and not getattr(args, "news", False)
     lock = take_run(run_dir)
     reuse = ReuseIndex(run_dir.parent, exclude=run_dir)
     from .timing import apply as timing_apply, restore as timing_restore
 
-    top = 0 if custom else getattr(args, "top", 0) or 0
+    top = 0 if custom or scan else getattr(args, "top", 0) or 0
     prior_timing: dict = {}
 
     def start(m):
         prior_timing.update(json.loads(json.dumps((m.get("timing") or {}).get("transcribe") or {})))
         timing_apply(refresh_flags(m, run_dir, min_chars), "transcribe", "start")
-        if top and (getattr(args, "retriage", False) or any(verdict(e) is None for e in candidates(m["episodes"]))):
+        if scan or (top and (getattr(args, "retriage", False) or any(verdict(e) is None for e in candidates(m["episodes"])))):
             people = load_people(args.people) if getattr(args, "people", None) and Path(args.people).exists() else []
             floor = not getattr(args, "no_tier1_floor", False)
-            picked = triage(m, people, top, is_news=is_news, run_dir=run_dir, tier1_floor=floor)
-            log(f"triage: whisper {len(picked)} of {m['triage']['candidates']} (top {top} + core people{' + tier-1 floor' if floor else ''})")
+            picked = triage(m, people, None if scan else top, is_news=is_news, run_dir=run_dir, tier1_floor=floor)
+            log(f"triage: whisper {len(picked)} of {m['triage']['candidates']} " + ("(no cap; clips and off-domain set aside)" if scan else
+                f"(top {top} + core people{' + tier-1 floor' if floor else ''})"))
 
     prefetched: dict[str, whisper.Prefetch] = {}  # one episode ahead: audio downloads while the current one transcribes
     # A YouTube bot check holds YouTube-only episodes back until the podcast audio is done and YT_COOLDOWN has passed,
@@ -375,7 +377,7 @@ def transcribe_run(args) -> Path:
             todo = [e for e in manifest["episodes"] if not e["has_transcript"] and can_whisper(e)
                     and e["episode_id"] not in tried and (retry or not e.get("whisper_error"))
                     and not (e.get("rerun") and not reruns) and not (skip_news and is_news(e))
-                    and (not top or verdict(e) is True)]
+                    and (not (top or scan) or verdict(e) is True)]
             todo.sort(key=lambda e: (is_news(e), -e.get("triage", {}).get("score", 0),
                                      not e.get("source_tag", "").startswith("person:"), e["episode_id"]))
             if yt_blocked is not None:

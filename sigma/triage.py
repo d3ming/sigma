@@ -190,11 +190,12 @@ def verdict(e: dict) -> bool | None:
 DEFAULT_TOP = 30  # whisper the top N by triage score; the audio budget, not this cap, is the real limit (a day has ~15-25 candidates)
 
 
-def triage(manifest: dict, people, top: int, now: datetime | None = None, is_news=lambda e: False,
+def triage(manifest: dict, people, top: int | None, now: datetime | None = None, is_news=lambda e: False,
            run_dir=None, tier1_floor: bool = True) -> list[str]:
     """Annotate every episode with triage {score, reasons, rank, whisper}; return ids picked for whisper.
     Picked: the top N, every core-person episode, and (tier1_floor) every tier-1 episode that is not news, a rerun,
-    a clip or off-domain. The transcribe budget still caps total audio, in rank order."""
+    a clip or off-domain. `top=None` is no cap: every episode that is not a rerun, a clip or off-domain, news included.
+    The transcribe budget still caps total audio, in rank order."""
     if now is None:
         try:
             now = datetime.fromisoformat(manifest["run_at"])
@@ -222,8 +223,11 @@ def triage(manifest: dict, people, top: int, now: datetime | None = None, is_new
     def eligible(e):  # outside the top N, still worth whispering
         return not e.get("rerun") and e["episode_id"] not in clips and not any(r.startswith("off-domain") for r in e["triage"]["reasons"])
 
-    picked = [e for e in need[:top]] + [e for e in need[top:] if core(e) and eligible(e)]
-    if tier1_floor:
+    if top is None:
+        picked = [e for e in need if eligible(e)]
+    else:
+        picked = [e for e in need[:top]] + [e for e in need[top:] if core(e) and eligible(e)]
+    if tier1_floor and top is not None:
         have = {e["episode_id"] for e in picked}
         for e in need:
             if e["episode_id"] not in have and e.get("tier") == 1 and eligible(e) and not is_news(e):

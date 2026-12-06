@@ -547,8 +547,8 @@ def add_scan_args(f) -> None:
     f.add_argument("--minutes", type=float, default=DEFAULT_AUDIO_MINUTES,
                    help="source-audio minutes for the queued transcribe (default: 3600; not wall-clock time)")
     f.add_argument("--no-transcribe", action="store_true", help="queue no transcribe; run `sigma transcribe <run>` yourself")
-    f.add_argument("--news", action="store_true", help="queued transcribe also whispers news shows, last (default: skip)")
-    f.add_argument("--top", type=int, default=DEFAULT_TOP, help="queued transcribe whispers only the top N by triage score, plus core people (0 = all)")
+    f.add_argument("--news", action="store_true", help="weekly only: queued transcribe also whispers news shows, last (default: skip); a scan whispers them anyway")
+    f.add_argument("--top", type=int, default=DEFAULT_TOP, help="weekly only: queued transcribe whispers only the top N by triage score, plus core people (0 = all); a scan has no cap")
     f.add_argument("--no-tier1-floor", action="store_true", help="queued transcribe: no extra whisper floor for tier-1 episodes")
 
 
@@ -590,8 +590,8 @@ def _main(argv=None):
     t.add_argument("--retry-errors", action="store_true", help="retry episodes that failed before")
     t.add_argument("--include-reruns", action="store_true")
     t.add_argument("--min-transcript-chars", type=int, default=5000)
-    t.add_argument("--news", action="store_true", help="also whisper news/market-recap shows, last (default: skip them)")
-    t.add_argument("--top", type=int, default=DEFAULT_TOP, help="triage: whisper only the top N by metadata score, plus core people (0 = all)")
+    t.add_argument("--news", action="store_true", help="also whisper news/market-recap shows, last (default: skip them; a scan or custom run always does)")
+    t.add_argument("--top", type=int, default=DEFAULT_TOP, help="triage: whisper only the top N by metadata score, plus core people (0 = all; a scan or custom run has no cap)")
     t.add_argument("--no-tier1-floor", action="store_true",
                    help="triage: do not also whisper every non-news, non-rerun tier-1 episode")
     t.add_argument("--people", default=str(people_file()))
