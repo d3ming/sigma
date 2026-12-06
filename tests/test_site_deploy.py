@@ -96,6 +96,7 @@ class Site:
         self.env = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "FAKE_CONTENT": "site",
                     "SIGMA_BASE_URL": "https://sigma.example",
                     "SIGMA_DATA_ROOT": str(self.data_root), "SIGMA_PYTHON": sys.executable,
+                    "SIGMA_DEPLOY_STATE_DIR": str(self.clone / ".vercel"),
                     "FAKE_ORIGINAL_DATA_ROOT": str(self.data_root),
                     "SIGMA_PUBLICATION_DATA_SNAPSHOT_ROOT": str(tmp_path / "snapshots"),
                     "FAKE_UPLOAD_LOG": str(self.upload_log), "FAKE_BUILD_LOG": str(self.build_log)}

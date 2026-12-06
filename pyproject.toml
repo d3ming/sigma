@@ -1,6 +1,7 @@
 [project]
 name = "sigma-signals"
-version = "0.4.1"
+# Releases are numbered by the v* git tags make publish creates; this field stays "0".
+version = "0"
 description = "Cited podcast and X signals checked against their sources"
 readme = "README.md"
 license = "MIT"
