@@ -18,6 +18,7 @@ from .links import yt_id
 from .manifest import kind as run_kind
 from .markup import safe_url
 from .publication_policy import MIN_SCORE
+from .transcripts import WHISPER_MINUTES
 
 
 def slug(sym: str) -> str:
@@ -317,16 +318,17 @@ def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
     """{merged-away id: kept id}; every run is rewritten to the kept id, so nothing downstream sees the other one. `runs` is one
     registry's: the issues for Deep, or their `influencer` parts for Social, which never share an episode.
     An episode is ingested twice when its podcast feed entry (rss:...) and its YouTube upload (yt:...) both arrive. They are one
-    episode when the feed copy's youtube_url (its meta's, or a claim's) is the yt: copy's video and one_release agrees. Pairs do not
-    chain: an id that would pair with two others pairs with neither.
-    The kept copy has the most claims, then the larger editor write-up, then the feed id. It takes the other's links and issues;
-    a field the kept copy has (title, url, claims, score, write-up) is never taken from the other, which fills only what is missing.
+    episode when the feed copy's youtube_url (its meta's, or a claim's) is the yt: copy's video and one_release agrees. Two feed
+    copies of one video (a show's full recording and its cut) pair the same way. Pairs do not chain: an id that would pair with two
+    others pairs with neither.
+    The kept copy has the most claims, then the larger editor write-up, then the feed id, then the longer whisper transcript. It
+    takes the other's links and issues; a field the kept copy has (title, url, claims, score, write-up) is never taken from the other, which fills only what is missing.
     The other's claims still reach the people and ticker pages, but the episode lists only the kept copy's (_restated): the two
     copies word the same moments differently, and a write-up's timestamps belong to one transcript."""
     info: dict[str, dict] = {}
 
     def row(eid):
-        return info.setdefault(eid, {"videos": set(), "claims": [], "insights": 0, "scored": False, "fields": set(), "release": {}})
+        return info.setdefault(eid, {"videos": set(), "claims": [], "insights": 0, "minutes": 0, "scored": False, "fields": set(), "release": {}})
 
     def release(eid, show, published):
         rel = row(eid)["release"]
@@ -345,6 +347,8 @@ def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
                 release(eid, m.get("show") or m.get("source"), m.get("published"))
                 row(eid)["videos"].add(yt_id(m.get("youtube_url")))
                 row(eid)["insights"] = max(row(eid)["insights"], len(m.get("key_insights") or []))
+                if label := WHISPER_MINUTES.match(m.get("transcript_source") or ""):
+                    row(eid)["minutes"] = max(row(eid)["minutes"], int(label.group(1)))
                 row(eid)["fields"] |= {k for k, v in m.items() if v}
         for x in r["scored"]:
             row(x["episode_id"])["scored"] = True
@@ -354,10 +358,15 @@ def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
             if eid := c.get("episode_id"):
                 release(eid, c.get("show"), c.get("published") or c.get("date"))
     pairs, refused = [], []
+    feeds: dict[str, list[str]] = {}
+    for eid, x in sorted(info.items()):
+        for v in x["videos"] - {None} if not eid.startswith("yt:") else ():
+            feeds.setdefault(v, []).append(eid)
     for eid, x in info.items():
         for v in sorted(x["videos"] - {None}) if not eid.startswith("yt:") else ():
-            if (mirror := f"yt:{v}") in info:
-                (pairs if one_release(x["release"], info[mirror]["release"]) else refused).append((eid, mirror))
+            for mirror in [f"yt:{v}", *(f for f in feeds[v] if f > eid)]:
+                if mirror in info and (eid, mirror) not in pairs + refused:
+                    (pairs if one_release(x["release"], info[mirror]["release"]) else refused).append((eid, mirror))
     count = Counter(i for pair in pairs for i in pair)
     refused += [p for p in pairs if count[p[0]] > 1 or count[p[1]] > 1]
     if refused:
@@ -365,7 +374,8 @@ def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
               "than one candidate): " + "; ".join(f"{a} / {b}" for a, b in refused[:5]))
     alias: dict[str, str] = {}
     for g in [set(p) for p in pairs if count[p[0]] == 1 and count[p[1]] == 1]:
-        keep = max(sorted(g), key=lambda i: (len(uniq_claims(info[i]["claims"])), info[i]["insights"], not i.startswith("yt:")))
+        keep = max(sorted(g), key=lambda i: (len(uniq_claims(info[i]["claims"])), info[i]["insights"], not i.startswith("yt:"),
+                                                  info[i]["minutes"]))
         alias.update({i: keep for i in g if i != keep})
     for r in runs:
         for c in r["claims"]:

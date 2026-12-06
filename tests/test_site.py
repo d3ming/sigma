@@ -771,6 +771,25 @@ def test_one_episode_that_arrived_by_feed_and_by_youtube_is_one_card():
     assert e["runs"] == ["2026-11-07-weekly", "2026-11-07-P735f1xlpL0"]
 
 
+def test_a_hearing_and_its_cut_from_one_feed_are_one_episode_and_the_longer_transcript_is_kept():
+    """failure-seen (sigma.dming.si 2026-12-05): CNBC Squawk on the Street's Senate hearing was listed as rss:a0fc (68 min) and
+    rss:48bf (a 62-minute cut) 86 minutes apart, both naming one YouTube video; each had five claims and eight insights."""
+    video = "https://www.youtube.com/watch?v=RictapUGn4Q"
+
+    def part(eid, published, minutes):
+        meta = {"episode_id": eid, "source": "CNBC Squawk on the Street", "published": published, "youtube_url": video,
+                "transcript_source": f"whisper large-v3-turbo ({minutes} min)", "key_insights": [{"title": f"t{n}"} for n in range(8)]}
+        claims = [{"episode_id": eid, "title": "Hearing", "show": "CNBC Squawk on the Street", "published": published,
+                   "speaker": "Huang", "timestamp": n, "text": f"{eid} claim {n}", "tickers": []} for n in range(5)]
+        return {"name": "2026-11-29-to-2026-12-05-scan", "claims": claims, "meta": {eid: meta},
+                "scored": [{"episode_id": eid, "score": 7}], "episodes": [], "themes": None, "rubric": 1}
+
+    runs = [part("rss:48bf", "2026-12-03T16:41:42+00:00", 62), part("rss:a0fc", "2026-12-03T18:07:25+00:00", 68)]
+    assert catalog.merge_same_episodes(runs) == {"rss:48bf": "rss:a0fc"}
+    other = [part("rss:48bf", "2026-12-03T16:41:42+00:00", 62), part("rss:a0fc", "2026-12-05T18:07:25+00:00", 68)]
+    assert catalog.merge_same_episodes(other) == {}
+
+
 def test_a_social_video_that_arrived_by_feed_and_by_youtube_is_listed_once(tmp_path):
     """failure-seen (sigma.dming.si/social/episodes.json 2026-11-07): Chip Stock Investor's PTC video was listed as yt:oDMzv7MN-Ks
     and rss:f59b78c6004968f6; the merge ran on the Deep issues only, so the Social list kept both."""
