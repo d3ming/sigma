@@ -407,12 +407,14 @@ def _weekly(run, arg, manifest, out, finish, env):
                       f"{editor.MIN_SCORE}+ that have none (one Codex run each, checked, then merged into editor.json).",
                       f"sigma edit {arg}", "prompts/edit.md")
     st["edit"] = "done"
-    digests = sorted(run.glob("digest*.md"), key=_mtime)
-    if not digests or _mtime(digests[-1]) < _mtime(ranked_p):
+    from . import published
+
+    exported = published.ROOT / run.name
+    if _json(exported / "ranked.json") != _json(ranked_p) or _json(exported / editor.FILE) != _json(run / editor.FILE):
         return finish("publish", "command", "Render the digest and export into data/published/.",
                       f"sigma publish {arg}/ranked.json --top 15")
     st["publish"] = "done"
-    return finish("done", "done", f"Finished. Digest: {arg}/{digests[-1].name}")
+    return finish("done", "done", f"Finished. Exported to {exported}")
 
 
 def record_boundaries(run: str | Path, info: dict | None = None) -> list[str]:
