@@ -74,15 +74,15 @@ def test_a_published_run_whose_scored_episodes_are_not_in_the_build_refuses(tmp_
 
 def test_a_social_score_the_site_would_list_but_the_build_lacks_refuses(tmp_path, monkeypatch):
     """failure-seen (second review of 2026-11-07, a copy of the real data root): published/2026-11-07-weekly without its
-    scores-influencer.json lost 17 Social episodes and the guard passed. Below the floor (MIN_SCORE 4) or without claims the
-    site lists none, so those are not expected."""
+    scores-influencer.json lost 17 Social episodes and the guard passed. Below the floor (MIN_SCORE 4) the site lists none, so
+    those are not expected; at the floor without claims the home page lists it, so it is (audit 2026-12-05)."""
     scored_run(tmp_path, "2026-11-07-weekly", published=True)
     (tmp_path / "runs" / "2026-11-07-weekly" / "scores-influencer.json").write_text(json.dumps({"episodes": [
         {"episode_id": "yt:floor", "score": 4, "claims": [{"claim": "c"}]}, {"episode_id": "yt:low", "score": 3, "claims": [{"claim": "c"}]},
         {"episode_id": "yt:bare", "score": 6, "claims": []}]}))
     live(monkeypatch)
     problems, _ = coverage.check(tmp_path, build(tmp_path, []), "https://sigma.example")
-    assert len(problems) == 1 and "yt:floor" in problems[0] and "yt:low" not in problems[0] and "yt:bare" not in problems[0]
+    assert len(problems) == 1 and "yt:floor" in problems[0] and "yt:low" not in problems[0] and "yt:bare" in problems[0]
 
 
 def test_a_social_episode_is_expected_by_the_score_the_site_keeps_not_by_any_run_score(tmp_path, monkeypatch):

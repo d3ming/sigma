@@ -943,10 +943,14 @@ def influencer_hint(n) -> str:
     return f"Rated {n} out of 10 as social commentary."
 
 
+def social_listed(e: dict) -> bool:
+    """A Social episode is listed (home feed, /social/episodes.json, the coverage guard) when its score meets the feed floor."""
+    return isinstance(e.get("score"), int) and e["score"] >= MIN_SCORE
+
+
 def social_episodes(ireg: dict) -> list[dict]:
-    """The newest SOCIAL_MAX rated influencer episodes at the feed floor, newest first."""
-    eligible = (e for e in ireg.values() if isinstance(e.get("score"), int) and e["score"] >= MIN_SCORE)
-    return sorted(eligible, key=lambda e: (e["date"], e["id"]), reverse=True)[:SOCIAL_MAX]
+    """The newest SOCIAL_MAX listed influencer episodes, newest first."""
+    return sorted(filter(social_listed, ireg.values()), key=lambda e: (e["date"], e["id"]), reverse=True)[:SOCIAL_MAX]
 
 
 def run_redirect(r: dict, home_days: set[str]) -> str:
@@ -3071,8 +3075,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     write(out / "people.json", dump({"base_url": BASE_URL, "people": pj}))
     write(out / "episodes.json", dump({"base_url": BASE_URL, "episodes": ej, "merged": merged}))
     social_json = [{**episode_json(e), "style": "influencer"}
-                   for e in sorted(ireg.values(), key=lambda e: (e["date"], e["id"]), reverse=True)
-                   if e["score"] >= MIN_SCORE and e["page"]]
+                   for e in sorted(ireg.values(), key=lambda e: (e["date"], e["id"]), reverse=True) if social_listed(e)]
     write(out / "social" / "episodes.json", dump({"base_url": BASE_URL, "episodes": social_json, "merged": social_merged}))
     write(out / "shows.json", dump({"base_url": BASE_URL, "shows": shows_json(reg, ent)}))
     write(out / "companies.json", dump({"base_url": BASE_URL, "companies": cj}))
