@@ -37,225 +37,24 @@ SITE = "Sigma"
 PICKS_LABEL = "User picks"
 OPERATOR = ""
 ANALYTICS_ON = False
-TOKENS = ROOT / "web" / "tokens.css"  # the shared visual base (see web/WEB_DESIGN.md); the build puts it in front of CSS in style.css
+WEB = ROOT / "web"
+TOKENS = WEB / "tokens.css"  # the shared visual base (see web/WEB_DESIGN.md); the build puts it in front of site.css in style.css
+STYLE = WEB / "site.css"
 ASSETS = ROOT / "site-assets"  # favicon.svg, favicon.ico, apple-touch-icon.png, icon-192.png: copied to the site root
 ICONS = ('<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48">'
          '<link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#080a11">')
 CREATORS_FILE = data_root() / "creators.json"
 SOURCES_FILE = data_root() / "sources.yaml"
 ENTITIES_FILE = data_root() / "entities.json"
+
+
+def script(name: str) -> str:
+    """An inline script whose code is web/js/<name>; the file's final newline is not part of it."""
+    return "<script>" + (WEB / "js" / name).read_text(encoding="utf-8").removesuffix("\n") + "</script>"
+
+
 FONTS = ("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600"
          "&family=Unbounded:wght@500;600&display=swap")
-
-CSS = """\
-/* Sigma: a signal board. Colors, fonts, type, spacing, radii and line weights come from web/tokens.css (prepended at build);
-   this file is Sigma's own layout and components, and the lens and platform hues that only Sigma uses. */
-:root{--signals:light-dark(#b7740c,#f2b84b);--on-signals:light-dark(#fff,#1a1204);--yt:light-dark(#d4102b,#ff5a6e);--ap:light-dark(#8f3fd1,#c58cf5);--sp:light-dark(#12843c,#3ddc84)}
-@supports not (color:light-dark(#000,#fff)){:root{--signals:#b7740c;--on-signals:#fff;--yt:#d4102b;--ap:#8f3fd1;--sp:#12843c}@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--signals:#f2b84b;--on-signals:#1a1204;--yt:#ff5a6e;--ap:#c58cf5;--sp:#3ddc84}}:root[data-theme="dark"]{--signals:#f2b84b;--on-signals:#1a1204;--yt:#ff5a6e;--ap:#c58cf5;--sp:#3ddc84}}
-*{box-sizing:border-box}
-[hidden]{display:none!important}
-html{-webkit-text-size-adjust:100%;background:var(--base)}
-body{position:relative;isolation:isolate;margin:0;background:var(--base);color:var(--text);font:16px/1.6 var(--font-sans);overflow-x:hidden}
-body::before{content:"";position:absolute;inset:0 0 auto;height:640px;z-index:-1;pointer-events:none;
-background:radial-gradient(720px 260px at 50% -40px,var(--glow),transparent),radial-gradient(var(--grid) 1.2px,transparent 1.7px) 0 0/24px 24px;
--webkit-mask-image:linear-gradient(#000 30%,transparent);mask-image:linear-gradient(#000 30%,transparent)}
-.wrap{max-width:760px;margin:0 auto;padding:0 20px}
-header.site{padding:22px 0 0;border-top:var(--line-2) solid transparent;border-image:linear-gradient(90deg,var(--accent),transparent 55%) 1}
-header.site .wrap{display:flex;align-items:center;justify-content:space-between;gap:var(--space-4)}
-.id{display:flex;align-items:baseline;gap:var(--space-3)}
-.maker{display:inline-flex;align-items:center;gap:5px;font:500 11.5px var(--font-mono);letter-spacing:.04em;color:var(--text-muted);text-decoration:none}
-.maker svg{width:11px;height:11px;display:block}
-.maker:hover{color:var(--accent)}
-.brand{display:inline-flex;align-items:center;gap:11px;font:600 1.3rem/1 var(--font-display);letter-spacing:-.01em;color:var(--text);text-decoration:none}
-.brand::before{content:"";width:24px;height:24px;background:url("__MARK__") center/contain no-repeat}
-.bar{display:flex;align-items:center;gap:18px}
-nav{display:flex;flex-wrap:wrap;gap:6px 14px}
-nav a{font:500 var(--text-caption) var(--font-mono);color:var(--text-muted);text-decoration:none;letter-spacing:.06em;text-transform:uppercase}
-nav a:hover,nav a[aria-current]{color:var(--accent)}
-@media(max-width:600px){header.site .wrap{flex-wrap:wrap;gap:var(--space-4)}.bar{width:100%;justify-content:space-between;gap:var(--space-3)}nav{flex-wrap:nowrap;gap:var(--space-4)}}
-.theme-switch{position:relative;display:inline-flex}
-.theme-switch summary{display:inline-flex;align-items:center;justify-content:center;width:30px;height:28px;color:var(--text-muted);border:var(--line-1) solid var(--border);border-radius:var(--radius-md);cursor:pointer;list-style:none}
-.theme-switch summary::-webkit-details-marker{display:none}
-.theme-switch summary svg{width:16px;height:16px;display:block}
-.theme-switch summary:hover,.theme-switch[open] summary{color:var(--accent)}
-.theme-switch summary:focus-visible{outline:var(--line-2) solid var(--accent);outline-offset:2px}
-.theme-switch-popover{position:absolute;top:calc(100% + 8px);right:0;z-index:30;min-width:148px;margin:0;padding:var(--space-1);background:var(--surface-2);border:var(--line-1) solid var(--border);border-radius:var(--radius-md);box-shadow:0 8px 24px rgb(0 0 0/.18)}
-.theme-switch-popover button{display:flex;align-items:center;gap:var(--space-3);width:100%;min-height:40px;padding:0 var(--space-3);color:var(--text-muted);background:none;border:0;border-radius:var(--radius-md);font:500 var(--text-caption) var(--font-mono);text-align:left;cursor:pointer}
-.theme-switch-popover button svg{width:16px;height:16px}
-.theme-switch-popover button:hover{background:var(--surface-3);color:var(--text)}
-.theme-switch-popover button[aria-pressed=true]{color:var(--text);font-weight:600}
-.theme-switch-popover button[aria-pressed=true] svg{color:var(--accent)}
-main{padding:56px 0 80px}
-h1{font:500 var(--text-title)/1.2 var(--font-display);letter-spacing:-.01em;margin:0 0 .6em;text-wrap:balance}
-h2{display:flex;align-items:center;gap:var(--space-3);font:500 var(--text-caption) var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--text-muted);margin:3.4em 0 1.1em}
-h2::before{content:"";width:6px;height:6px;background:var(--accent);flex:none}
-h2::after{content:"";flex:1;height:1px;background:var(--border)}
-p{margin:.6em 0}
-a{color:inherit;text-decoration-color:var(--border);text-underline-offset:4px;text-decoration-thickness:1px}
-a:hover{color:var(--accent);text-decoration-color:var(--accent)}
-a:focus-visible,button:focus-visible{outline:var(--line-2) solid var(--accent);outline-offset:3px;border-radius:var(--radius-xs)}
-.date{font:500 var(--text-caption) var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--accent);margin:0 0 .6em}
-.entry{display:grid;grid-template-columns:2.6rem 1fr;padding:28px 0;border-top:var(--line-1) solid var(--border)}
-.n{font:500 var(--text-caption)/2.6 var(--font-mono);color:var(--text-muted);font-variant-numeric:tabular-nums}
-.entry h3{font:600 var(--text-heading)/1.28 var(--font-sans);letter-spacing:-.02em;margin:0;text-wrap:balance}
-.entry h3 a{text-decoration:none}
-.meta{font:400 var(--text-detail) var(--font-mono);color:var(--text-muted);margin:.5em 0 0}
-.listen{display:inline-flex;flex-wrap:wrap;gap:0;margin-left:6px;vertical-align:middle}
-.lk{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin:-8px 0;color:var(--brand);border-radius:var(--radius-md);opacity:.85}
-.lk svg{width:20px;height:20px;fill:currentColor;display:block}
-.lk .cut{fill:none;stroke:var(--base);stroke-width:1.9;stroke-linecap:round}
-.lk .ln{fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round}
-.lk:hover,.lk:focus-visible{opacity:1;background:var(--surface-2)}
-.lk.tx{--brand:var(--text-muted);width:auto;gap:4px;padding:0 6px;white-space:nowrap}.lk.yt{--brand:var(--yt)}.lk.ap{--brand:var(--ap)}.lk.sp{--brand:var(--sp)}
-.take{color:var(--text-muted);margin:.8em 0 0;font-size:.98rem;max-width:62ch}
-.claims{list-style:none;padding:0;margin:1.1em 0 0}
-.claims li{padding:.6em 0 .6em 14px;border-left:var(--line-1) solid var(--border)}
-.claims p{margin:0}
-.by{font:400 var(--text-detail) var(--font-mono);color:var(--text-muted);margin-top:.25em;display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center}
-.by b{font-weight:500;color:var(--text)}
-.ts{font-variant-numeric:tabular-nums;color:var(--accent);text-decoration:none;font-weight:500}
-a.ts::before{content:"\\25B8\\00a0"}
-a.ts:hover{text-decoration:underline}
-.xtabs{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1) var(--space-5);margin:0 0 var(--space-6);font:500 var(--text-caption) var(--font-mono);letter-spacing:.09em;text-transform:uppercase}
-.xtabs a{padding:var(--space-2) 0 6px;border-bottom:var(--line-2) solid transparent;color:var(--text-muted);text-decoration:none}
-.xtabs a:hover{color:var(--accent)}.xtabs a[aria-current]{color:var(--text);border-bottom-color:var(--accent)}
-.mark.x{background:var(--text);color:var(--base)}.mark.x svg{width:11px;height:11px}
-.lensname,h2.lensname{display:flex;align-items:center;margin:var(--space-8) 0 0;font:500 var(--text-caption) var(--font-mono);letter-spacing:.09em;text-transform:uppercase;color:var(--text-muted)}
-.lensname::before,.lensname::after,.day-title::before,.day-title::after{display:none}
-.lensname .mark{margin-right:var(--space-2)}
-.blurb{list-style:none;margin:var(--space-2) 0 0;padding:0}
-.blurb li{padding:var(--space-3) 0;border-top:var(--line-1) solid var(--border);font-size:var(--text-section);line-height:1.55}
-.cite{display:inline-block;min-width:24px;margin-left:var(--space-1);padding:0 5px;text-align:center;font:500 var(--text-caption)/1.7 var(--font-mono);color:var(--accent);
-border:var(--line-1) solid var(--border);border-radius:var(--radius-xs);text-decoration:none;vertical-align:1px}
-.cite:hover{border-color:var(--accent);background:var(--accent-soft)}
-.note{margin-top:var(--space-6)}
-.theme{margin-top:var(--space-6);scroll-margin-top:var(--space-4)}
-.thead{display:flex;align-items:flex-start;gap:var(--space-3)}
-.thead h3,.thead h4{flex:1;margin:0 0 var(--space-2);font:600 var(--text-heading)/1.3 var(--font-sans);letter-spacing:-.015em;text-wrap:balance}
-.done{flex:none;width:32px;height:32px;border:var(--line-1) solid var(--border);border-radius:50%;background:none;color:var(--text-muted);cursor:pointer;font-size:15px}
-.done:hover{border-color:var(--accent);color:var(--accent)}.done[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--base)}
-.theme.read p.blurb,.theme.read .tposts{display:none}.theme.read .thead h3,.theme.read .thead h4{color:var(--text-muted)}
-.tposts>summary{cursor:pointer;color:var(--accent);font:500 var(--text-caption) var(--font-mono);padding:var(--space-1) 0;list-style:none}
-.tposts>summary::before{content:"▸ "}.tposts[open]>summary::before{content:"▾ "}.tposts>summary::-webkit-details-marker{display:none}
-p.blurb{margin:0 0 var(--space-2);font-size:var(--text-section);line-height:1.6;max-width:68ch}
-.posts{list-style:none;padding:0;margin:0}
-.more .post{grid-template-columns:1fr}
-.post{display:grid;grid-template-columns:2.6rem 1fr;padding:var(--space-6) 0;border-top:var(--line-1) solid var(--border);scroll-margin-top:var(--space-4)}
-.post:target{box-shadow:inset var(--line-2) 0 0 var(--accent);background:linear-gradient(90deg,var(--accent-soft),transparent 60%)}
-.day{padding:var(--space-6) 0 var(--space-3);border-top:var(--line-1) solid var(--border)}
-.day .date{margin:0}
-h2.day-title{display:block;margin:var(--space-1) 0 0;font:600 var(--text-heading)/1.28 var(--font-sans);letter-spacing:-.02em;text-transform:none;color:var(--text);text-wrap:balance}
-h2.day-title a{text-decoration:none}
-.day .lensname{margin-top:var(--space-4)}
-.archive{list-style:none;padding:0;margin:0}
-.archive li{display:grid;grid-template-columns:12rem 1fr;gap:var(--space-4);padding:var(--space-3) 0;border-top:var(--line-1) solid var(--border)}
-.archive a{text-decoration:none}.archive .d{font:400 var(--text-detail) var(--font-mono);color:var(--text-muted)}
-.archive a:hover{color:var(--accent)}
-.chip{font:500 11.5px/1.7 var(--font-mono);letter-spacing:.04em;padding:0 7px;border:var(--line-1) solid var(--border);border-radius:var(--radius-xs);
-color:var(--text);text-decoration:none;background:var(--surface-2)}
-a.chip:hover{border-color:var(--accent);color:var(--accent)}
-.lede{font:400 var(--text-lede)/1.5 var(--font-sans);color:var(--text-muted);margin:0 0 .4em;max-width:60ch}
-.theme{padding:30px 0;border-top:var(--line-1) solid var(--border)}
-.theme h3{font:600 var(--text-heading)/1.28 var(--font-sans);letter-spacing:-.02em;margin:0;text-wrap:balance}
-.stance{font:500 11.5px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--accent)}
-.read{border-left:var(--line-2) solid var(--accent);padding-left:14px;margin:.8em 0}
-.cites{list-style:none;padding:0;margin:.9em 0 0;font:400 var(--text-detail) var(--font-mono)}
-.cites li{padding:2px 0}
-.cites a{color:var(--text-muted)}
-.cites a:hover{color:var(--accent)}
-.more{margin-top:1.6em;font:500 var(--text-detail) var(--font-mono);letter-spacing:.04em}
-.more a{color:var(--accent);text-decoration:none}
-.more a:hover{text-decoration:underline}
-.issues{list-style:none;padding:0;margin:0}
-.issues li{padding:13px 0;border-top:var(--line-1) solid var(--border);font-size:1.05rem}
-.issues li:first-child{border-top:0;padding-top:0}
-.issues a{text-decoration:none}
-.tickers{display:flex;flex-wrap:wrap;gap:var(--space-2);padding:0;list-style:none}
-.tickers .chip{font-size:var(--text-detail);padding:2px 10px}
-.tickers .ct{font:400 var(--text-micro) var(--font-mono);color:var(--text-muted);margin-left:5px}
-.top-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3) var(--space-5)}
-.top-head h2{margin:0}
-.top-head h2::after{display:none}
-.windows{display:flex;gap:0;border:var(--line-1) solid var(--border);border-radius:var(--radius-md);overflow:hidden}
-.windows button{font:500 var(--text-caption) var(--font-mono);letter-spacing:.04em;color:var(--text-muted);background:none;border:0;border-right:var(--line-1) solid var(--border);
-min-height:34px;padding:6px 13px;cursor:pointer}
-.windows button:last-child{border-right:0}
-.windows button:hover{color:var(--accent)}
-.windows button[aria-pressed=true]{color:var(--text-on-accent);background:var(--accent)}
-.top{list-style:none;padding:0;margin:1.6em 0 0}
-.top .entry{padding:24px 0;grid-template-columns:1fr}
-.meter{position:relative;display:inline-block;vertical-align:middle;margin-right:10px;width:50px;height:10px;background:repeating-linear-gradient(90deg,var(--border) 0 3px,transparent 3px 5px)}
-.meter::after{content:"";position:absolute;inset:0;width:calc(var(--n) * 10%);background:repeating-linear-gradient(90deg,var(--accent) 0 3px,transparent 3px 5px)}
-.top-title{display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
-.fresh{margin:var(--space-3) 0 0;font:500 var(--text-small)/1.4 var(--font-mono)}
-.fresh::before{content:"";display:inline-block;width:8px;height:8px;margin-right:8px;border-radius:50%;background:var(--accent)}
-.fresh .meta{margin-left:.35em}
-.top .entry[data-new]{border-left:3px solid var(--accent);padding-left:14px;background:linear-gradient(90deg,color-mix(in srgb,var(--accent) 7%,transparent),transparent 70%)}
-.top .entry.hit{outline:2px solid var(--accent);outline-offset:4px}
-.top.js .entry.fold{cursor:pointer}.top.js .entry.fold .epb,.top.js .entry.fold .eps{cursor:auto}.top.js .entry.fold a{cursor:pointer}
-.entry.fold h3{position:relative;padding-right:2em}
-.epc-t{position:absolute;right:0;top:50%;display:none;width:1.6em;height:1.6em;transform:translateY(-50%);padding:0;border:0;background:none;color:inherit;cursor:pointer}
-.top.js .entry.fold .epc-t{display:inline-flex;align-items:center;justify-content:center}
-.epc-t::after{content:"";width:.5em;height:.5em;border:solid var(--text-muted);border-width:0 2px 2px 0;transform:rotate(-45deg);transition:transform .15s}
-.epc-t[aria-expanded=true]::after{transform:rotate(45deg)}
-.epc-t:focus-visible{outline:2px solid var(--accent);outline-offset:4px}
-.copy-llm{display:inline-flex;align-items:center;min-height:36px;margin:.9em 0 0;padding:0 12px;color:var(--text);background:var(--surface-2);border:var(--line-1) solid var(--border);border-radius:var(--radius-md);font:500 var(--text-caption) var(--font-mono);cursor:pointer}.copy-llm:hover{color:var(--accent);border-color:var(--accent)}.copy-status{display:inline;margin-left:10px;color:var(--text-muted);font:400 var(--text-detail) var(--font-mono)}
-.episode-image-link{display:block;margin:0 0 14px}.episode-image{display:block;max-width:160px;height:90px;object-fit:cover;border-radius:6px}.episode-head{display:grid;grid-template-columns:160px minmax(0,1fr);gap:16px;align-items:start}.episode-head .episode-image-link{margin:0}.episode-head.show-identity{grid-template-columns:90px minmax(0,1fr)}.show-identity .episode-image{width:90px;height:90px;object-fit:contain}.episode-image-link.hero{max-width:640px}.hero .episode-image{width:100%;max-width:100%;height:auto;aspect-ratio:16/9}@media(max-width:600px){.episode-head{grid-template-columns:96px minmax(0,1fr);gap:12px}.episode-head .episode-image{width:96px;height:54px}.episode-head.show-identity{grid-template-columns:64px minmax(0,1fr)}.show-identity .episode-image{width:64px;height:64px}}.key-insights,.dense-summary,.episode-references{clear:both;margin-top:1.8em}.key-insights li,.episode-references li{margin-bottom:1.5em}.dense-summary>section{margin:1.8em 0}.dense-summary h3 .ts{white-space:nowrap;font:500 var(--text-small)/1.4 var(--font-mono)}.epb{clear:both;margin-top:.2em}.epb .claims{margin-top:.6em}.epb .meta{margin-top:.8em}
-.eps{margin-top:.6em}.eps:empty{margin:0}
-.eps.busy::before{content:"";display:inline-block;width:.9em;height:.9em;margin-right:.5em;vertical-align:-.12em;border:2px solid var(--border);border-top-color:var(--text-muted);border-radius:50%;animation:epspin .8s linear infinite}
-@keyframes epspin{to{transform:rotate(360deg)}}
-@media (prefers-reduced-motion:reduce){.eps.busy::before{animation:none}}
-.new{font:500 10.5px var(--font-mono);letter-spacing:.1em;text-transform:uppercase;color:var(--accent);border:var(--line-1) solid var(--accent);border-radius:var(--radius-xs);padding:0 5px;margin-right:8px}
-.mark{position:relative;display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;width:28px;height:20px;margin-right:7px;vertical-align:middle;
-font:700 var(--text-micro)/1 var(--font-mono);letter-spacing:.03em;color:var(--text-on-accent);background:var(--accent);border-radius:var(--radius-sm);cursor:default}
-.mark.signals{background:var(--signals);color:var(--on-signals);font:700 14px/1 var(--font-sans)}
-.mark.social{background:#e00;color:#fff}
-.mark svg{width:14px;height:14px;display:block}
-.claims.influencer li{border-left-style:dashed;border-left-color:var(--border-strong)}
-[data-tip]{position:relative}
-[data-tip]::before{content:attr(data-tip);display:none;position:absolute;left:0;bottom:calc(100% + 8px);z-index:20;width:max-content;max-width:min(260px,80vw);padding:7px 10px;
-font:400 var(--text-caption)/1.45 var(--font-sans);letter-spacing:0;text-transform:none;white-space:normal;text-align:left;color:var(--base);background:var(--text);border-radius:var(--radius-md);pointer-events:none;
-animation:tip .12s ease-out}
-[data-tip]:hover::before,[data-tip]:focus-visible::before{display:block}
-@keyframes tip{from{opacity:0;transform:translateY(3px)}}
-.lensbar{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:14px 0 0}
-.lensbar button{--c:var(--accent);display:inline-flex;align-items:center;gap:var(--space-2);min-height:34px;font:500 var(--text-caption) var(--font-mono);letter-spacing:.06em;color:var(--text-muted);
-background:none;border:var(--line-1) solid var(--border);border-radius:var(--radius-md);padding:4px 12px 4px 6px;cursor:pointer}
-.lensbar button:first-child{padding-left:11px}
-.lensbar button .mark{margin:0;pointer-events:none}
-.lensbar [data-lens=signals]{--c:var(--signals)}
-.lensbar button:hover{color:var(--text);border-color:var(--c)}
-.lensbar button[aria-pressed=true]{color:var(--text);border-color:var(--c);background:var(--surface-2);box-shadow:inset 0 -2px 0 var(--c)}
-.lens-off,.topic-off{display:none!important}
-.seg{display:flex;flex-wrap:nowrap;gap:var(--space-1);margin:0 0 var(--space-5)}
-.seg a,.seg button{--c:var(--bucket-valuation);display:inline-flex;align-items:center;gap:6px;min-height:28px;font:500 var(--text-micro) var(--font-mono);letter-spacing:.06em;color:var(--text-muted);
-background:none;border:var(--line-1) solid var(--border);border-radius:var(--radius-md);padding:2px 9px;text-decoration:none;cursor:pointer}
-.seg a{padding-left:5px}
-.seg a:hover,.seg button:hover{color:var(--text);border-color:var(--c)}
-.seg a[aria-current],.seg button[aria-pressed=true]{color:var(--text);border-color:var(--c);background:var(--surface-2)}
-.seg .mark{margin:0;width:22px;height:16px;pointer-events:none}.seg .mark svg{width:11px;height:11px}
-.seg.sort{margin:var(--space-3) 0 0}.seg.sort button{--c:var(--accent)}
-.embed .open{font:500 12.5px var(--font-mono);color:var(--accent);text-decoration:none}
-.embed{max-width:550px;min-height:2.4em;margin-top:.9em}
-.facets{display:flex;flex-wrap:wrap;gap:var(--space-2);margin:14px 0 0}
-.facets select,.facets input{font:400 var(--text-detail) var(--font-mono);color:var(--text);background:var(--surface-2);border:var(--line-1) solid var(--border);border-radius:var(--radius-md);padding:6px 9px;max-width:100%}
-.facets input{flex:1 1 100%;font-size:15px;padding:10px 12px}
-.facets select{flex:1 1 150px;min-width:0}
-.topics{display:flex;flex-wrap:wrap;gap:6px;margin:14px 0 0;padding:0;list-style:none}
-.topics button{font:500 var(--text-caption) var(--font-mono);letter-spacing:.04em;color:var(--text-muted);background:var(--surface-2);border:var(--line-1) solid var(--border);border-radius:var(--radius-xs);padding:2px 9px;cursor:pointer}
-.topics button:hover{color:var(--accent);border-color:var(--accent)}
-.topics button[aria-pressed=true]{color:var(--text-on-accent);background:var(--accent);border-color:var(--accent)}
-.topics .grp{font:500 var(--text-micro) var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--text-muted);align-self:center;margin:0 2px 0 0}
-.cos{display:inline-flex;flex-wrap:wrap;gap:var(--space-1);margin-left:8px;vertical-align:middle}
-.why{font:400 11.5px var(--font-mono);color:var(--text-muted)}
-.more-btn{font:500 var(--text-detail) var(--font-mono);color:var(--accent);background:none;border:var(--line-1) solid var(--border);border-radius:var(--radius-md);padding:8px 14px;cursor:pointer;margin-top:1.4em}
-footer{border-top:var(--line-1) solid var(--border);padding:26px 0 40px;color:var(--text-muted);font:400 var(--text-caption) var(--font-mono);letter-spacing:.03em}
-footer a{color:var(--text-muted)}
-footer .wrap{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px var(--space-5)}
-footer .upd{flex:1 0 100%;margin:0;font-size:var(--text-micro);letter-spacing:.04em}
-@media (max-width:480px){h1{font-size:1.4rem}.wrap{padding:0 16px}header.site .wrap{flex-wrap:wrap;row-gap:var(--space-3);position:relative}.bar{display:contents}.id{width:100%}.theme-switch{position:absolute;top:0;right:16px}nav{order:3;flex:1 1 auto;gap:6px 10px}nav a{font-size:var(--text-micro);letter-spacing:.03em}.menu{order:4;position:static}.menu ul{left:16px;right:16px;top:calc(100% + 8px)}.entry{grid-template-columns:1.9rem 1fr;padding:24px 0}.post{grid-template-columns:1.9rem 1fr}.archive li{grid-template-columns:1fr;gap:0}
-.entry h3,.theme h3{font-size:1.2rem}.lede{font-size:1.08rem}main{padding-top:40px}.listen{display:flex;margin:4px 0 0 -7px}}
-"""
 
 
 def ext_link(u, text: str, cls: str = "") -> str:
@@ -284,10 +83,7 @@ MODE_BUTTON = ('<details class="theme-switch"><summary aria-label="Theme" title=
                f'<button type="button" data-theme-choice="system" aria-pressed="true" aria-label="System theme">{_ICON}<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>System</span></button>'
                f'<button type="button" data-theme-choice="light" aria-pressed="false" aria-label="Light theme">{_ICON}<circle cx="12" cy="12" r="4"/><path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4"/></svg><span>Light</span></button>'
                f'<button type="button" data-theme-choice="dark" aria-pressed="false" aria-label="Dark theme">{_ICON}<path d="M20 14.5A8 8 0 0 1 9.5 4 8 8 0 1 0 20 14.5z"/></svg><span>Dark</span></button></div></details>'
-               "<script>(()=>{const r=document.documentElement,d=document.querySelector('.theme-switch'),bs=d.querySelectorAll('[data-theme-choice]'),icons=d.querySelectorAll('[data-theme-icon]');"
-               "const set=m=>{m==='system'?r.removeAttribute('data-theme'):r.dataset.theme=m;bs.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.themeChoice===m)));icons.forEach(i=>i.hidden=i.dataset.themeIcon!==m)};"
-               "let m='system';try{m=localStorage.getItem('sigma-theme')}catch(e){}set(m==='light'||m==='dark'?m:'system');"
-               "bs.forEach(b=>b.addEventListener('click',()=>{const m=b.dataset.themeChoice;set(m);try{m==='system'?localStorage.removeItem('sigma-theme'):localStorage.setItem('sigma-theme',m)}catch(e){}d.removeAttribute('open')}))})()</script>")
+               + script("theme-switch.js"))
 
 
 # Display names and routes of the sections. /tickers/ is the ticker board; /tags/ lists every ticker, person and company.
@@ -538,16 +334,7 @@ def themes_brief(r: dict) -> str:
             f'{lede}<ul class="issues">{items}</ul><p class="more"><a href="/themes/">All themes &rarr;</a></p>')
 
 
-LENS_JS = """<script>(()=>{const K='sigma-lens',bs=[...document.querySelectorAll('.lensbar button')],ok=new Set(bs.map(b=>b.dataset.lens));
-function get(){let l=new URLSearchParams(location.search).get('lens');if(l===null)try{l=localStorage.getItem(K)}catch(e){}return ok.has(l)?l:ok.has('')?'':bs[0].dataset.lens}
-function paint(l){const r=document.documentElement;l?r.dataset.lens=l:delete r.dataset.lens;bs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.lens===l));
-document.querySelectorAll('.lf').forEach(x=>x.classList.toggle('lens-off',!!l&&!(' '+x.dataset.l+' ').includes(' '+l+' ')));
-document.querySelectorAll('[data-sec]').forEach(x=>x.classList.toggle('lens-off',!x.querySelector('.lf:not(.lens-off)')));
-document.dispatchEvent(new CustomEvent('sigma-lens',{detail:l}))}
-window.sigmaLens={get,set(l){try{l?localStorage.setItem(K,l):localStorage.removeItem(K)}catch(e){}
-const u=new URL(location);if(u.searchParams.has('lens')){l?u.searchParams.set('lens',l):u.searchParams.delete('lens');history.replaceState(null,'',u)}paint(l)}};
-bs.forEach(b=>b.addEventListener('click',()=>sigmaLens.set(b.dataset.lens)));
-document.readyState==='loading'?document.addEventListener('DOMContentLoaded',()=>paint(get())):paint(get())})()</script>"""
+LENS_JS = script("lens.js")
 
 
 def lens_bar(ent: ents.Entities, everything: bool = True) -> str:
@@ -583,13 +370,7 @@ def social_switch(cur: str, has_x: bool = True) -> str:
 SORTS = (("rating", "Rating"), ("newest", "Newest"))
 # One list can be read two ways. The server writes it in its default order, so a page works without a script; the reader's other pick
 # reorders it here. Every row carries data-s (rating) and data-d (date); a tie keeps the row's place in the default order (data-i).
-SORT_JS = """<script>(()=>{const g=document.querySelector('.sort'),ol=g&&document.getElementById(g.dataset.list);if(!ol)return;
-const K='sigma-sort-'+(g.dataset.key||g.dataset.list),bs=[...g.querySelectorAll('button')],rows=[...ol.children];rows.forEach((r,i)=>r.dataset.i=i);
-function paint(s,save){bs.forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===s));
-rows.slice().sort((a,b)=>(s==='rating'?b.dataset.s-a.dataset.s:(a.dataset.published||a.dataset.d)<(b.dataset.published||b.dataset.d)?1:(a.dataset.published||a.dataset.d)>(b.dataset.published||b.dataset.d)?-1:0)||a.dataset.i-b.dataset.i).forEach(r=>ol.append(r));
-if(save)try{localStorage.setItem(K,s)}catch(e){}}
-g._paint=paint;bs.forEach(b=>b.addEventListener('click',()=>paint(b.dataset.s,1)));let s=g.dataset.default;try{const v=localStorage.getItem(K);if(v==='rating'||v==='newest')s=v}catch(e){}
-g.hidden=false;paint(s)})()</script>"""
+SORT_JS = script("sort.js")
 
 
 def sort_bar(list_id: str, default: str, key: str = "") -> str:
@@ -602,41 +383,14 @@ def sort_bar(list_id: str, default: str, key: str = "") -> str:
 
 
 WINDOWS = (("7", "Week"), ("30", "Month"), ("90", "3 months"), ("0", "All"))
-TOP_JS = """<script>(()=>{const rows=[...document.querySelectorAll('#top>li')],none=document.getElementById('top-none'),bs=[...document.querySelectorAll('.windows button')];
-bs.forEach(button=>button.dataset.label=button.textContent);
-function cutoff(days){if(!+days)return '';const parts=Object.fromEntries(new Intl.DateTimeFormat('en',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));
-return new Date(Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T00:00:00Z')-(days-1)*864e5).toISOString().slice(0,10)}
-let cur='7';function show(days,save){cur=days;const cut=cutoff(days),lens=window.sigmaLens?sigmaLens.get():'';let count=0;
-const matches=row=>!lens||(' '+row.dataset.l+' ').includes(' '+lens+' ');
-rows.forEach(row=>{const on=(row.dataset.w||row.dataset.d)>=cut&&matches(row);row.hidden=!on;count+=on});none.hidden=count>0;
-bs.forEach(button=>{const start=cutoff(button.dataset.w),total=rows.filter(row=>(row.dataset.w||row.dataset.d)>=start&&matches(row)).length;
-button.textContent=button.dataset.label+' ('+total+')';button.setAttribute('aria-pressed',String(button.dataset.w===days))});
-if(save)try{localStorage.setItem('sigma-window-2',days)}catch(e){}}
-bs.forEach(button=>button.addEventListener('click',()=>show(button.dataset.w,1)));let days='7';try{days=localStorage.getItem('sigma-window-2')||days}catch(e){}
-document.addEventListener('sigma-lens',()=>show(cur));show(days);
-const hash=location.hash.match(/^#d-(\\d{4}-\\d{2}-\\d{2})$/);if(hash){const target=hash[1];show(target>=cutoff('7')?'7':target>=cutoff('30')?'30':target>=cutoff('90')?'90':'0');
-const sort=document.querySelector('.sort');sort&&sort._paint&&sort._paint('newest');
-const hit=[...document.querySelectorAll('#top>li')].find(row=>!row.hidden&&row.dataset.d<=target);if(hit){hit.classList.add('hit');hit.scrollIntoView()}}})()</script>"""
+TOP_JS = script("top.js")
 
 
-# The newest day's rows (at most EPC_AHEAD) are fetched one at a time when the browser is idle, any other row when a
+# The newest day's rows (at most eight) are fetched one at a time when the browser is idle, any other row when a
 # pointer, finger or the keyboard reaches it, so opening one is usually instant; if it is not in yet a loading line shows. Without a script the
 # title stays a link to the episode's page; the script turns it into a disclosure button (aria-expanded) and the whole card toggles on a click
 # that is not on a link or a control. A failed fragment says so, links the page, and is tried again on the next open, not on every hover.
-EPC_AHEAD = 8
-EPC_JS = """<script>(()=>{const top=document.getElementById('top');const rows=top&&[...top.querySelectorAll('li.fold')];if(!rows||!rows.length)return;const cache={},bad={};
-const get=(r,retry)=>{const u=r.querySelector('.epb').dataset.src;if(!u)return Promise.resolve('');if(retry)delete bad[u];return cache[u]||(cache[u]=fetch(u,{credentials:'same-origin'}).then(x=>{if(!x.ok)throw 0;return x.text()}).catch(e=>{delete cache[u];bad[u]=1;throw e}))};
-const load=r=>{const b=r.querySelector('.epb'),st=r.querySelector('.eps');if(r.dataset.done||!b.dataset.src)return;st.className='meta eps busy';st.textContent='Loading summaries\u2026';
-get(r,1).then(h=>{if(r.dataset.done)return;r.dataset.done='1';st.remove();b.insertAdjacentHTML('beforeend',h)}).catch(()=>{if(b.hidden)return;st.className='meta eps';st.textContent='Could not load the summaries. ';const a=document.createElement('a');a.href=b.dataset.page;a.textContent='Open the episode page';st.append(a,'.')})};
-const flip=r=>{const t=r.querySelector('.epc-t'),b=r.querySelector('.epb'),o=t.getAttribute('aria-expanded')!=='true';t.setAttribute('aria-expanded',o);b.hidden=!o;if(o)load(r);else{const st=r.querySelector('.eps');if(st&&!r.dataset.done){st.textContent='';st.className='meta eps'}}};
-top.classList.add('js');
-top.addEventListener('click',ev=>{const r=ev.target.closest&&ev.target.closest('li.fold');if(!r||!r.querySelector('.epc-t'))return;const t=ev.target;
-if(t.closest('.epb,.eps')||t.closest('a,input,select,textarea,[tabindex]')||(String(getSelection())&&!t.closest('.epc-t')))return;flip(r)});
-const near=ev=>{const r=ev.target.closest&&ev.target.closest('li.fold'),b=r&&r.querySelector('.epb');if(b&&b.dataset.src&&b.hidden&&!bad[b.dataset.src])get(r).catch(()=>{})};
-['pointerover','pointerdown','focusin'].forEach(n=>top.addEventListener(n,near));
-const q=rows.filter(r=>r.hasAttribute('data-new')).slice(0,%d);const idle=window.requestIdleCallback||(f=>setTimeout(f,300));
-const next=()=>{const r=q.shift();if(r)get(r).catch(()=>{}).then(()=>idle(next,{timeout:3000}))};idle(next,{timeout:3000});
-})()</script>""" % EPC_AHEAD
+EPC_JS = script("episode-fold.js")
 
 
 def rating_hint(n) -> str:
@@ -887,35 +641,8 @@ def themes_page(runs: list[dict]) -> str:
 
 # ---------------------------------------------------------------- ticker board (the Tickers page)
 
-BOARD_CSS = """
-.board-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:var(--space-3);margin:var(--space-6) 0 var(--space-3)}
-.board-head h2{margin:0;flex:1}
-.board-cols,.board summary{display:grid;grid-template-columns:4.4rem minmax(0,1fr) 10rem 5rem 4rem;gap:var(--space-3);align-items:center;padding:var(--space-3) 0 var(--space-3) 18px}
-.board-cols{font:500 var(--text-caption) var(--font-mono);color:var(--text-muted)}
-.board{list-style:none;margin:0;padding:0}
-.board>li{border-top:var(--line-1) solid var(--border)}
-.board summary{position:relative;cursor:pointer;list-style:none}
-.board summary::-webkit-details-marker{display:none}
-.board summary::before{content:"";position:absolute;left:2px;top:1.3em;width:6px;height:6px;border:solid var(--text-muted);border-width:0 var(--line-1) var(--line-1) 0;transform:rotate(-45deg)}
-.board details[open]>summary::before{transform:rotate(45deg)}
-.board summary:hover .bt{color:var(--accent)}
-.board summary:focus-visible{outline:var(--line-2) solid var(--accent);outline-offset:-2px}
-.bt{font:600 var(--text-row) var(--font-mono)}.bt a{text-decoration:none}
-.bn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font:400 var(--text-detail) var(--font-sans);color:var(--text-muted)}
-.bs,.st{font:500 var(--text-detail) var(--font-mono)}
-.bs.pos,.st.pos{color:var(--positive)}.bs.neg,.st.neg{color:var(--negative)}.bs.mix{color:var(--warning)}.bs.neu,.st.zero{color:var(--text-muted)}
-.bmeta{display:contents}.bm,.bl{font:400 var(--text-detail) var(--font-mono);color:var(--text-muted)}
-.sent-votes{margin:0 0 var(--space-3) 18px;color:var(--text-muted);font:400 var(--text-detail) var(--font-mono)}
-.bi{list-style:none;margin:0;padding:0 0 var(--space-3) 18px}
-.bi li{padding:var(--space-2) 0 var(--space-2) var(--space-3);border-left:var(--line-1) solid var(--border)}
-.bi p{margin:2px 0 0;font-size:var(--text-row)}
-@media(max-width:600px){.board-cols{display:none}.board summary{grid-template-columns:4.8rem minmax(0,1fr);grid-template-areas:"t s" "n n" "m m";gap:2px var(--space-3)}.board .bt{grid-area:t}.board .bn{grid-area:n}.board .bs{grid-area:s}.board .bmeta{display:flex;grid-area:m;gap:var(--space-4)}.board .bi{padding-left:0}}
-"""
 
-BOARD_JS = """<script>(()=>{const list=document.getElementById('board'),buttons=[...document.querySelectorAll('[data-o]')];if(!list)return;
-const rows=[...list.children];buttons.forEach(button=>button.addEventListener('click',()=>{const order=button.dataset.o;
-rows.slice().sort((a,b)=>(order==='bull'?+b.dataset.net-a.dataset.net:order==='bear'?+a.dataset.net-b.dataset.net:+b.dataset.voices-a.dataset.voices)).forEach(row=>list.append(row));
-buttons.forEach(other=>other.setAttribute('aria-pressed',String(other===button)))}))})()</script>"""
+BOARD_JS = script("board.js")
 
 
 def short_date(iso: str) -> str:
@@ -1214,11 +941,7 @@ def tag_links(name: str, ent: ents.Entities) -> str:
     return " · ".join(f'<a href="/shows/?topic={esc(t)}#{esc(t)}">{esc(ent.topic_names[t])}</a>' for t in show_topics(ent, name))
 
 
-SHOWS_JS = """<script>(()=>{const bs=[...document.querySelectorAll('.topics button')],secs=[...document.querySelectorAll('[data-sec]')],
-on=new Set((new URLSearchParams(location.search).get('topic')||'').split(',').filter(Boolean));
-function paint(){bs.forEach(b=>b.setAttribute('aria-pressed',on.has(b.dataset.t)));secs.forEach(s=>s.classList.toggle('topic-off',on.size>0&&!on.has(s.dataset.t)));
-const u=new URL(location);on.size?u.searchParams.set('topic',[...on].join(',')):u.searchParams.delete('topic');history.replaceState(null,'',u)}
-bs.forEach(b=>b.addEventListener('click',()=>{on.has(b.dataset.t)?on.delete(b.dataset.t):on.add(b.dataset.t);paint()}));paint()})()</script>"""
+SHOWS_JS = script("shows.js")
 
 
 def shows_index(shows: dict, ent: ents.Entities) -> str:
@@ -1388,33 +1111,7 @@ def find_index(reg: dict, ent: ents.Entities, cos: dict) -> dict:
             "companies": {k: cos[k]["name"] for k in sorted(used) if k in cos}, "people": people, "eps": eps}
 
 
-FIND_JS = """<script>(async()=>{const $=id=>document.getElementById(id),P=new URLSearchParams(location.search),L=()=>window.sigmaLens?sigmaLens.get():'';
-let D;try{D=await(await fetch('/find-index.json')).json()}catch(e){$('f-count').textContent='The index did not load. Try again later.';return}
-const E=D.eps;E.forEach(e=>{e.h=[e.t,e.s,...e.p.map(p=>D.people[p]||''),...e.c.map(c=>D.companies[c]||''),e.x].join(' ').toLowerCase()});
-const MO=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const byName=m=>Object.entries(m).sort((a,b)=>a[1].localeCompare(b[1]));
-function fill(id,pairs){const s=$(id);pairs.forEach(([v,n])=>{const o=document.createElement('option');o.value=v;o.textContent=n;s.append(o)})}
-fill('f-topic',Object.entries(D.topics));fill('f-company',byName(D.companies));fill('f-person',byName(D.people));
-fill('f-show',[...new Set(E.map(e=>e.s).filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(s=>[s,s]));
-const F={q:'f-q',topic:'f-topic',company:'f-company',person:'f-person',show:'f-show',days:'f-days',min:'f-min',picks:'f-picks'};
-for(const[k,id]of Object.entries(F))if(P.has(k))$(id).value=P.get(k);
-const STEP=50;let hits=[],n=0;
-function row(e){const li=document.createElement('li'),d=document.createElement('div'),h=document.createElement('h3'),a=document.createElement('a'),m=document.createElement('div');
-li.className='entry';a.href=e.i;a.textContent=e.t;h.append(a);m.className='meta';
-e.l.forEach(l=>{const k=document.createElement('span');k.className='mark '+l;k.textContent=(D.lenses[l]||{}).mark||l;const L=D.lenses[l]||{},t=(L.name||l)+': '+(L.about||'');k.dataset.tip=t;k.setAttribute('aria-label',t);k.setAttribute('role','img');k.tabIndex=0;m.append(k)});
-if(e.user_pick){const b=document.createElement('a');b.className='chip';b.href='/find/?picks=1';b.textContent=D.picks_label;m.append(b,' ')}
-m.append([e.s,e.d&&(MO[+e.d.slice(5,7)-1]+' '+(+e.d.slice(8))+', '+e.d.slice(0,4))].filter(Boolean).join(' \u00b7 '));
-if(e.r){const b=document.createElement('span');b.className='meter';b.style.setProperty('--n',e.r);b.setAttribute('role','img');const h='Rated '+e.r+' out of 10.';b.dataset.tip=h;b.tabIndex=0;b.setAttribute('aria-label',h);m.prepend(b)}
-d.append(h,m);
-if(e.c.length){const w=document.createElement('div');w.className='meta';e.c.slice(0,6).forEach(c=>{const x=document.createElement('a');x.className='chip';x.href='/companies/'+encodeURIComponent(c);x.textContent=D.companies[c]||c;w.append(x,' ')});d.append(w)}
-li.append(d);return li}
-function more(){const out=$('f-out');hits.slice(n,n+STEP).forEach(e=>out.append(row(e)));n=Math.min(n+STEP,hits.length);$('f-more').hidden=n>=hits.length}
-function run(){const v=k=>$(F[k]).value,q=v('q').trim().toLowerCase().split(/\\s+/).filter(Boolean),l=L(),
-cut=+v('days')?new Date(Date.now()-v('days')*864e5).toISOString().slice(0,10):'',min=+v('min');
-hits=E.filter(e=>(!v('topic')||e.o.includes(v('topic')))&&(!v('company')||e.c.includes(v('company')))&&(!v('person')||e.p.includes(v('person')))&&
-(!v('picks')||e.user_pick)&&(!v('show')||e.s===v('show'))&&(!l||e.l.includes(l))&&e.d>=cut&&(e.r||0)>=min&&q.every(w=>e.h.includes(w)));
-n=0;$('f-out').textContent='';more();$('f-count').textContent=hits.length+(hits.length===1?' episode':' episodes');
-const u=new URL(location);u.search='';for(const k of Object.keys(F)){const x=v(k);if(x&&x!=='0')u.searchParams.set(k,x)}if(l)u.searchParams.set('lens',l);history.replaceState(null,'',u)}
-Object.values(F).forEach(id=>$(id).addEventListener('input',run));$('f-more').addEventListener('click',more);document.addEventListener('sigma-lens',run);run()})()</script>"""
+FIND_JS = script("find.js")
 
 NOTICE_PATH = "/notice/"
 NOTICE = [  # the site's legal notice, one paragraph each; linked from every footer
@@ -1476,36 +1173,7 @@ def speakers_html(e: dict, people: dict | None) -> str:
     return f'<p class="meta">Speakers: {"; ".join(rows)}</p>' if rows else ""
 
 
-COPY_EPISODE = """<script>(()=>{
-const b=document.getElementById('copy-llm'),status=document.getElementById('copy-status');
-if(!b||!status)return;b.hidden=false;
-b.addEventListener('click',async()=>{
- const d=b.dataset,lines=['# '+d.title,'Episode ID: '+d.id];
- if(d.transcript)lines.push('Transcript: '+d.transcript);
- else lines.push("Transcript lookup: sigma transcript '"+d.id.replace(/'/g, `'"'"'`)+"' --json");
- if(d.show)lines.push('Show: '+d.show);
- if(d.date)lines.push('Published: '+d.date);
- if(d.source)lines.push('Source: '+d.source);
- if(d.youtube&&d.youtube!==d.source)lines.push('YouTube: '+d.youtube);
- if(d.page)lines.push('Sigma page: '+d.page);
- const context=document.querySelector('[data-episode-context]');
- if(context)lines.push('',context.innerText.trim());
- const take=document.querySelector('[data-episode-take]');
- if(take)lines.push('',take.innerText.trim());
- const sections=document.querySelectorAll('.key-insights,.dense-summary');
- if(sections.length)sections.forEach(s=>lines.push('',s.innerText.trim()));
- else {const claims=document.querySelector('main .claims');if(claims&&claims.innerText.trim())lines.push('','Claims',claims.innerText.trim())}
- const references=document.querySelector('.episode-references');
- if(references){
-  lines.push('','## References');
-  references.querySelectorAll('li').forEach(item=>{
-   lines.push('',item.innerText.trim());
-   item.querySelectorAll('a').forEach(link=>lines.push(link.textContent.trim()+': '+link.href));
-  });
- }
- try{if(!navigator.clipboard||!navigator.clipboard.writeText)throw new Error();await navigator.clipboard.writeText(lines.join('\\n').trim()+'\\n');status.textContent='Copied.'}
- catch(e){status.textContent='Copy failed. Select and copy the text on this page.'}
-})})();</script>"""
+COPY_EPISODE = script("copy-episode.js")
 
 
 def episode_copy_control(e: dict) -> str:
@@ -2003,13 +1671,7 @@ def post_entry(p: dict, n: int) -> str:
 
 # Every X post is X's own embed (platform.twitter.com/widgets.js, do-not-track), loaded as it scrolls near the viewport: X shows the
 # text, and a reader's browser contacts X only for posts it is about to show. The published edition carries no post text.
-EMBED_JS = """<script>(()=>{const dark=()=>{const t=document.documentElement.dataset.theme;return t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme:dark)').matches)};
-let widgets;function load(){return widgets||(widgets=new Promise((ok,no)=>{if(window.twttr&&window.twttr.widgets)return ok();const s=document.createElement('script');
-s.src='https://platform.twitter.com/widgets.js';s.async=true;s.onload=ok;s.onerror=no;document.head.append(s)}))}
-const io=new IntersectionObserver(es=>es.forEach(e=>{if(!e.isIntersecting)return;io.unobserve(e.target);const box=e.target,q=document.createElement('blockquote'),a=document.createElement('a');
-q.className='twitter-tweet';q.dataset.dnt='true';q.dataset.theme=dark()?'dark':'light';a.href=box.dataset.href;a.className='open';a.textContent='Open on X';q.append(a);
-load().then(()=>{box.textContent='';box.append(q);window.twttr.widgets.load(box)}).catch(()=>{})}),{rootMargin:'700px 0px'});
-document.querySelectorAll('.embed').forEach(b=>io.observe(b))})()</script>"""
+EMBED_JS = script("embed.js")
 
 
 X_TABS = (("/x/", "Today", "today"), ("/x/week/", "This week", "week"), ("/x/archive/", "Archive", "archive"))
@@ -2095,15 +1757,7 @@ def blurb_html(ed: dict, ent: ents.Entities, base: str = "", h: int = 2, embeds:
 
 # A theme's check folds it to its title and scrolls to the next unread one; the pick is kept per browser. A cite opens the
 # folded posts it points into.
-THEME_JS = """<script>(()=>{const P='sigma-read:',get=k=>{try{return localStorage.getItem(P+k)==='1'}catch(e){return false}},
-put=(k,v)=>{try{v?localStorage.setItem(P+k,'1'):localStorage.removeItem(P+k)}catch(e){}};
-const mark=(t,v)=>{t.classList.toggle('read',v);t.querySelector('.done').setAttribute('aria-pressed',v)};
-document.querySelectorAll('.theme[data-key]').forEach(t=>{mark(t,get(t.dataset.key));t.querySelector('.done').addEventListener('click',()=>{
-const v=!t.classList.contains('read');mark(t,v);put(t.dataset.key,v);if(!v)return;
-const all=[...document.querySelectorAll('.theme[data-key]')].filter(x=>x.offsetParent),n=all.slice(all.indexOf(t)+1).find(x=>!x.classList.contains('read'));
-(n||t).scrollIntoView({behavior:'smooth',block:'start'})})});
-const open=h=>{const e=h&&document.getElementById(h.slice(1));const d=e&&e.closest('details');if(d)d.open=true};
-document.addEventListener('click',e=>{const a=e.target.closest('a.cite');if(a)open(a.hash)});open(location.hash)})()</script>"""
+THEME_JS = script("themes.js")
 
 
 def edition_meta(ed: dict) -> str:
@@ -2410,7 +2064,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         write(out / file_of(md_of(path)), md_s)
         sm.extend([(path, last or newest), (md_of(path), last or newest)])
 
-    write(out / "style.css", TOKENS.read_text(encoding="utf-8") + CSS.replace("__MARK__", "/logo.svg") + BOARD_CSS + article.CSS + (signals_site.CSS if signals else ""))
+    write(out / "style.css", TOKENS.read_text(encoding="utf-8") + STYLE.read_text(encoding="utf-8") + article.CSS + (signals_site.CSS if signals else ""))
     if ASSETS.is_dir():
         for f in ASSETS.iterdir():
             shutil.copy(f, out / f.name)
