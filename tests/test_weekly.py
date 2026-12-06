@@ -195,12 +195,12 @@ def test_an_episode_is_scored_once_and_a_blind_re_score_never_replaces_it(week, 
     edit(first / "manifest.json", lambda m: m["episodes"].append(row))
     main(["rank-prep", str(first)])
     read_batches(first)
+    assert (d := status(first))["stage"] == "readers" and "rank-influencer.md" in d["next"]["summary"]
     for f in [*first.glob("rank/batch-*-out.json"), *first.glob("rank/batch-*-in.json")]:  # the first run read only b (8) and d (6)
         edit(f, lambda rows: rows.__setitem__(slice(None), [r for r in rows if r["episode_id"] in ("rss:b", "rss:d")]))
     assert not any("rss:k" in f.read_text() for f in first.glob("rank/batch-*-in.json"))
     influencer_in = first / "rank" / "influencer-1-in.json"
     assert [e["episode_id"] for e in json.loads(influencer_in.read_text())] == ["rss:k"]
-    assert (d := status(first))["stage"] == "readers" and "rank-influencer.md" in d["next"]["summary"]
     kay = {"ticker": ["NVDA"], "claim": "Would trim the chip maker on a close under the fifty day line", "speaker": "Kay Host",
            "timestamp": 300, "novelty": 1, "verifiable": 3}
     influencer_row = {"episode_id": "rss:k", "title": "Episode k", "url": url("k"), "source": "Show K", "tier": 2, "published": "2026-10-18",

@@ -95,6 +95,16 @@ def scorable(run_dir: Path, e: dict) -> bool:
         and (run_dir / e["file"]).is_file()
 
 
+def unprepped(run_dir: Path, manifest: dict) -> list[dict]:
+    """Scorable episodes that no reader batch and no stored score covers: they were transcribed after `prep` ran, so
+    nothing scores them until prep runs again."""
+    covered: set[str] = set()
+    for f in [*(run_dir / RANK_DIR).glob("*-in.json"), run_dir / RANK_DIR / "stored.json", run_dir / RANK_DIR / "influencer-stored.json"]:
+        if f.exists() and f.name != "eval-in.json":
+            covered |= {r["episode_id"] for r in json.loads(f.read_text())}
+    return [e for e in manifest["episodes"] if scorable(run_dir, e) and e["episode_id"] not in covered]
+
+
 def _item(run_dir: Path, out: Path, e: dict) -> dict:
     (out / "cond" / e["file"]).write_text(condense((run_dir / e["file"]).read_text()))
     return {"episode_id": e["episode_id"], "file": f"{RANK_DIR}/cond/{e['file']}", "title": e["title"],

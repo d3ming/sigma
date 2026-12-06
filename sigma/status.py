@@ -261,11 +261,22 @@ def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
     rank = run / "rank"
     ins = sorted(rank.glob("batch-*-in.json")) if rank.is_dir() else []
     iins = sorted(rank.glob("influencer-*-in.json")) if rank.is_dir() else []  # influencer episodes: prompts/rank-influencer.md
+    prep_cmd = f"sigma rank-prep {arg}" + (" --rescore" if rescore else f" --eval {eval_n}" if eval_n else "")
     if not ins and not iins and not (rank / "stored.json").exists():
         return finish("rank_prep", "command",
                       "Prepare fresh reader batches for the owner picks." if rescore else
                       "Condense the transcripts the library has not scored and split them into reader batches.",
-                      f"sigma rank-prep {arg}" + (" --rescore" if rescore else f" --eval {eval_n}" if eval_n else ""))
+                      prep_cmd)
+    from .rank import unprepped
+
+    if late := unprepped(run, _json(run / "manifest.json") or {"episodes": []}):
+        st["rank_prep"] = "pending"
+        shown = ", ".join(e["episode_id"] for e in late[:5]) + (f" and {len(late) - 5} more" if len(late) > 5 else "")
+        out["blockers"].append(f"{len(late)} transcribed episode(s) are in no reader batch and have no stored score ({shown}): "
+                               "rank-prep has to run again to cover them")
+        return finish("rank_prep", "command", f"Score the {len(late)} transcribed episode(s) that rank-prep has not covered: "
+                      "prepare reader batches for them, then give each batch to a reader.",
+                      prep_cmd)
     st["rank_prep"] = "done"
     outs = {p.name.replace("-out.json", "") for p in rank.glob("*-out.json")}
     todo = [p for p in ins + iins + ([rank / "eval-in.json"] if (rank / "eval-in.json").exists() else [])

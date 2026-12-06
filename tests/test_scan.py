@@ -142,6 +142,29 @@ def test_status_keeps_deliberately_skipped_news_out_of_pending_work(tmp_path, mo
     assert d["stages"]["transcribe"] == "done" and d["stage"] == "rank_prep"
 
 
+def test_status_is_not_done_while_a_transcribed_episode_has_no_score(tmp_path, monkeypatch):
+    """Failure seen: status said done for a scan with 34 transcribed episodes in no rank batch and no stored score."""
+    from tests.helpers import LONG, ep, make_run
+
+    sandbox(tmp_path, monkeypatch)
+    monkeypatch.setattr(fetch_mod, "is_news", lambda e: e.get("news", False))
+    run = make_run(tmp_path / "runs" / RUN, [ep("rss:a", "Founder chat", "a16z"), ep("rss:b", "Deep dive", "no-priors")], LONG)
+    news = {"episode_id": "rss:n", "has_transcript": False, "news": True, "audio_url": "https://cdn.example/n.mp3",
+            "transcribe_skip": "news or market-recap show; not whispered (--news)"}
+    m = json.loads((run / "manifest.json").read_text())
+    (run / "manifest.json").write_text(json.dumps({**m, "kind": "scan", "episodes": [*m["episodes"], news],
+                                                   "timing": {"transcribe": {"end": "2026-10-23T11:00:00+00:00"}}}))
+    (run / "rank").mkdir()
+    score = lambda i: {"episode_id": i, "title": i, "url": "u", "source": "s", "tier": 1, "published": "2026-10-22", "score": 5,
+                       "reason": "r", "claims": [], "scored_in": "earlier"}
+    (run / "rank" / "stored.json").write_text(json.dumps([score("rss:a")]))
+    d = status(run)
+    assert d["stage"] == "rank_prep" and d["next"]["command"] == f"sigma rank-prep {run}" and "rss:b" in d["blockers"][0]
+    assert "rss:n" not in d["blockers"][0]
+    (run / "rank" / "stored.json").write_text(json.dumps([score("rss:a"), score("rss:b")]))
+    assert status(run)["stage"] == "rank_merge"
+
+
 def test_a_window_spans_whole_pacific_days_across_the_daylight_saving_change():
     """outside-value: 2026-11-01 00:00 PDT is 07:00 UTC; daylight saving ends that day, so 2026-11-03 00:00 PST is 08:00 UTC."""
     now = datetime(2026, 12, 5, 20, tzinfo=timezone.utc)
