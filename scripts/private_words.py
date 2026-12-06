@@ -14,7 +14,7 @@ against accidents, not a secret.
   scripts/private_words.py --add           read words from stdin, one per line, and add their hashes to the list
 
 Beyond the list, every mode flags email addresses, formatted phone numbers and compact phone numbers labeled as
-phone, tel, mobile or call. Unlabeled digit strings can also be financial figures; list known private numbers explicitly. Allowed: addresses at reserved example domains
+phone, tel, mobile or call (the detection lives in sigma/private_words.py, which transcript hosting also uses). Unlabeled digit strings can also be financial figures; list known private numbers explicitly. Allowed: addresses at reserved example domains
 (example.com, .org, .net, .invalid, .test, .example, localhost), any noreply@ or no-reply@ address (the agent co-author
 trailers), any @users.noreply.github.com address, git@github.com, and the fictional 555-01xx phone numbers. A hit prints file:line and the kind, never the value.
 
@@ -24,123 +24,17 @@ the committed list on one machine. A hit prints file:line and never the word.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import os
 import re
 import subprocess
 import sys
 from pathlib import Path
-from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
-LIST = ROOT / ".private-words.sha256"
-LOCAL = ROOT / ".private-words"
-MAX_WORDS = 4  # the longest phrase the list can hold
-TOKEN = re.compile(r"[a-z0-9_]+")
-EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
-PHONE = re.compile(r"(?<![\w.:/-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])|(?<![\w.])\+\d{10,14}(?!\d)")
-COMPACT_PHONE = re.compile(r"(?i)(?<!\w)(?:(?:phone|mobile|telephone|tel)(?:[_ -]?number)?|call(?:\s+me)?(?:\s+at)?)\s*[\"']?\s*[:=]?\s*[\"']?(?:1)?[2-9]\d{9}(?!\d)")
-FICTIONAL_PHONE = re.compile(r"555[ .-]?01\d\d")
-SAFE_DOMAIN = re.compile(r"(?:(?:[a-z0-9-]+\.)*example\.(?:com|org|net)|(?:[a-z0-9-]+\.)*(?:invalid|test|example|localhost)|users\.noreply\.github\.com)$", re.I)
-SAFE_ADDRESS = {"git@github.com"}
-NO_REPLY = re.compile(r"no-?reply", re.I)
+sys.path.insert(0, str(ROOT))
+from sigma.private_words import LIST_NAME, digest, hits_in_line, load, normalize, public_origin_pattern, scan_text
 
-
-def normalize(phrase: str) -> str:
-    return " ".join(TOKEN.findall(phrase.lower()))
-
-
-def digest(salt: str, phrase: str) -> str:
-    return digest_normalized(salt, normalize(phrase))
-
-
-def digest_normalized(salt: str, phrase: str) -> str:
-    return hashlib.sha256(f"{salt}:{phrase}".encode()).hexdigest()
-
-
-def load(path: Path = LIST, local: Path | None = LOCAL) -> tuple[str, set[str]]:
-    """The salt and the set of hashes. Raises SystemExit if the committed list is missing or empty."""
-    if not path.is_file():
-        sys.exit(f"{path.name} is missing: the private-word guard fails closed. Restore it from the repository.")
-    salt, hashes = "", set()
-    for raw in path.read_text().splitlines():
-        line = raw.strip()
-        if line.startswith("salt "):
-            salt = line.split(None, 1)[1]
-        elif re.fullmatch(r"[0-9a-f]{64}", line):
-            hashes.add(line)
-    if not salt or not hashes:
-        sys.exit(f"{path.name} has no salt or no hashes: the private-word guard fails closed.")
-    if local is not None and local.is_file():
-        for line in local.read_text().splitlines():
-            if normalize(line):
-                hashes.add(digest(salt, line))
-    return salt, hashes
-
-
-def hits_in_line(line: str, salt: str, hashes: set[str]) -> bool:
-    return bool(hit_lines(line, salt, hashes))
-
-
-def hit_lines(text: str, salt: str, hashes: set[str]) -> set[int]:
-    tokens = [(token, no) for no, line in enumerate(text.splitlines(), 1) for token in TOKEN.findall(line.lower())]
-    found = set()
-    decisions = {}
-    for i in range(len(tokens)):
-        for n in range(1, MAX_WORDS + 1):
-            if i + n <= len(tokens):
-                phrase = " ".join(token for token, _ in tokens[i:i + n])
-                if phrase not in decisions:
-                    decisions[phrase] = digest_normalized(salt, phrase) in hashes
-                if decisions[phrase]:
-                    found.add(tokens[i][1])
-    return found
-
-
-def contact_kinds(line: str) -> list[str]:
-    """What kind of personal contact detail a line holds (never the value): "email address", "phone number"."""
-    kinds = []
-    for m in EMAIL.finditer(line):
-        if m.group(0).lower() not in SAFE_ADDRESS and not SAFE_DOMAIN.match(m.group(1)) and not NO_REPLY.fullmatch(m.group(0).split("@")[0]):
-            kinds.append("email address")
-            break
-    for m in PHONE.finditer(line):
-        if not FICTIONAL_PHONE.search(m.group(0)):
-            kinds.append("phone number")
-            break
-    if "phone number" not in kinds:
-        for m in COMPACT_PHONE.finditer(line):
-            if not FICTIONAL_PHONE.search(m.group(0)):
-                kinds.append("phone number")
-                break
-    return kinds
-
-
-def public_origin_pattern(value: str) -> re.Pattern[str]:
-    if value != value.strip() or any(ord(char) < 33 or char.isspace() for char in value):
-        raise ValueError("public origin contains whitespace or control characters")
-    parsed = urlsplit(value)
-    try:
-        valid_port = parsed.port is None or 1 <= parsed.port <= 65535
-    except ValueError:
-        valid_port = False
-    if (parsed.scheme.lower() not in {"http", "https"} or not parsed.netloc or not parsed.hostname or
-            parsed.username is not None or parsed.password is not None or not valid_port or parsed.netloc.endswith(":") or
-            parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
-        raise ValueError("public origin must be an HTTP(S) origin without credentials, path, query, or fragment")
-    prefix = f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
-    boundary = r"(?=[/?#\s\"'<>),;\]]|[.!?](?:\s|$)|$)"
-    return re.compile(re.escape(prefix) + boundary, re.IGNORECASE)
-
-
-def scan_text(text: str, name: str, salt: str, hashes: set[str], origin: re.Pattern[str] | None = None) -> list[str]:
-    found = []
-    private_lines = hit_lines(origin.sub("", text) if origin else text, salt, hashes)
-    for no, line in enumerate(text.splitlines(), 1):
-        if no in private_lines:
-            found.append(f"{name}:{no}")
-        found += [f"{name}:{no} ({kind})" for kind in contact_kinds(line)]
-    return found
+LIST = ROOT / LIST_NAME
 
 
 def tree_files(root: Path) -> list[tuple[str, str]]:
@@ -216,7 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         LIST.write_text("\n".join(header + [f"salt {salt}"] + sorted(hashes)) + "\n")
         print(f"{LIST.name}: {len(hashes)} hashes")
         return 0
-    salt, hashes = load()
+    salt, hashes = load(ROOT)
     found: list[str] = []
     what = "staged files"
     if a.msg:

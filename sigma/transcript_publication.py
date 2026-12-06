@@ -25,6 +25,7 @@ def withheld(root: Path) -> set[str]:
 
 
 def read(root: Path, run_name: str, eid: str) -> tuple[str, str] | None:
+    from . import private_words
     from .ranked import private_hits
     from .transcripts import STAMP, partial
 
@@ -56,5 +57,8 @@ def read(root: Path, run_name: str, eid: str) -> tuple[str, str] | None:
     body = re.split(r"(?m)^#{1,6}[ \t]+", sections[1], maxsplit=1)[0]
     transcript = "\n".join(line for line in body.splitlines() if STAMP.match(line))
     if not transcript or private_hits(transcript):
+        return None
+    if kinds := private_words.kinds(transcript, *private_words.load()):
+        print(f"[site] transcript of {eid} in {run_name} not hosted: it holds {', '.join(kinds)}")
         return None
     return hashlib.sha256(content).hexdigest(), transcript + "\n"
