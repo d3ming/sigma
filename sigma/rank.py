@@ -89,10 +89,13 @@ def _drop_unused(out: Path, prefix: str, used: int) -> None:
             (out / f"{prefix}-{k}-out.json").unlink(missing_ok=True)
 
 
-def _item(run_dir: Path, out: Path, e: dict) -> dict | None:
-    if not (run_dir / e["file"]).exists():
-        print(f"[rank-prep] skip {e['episode_id']}: {e['file']} is missing")
-        return None
+def scorable(run_dir: Path, e: dict) -> bool:
+    """A complete transcript on disk, by transcripts.partial: the only episodes read for a score or given a stored one."""
+    return bool(e.get("has_transcript")) and not e.get("fallback_text") and not transcripts.partial(e) \
+        and (run_dir / e["file"]).is_file()
+
+
+def _item(run_dir: Path, out: Path, e: dict) -> dict:
     (out / "cond" / e["file"]).write_text(condense((run_dir / e["file"]).read_text()))
     return {"episode_id": e["episode_id"], "file": f"{RANK_DIR}/cond/{e['file']}", "title": e["title"],
             "source": e["source"], "tier": e["tier"], "style": e.get("style") or "interview", "published": e["published"], "url": e["url"],
@@ -137,7 +140,7 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
     from . import library
 
     man = json.loads((run_dir / "manifest.json").read_text())
-    all_rows = [e for e in man["episodes"] if e.get("has_transcript") and not e.get("fallback_text")]
+    all_rows = [e for e in man["episodes"] if scorable(run_dir, e)]
     rows = [e for e in all_rows if not is_influencer(e)]
     irows = [e for e in all_rows if is_influencer(e)]
     out = run_dir / RANK_DIR
@@ -149,8 +152,7 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
     todo = [e for e in rows if e["episode_id"] not in stored]
     groups = _deal(todo, batches)
     for k, group in enumerate(groups, 1):
-        items = [it for e in group if (it := _item(run_dir, out, e))]
-        _write_in(out, f"batch-{k}", items)
+        _write_in(out, f"batch-{k}", [_item(run_dir, out, e) for e in group])
     _drop_unused(out, "batch", len(groups))
     istored = {} if rescore else library.stored_scores([e["episode_id"] for e in irows if not e.get("user_pick")], db,
                                                        rubric=rubric_version(INFLUENCER_RUBRIC), style="influencer")
@@ -160,14 +162,13 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
     if irows:
         (out / "influencer-stored.json").write_text(json.dumps(ireuse, indent=1, ensure_ascii=False) + "\n")
     for k, group in enumerate(igroups, 1):
-        items = [it for e in group if (it := _item(run_dir, out, e))]
-        _write_in(out, f"influencer-{k}", items)
+        _write_in(out, f"influencer-{k}", [_item(run_dir, out, e) for e in group])
     _drop_unused(out, "influencer", len(igroups))
     sample = []
     if eval_n and reuse:
         by_id = {e["episode_id"]: e for e in rows}
         picks = random.Random(run_dir.name).sample(reuse, min(eval_n, len(reuse)))
-        sample = [it for r in picks if (it := _item(run_dir, out, by_id[r["episode_id"]]))]
+        sample = [_item(run_dir, out, by_id[r["episode_id"]]) for r in picks]
         (out / "eval-in.json").write_text(json.dumps(sample, indent=1, ensure_ascii=False) + "\n")
     return {"transcribed": len(rows), "without_transcript": len(man["episodes"]) - len(all_rows), "batches": len(groups),
             "to_score": len(todo), "stored": len(reuse), "eval": len(sample),
@@ -256,7 +257,7 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
             r["transcript"] = rec
     eps = [{**{k: r[k] for k in ("episode_id", "title", "url", "source", "tier", "published", "score", "reason", "claims")},
             **{k: r[k] for k in ("scored_in", "transcript", "score_check") if r.get(k)}, "rank": i} for i, r in enumerate(ranked, 1)]
-    with_text = by_id_with_text(man)
+    with_text = [e for e in man["episodes"] if scorable(run_dir, e)]
     apart = sum(is_influencer(e) for e in with_text)
     untranscribed = len(man["episodes"]) - len(with_text)
     notes = (f"{len(man['episodes'])} episodes fetched; {len(eps)} with transcripts are ranked and {untranscribed} had no usable "
@@ -271,6 +272,3 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
     return {"week_of": week_of or min(e["published"][:10] for e in kind), "run_dir": f"runs/{run_dir.name}",
             "ranked_by": ranked_by, "rubric": rubric_version(INFLUENCER_RUBRIC if influencer else RUBRIC), "notes": notes, "episodes": eps}
 
-
-def by_id_with_text(man: dict) -> list[dict]:
-    return [e for e in man["episodes"] if e.get("has_transcript") and not e.get("fallback_text")]
