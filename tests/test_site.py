@@ -525,7 +525,8 @@ def test_a_home_row_opens_to_its_timestamped_summaries_loaded_from_a_small_fragm
 def test_every_run_the_site_builds_passes_verify_and_no_issue_address_dangles(tmp_path, monkeypatch):
     """failure-seen: release reviews found `sigma verify --run` failing on healthy sites (a weekly; a `-daily` name), and the site
     sending a daily issue's address to a home-page day with no row (2026-01-09-daily and 2026-01-12-daily here: their episodes
-    came out the day before). Stated rule (owner, 2026-10-28): a daily issue's address lands on its day on the home page."""
+    came out the day before). Stated rule (owner, 2026-10-28): a daily issue's address lands on its day on the home page.
+    failure-seen (audit 2026-12-05): ticker, person and company pages gave 857 claims an "Issue" link to such a redirect."""
     from sigma import verify
 
     pub = tmp_path / "published"
@@ -541,7 +542,7 @@ def test_every_run_the_site_builds_passes_verify_and_no_issue_address_dangles(tm
         {"episode_id": "rss:ggg", "title": "Same day", "source": "Show G", "published": "2026-01-14", "score": 7}]}))
     (day / "claims.jsonl").write_text(json.dumps({
         "episode_id": "rss:ggg", "title": "Same day", "show": "Show G", "published": "2026-01-14", "run": day.name,
-        "speaker": "Kim", "timestamp": 5, "text": "Orders doubled", "tickers": [], "url": "https://example.com/g"}) + "\n")
+        "speaker": "Kim", "timestamp": 5, "text": "Orders doubled", "tickers": ["TSM"], "url": "https://example.com/g"}) + "\n")
     creator = pub / "2026-01-14-extra"
     creator.mkdir()
     run_manifest(creator, "custom")
@@ -562,6 +563,8 @@ def test_every_run_the_site_builds_passes_verify_and_no_issue_address_dangles(tm
     for run in runs:
         main(["verify", "https://w.test/", "--run", run])  # exits on any problem
     assert 'url=/#d-2026-01-14"' in (out / "runs/2026-01-14/index.html").read_text()
+    issue_links = {m for p in out.rglob("*.html") for m in re.findall(r'<a href="/runs/([^/"]+)/">Issue</a>', p.read_text())}
+    assert "2026-01-14" not in issue_links and all("http-equiv" not in (out / "runs" / r / "index.html").read_text() for r in issue_links)
     with pytest.raises(SystemExit):
         main(["verify", "https://w.test/", "--run", "2026-01-13-weekly"])
 

@@ -336,7 +336,6 @@ TAGS_NAME, TAGS_PATH = "Tags", "/tags/"
 OLD_BOARD_PATHS = ("/board/", "/tickers/")  # the board's earlier routes: now redirects (noindex) to SENTIMENT_PATH
 NAV_PRIMARY = (("/", "Podcasts & video", "podcasts"), ("/x/", X_NAME, "social"), (SENTIMENT_PATH, SENTIMENT_NAME, "sentiment"), ("/research/", "Research", "research"))
 
-DAILY_RUNS: set[str] = set()  # names of the daily issues, set by build(): a claim never links one as an issue page (see run_redirect)
 SITE_YEAR = 0  # the year of the newest data; set by build(). A date in that year is shown without it.
 
 
@@ -556,7 +555,7 @@ def claim_li(c: dict, show_ep: bool = False) -> str:
         if ttl and c.get("_ep_path"):
             ttl = f'<a href="{esc(c["_ep_path"])}">{ttl}</a>'
         bits = " · ".join(x for x in [show_name(c), ttl, esc(when) if when else ""] if x)
-        issue = f' · <a href="/runs/{esc(quote(str(run)))}/">Issue</a>' if run and run not in DAILY_RUNS else ""  # a daily issue is a day on the home page, not a page
+        issue = f' · <a href="{esc(c["_issue_path"])}">Issue</a>' if c.get("_issue_path") else ""
         ep = f'<div class="meta">{bits}{issue}</div>'
     return f'<li><p>{esc(c.get("text"))}</p><div class="by">{who}{stamp}{tk}</div>{ep}</li>'
 
@@ -2813,8 +2812,8 @@ def research_post_pages(posts: list[dict], emit, out: Path, sitemap: list[tuple]
 
 
 def build(published: Path, out: Path, base_url: str | None = None, entities_file: Path | None = None) -> dict:
-    global BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, DAILY_RUNS, PICKS_LABEL, OPERATOR, ANALYTICS_ON
-    old = (BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, DAILY_RUNS, PICKS_LABEL, OPERATOR, ANALYTICS_ON)
+    global BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON
+    old = (BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON)
     identity = load_site_identity()
     PICKS_LABEL, OPERATOR, ANALYTICS_ON = identity.picks_label, identity.operator, identity.analytics
     BASE_URL, SITE, MAKER, X_PROFILE = (base_url or identity.base_url).rstrip("/"), identity.name, identity.maker, identity.x_profile
@@ -2822,7 +2821,7 @@ def build(published: Path, out: Path, base_url: str | None = None, entities_file
         research_posts = public_research.load()
         return _build(published, out, entities_file or ENTITIES_FILE, research_posts)
     finally:
-        BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, DAILY_RUNS, PICKS_LABEL, OPERATOR, ANALYTICS_ON = old
+        BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON = old
 
 
 def show_styles(path: Path = SOURCES_FILE) -> dict[str, str]:
@@ -2888,6 +2887,11 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         e.update(influencer=True, topics=[], edges={}, lenses=[], people=[], _marks=social_mark(), _show_path="")
     ipub = collect_tickers([{"claims": [c for c in r["claims"] if c.get("episode_id") in ireg]} for r in iruns])[0]
     allreg = {**reg, **ireg}
+    home_rows = feed_rows(reg, ireg)
+    home_days = {e["date"][:10] for e in home_rows}
+    issue_of = {r["name"]: "" if run_redirect(r, home_days) else run_path(r["name"]) for r in runs}  # a claim links its issue only where the issue has a page
+    for c in [c for r in runs for c in r["claims"] + r["influencer"]["claims"]] + [c for e in allreg.values() for c in e["claims"]]:
+        c["_issue_path"] = issue_of.get(c.get("run"), "")
     hosted = {}
     withheld = transcript_publication.withheld(published.parent)
     for aliases in (merged, social_merged):
@@ -2936,7 +2940,6 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         for x in r["episodes"] + r["claims"]:
             x["_show_path"] = (reg.get(x.get("episode_id") or x.get("id")) or {}).get("_show_path", "")
     newest = runs[0]["date"] if runs else ""
-    DAILY_RUNS = {r["name"] for r in runs if r["kind"] == "daily"}
     SITE_YEAR = int(newest[:4]) if newest[:4].isdigit() else 0
     sm: list[tuple] = []
     adays = signals_site.load(published)[0]  # Signals data adds the Signals panel to the home page and the Signals view to /x/
@@ -3000,8 +3003,6 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     write(out / file_of(md_of("/people/")), people_md(people))
     sm.append((md_of("/people/"), newest))
     index = []
-    home_rows = feed_rows(reg, ireg)
-    home_days = {e["date"][:10] for e in home_rows}
     for r in runs:
         p = run_path(r["name"])
         if to := run_redirect(r, home_days):  # the address lands on that day in the home page's Newest list; the Markdown twin and claims stay
