@@ -278,66 +278,6 @@ def scan_check_cmd(args) -> None:
              if "ids_checked" in man else ""))
 
 
-# ---------------------------------------------------------------- heartbeat
-
-HEARTBEAT_STAGES = ("scan", "edition")  # who beats: the scanner after each run (even a failed one), the editor after publishing
-HEARTBEAT_MAX_HOURS = 26                # a nightly job plus slack for an on-demand run's drift
-
-
-def heartbeat_path(stage: str) -> Path:
-    return x_dir() / "heartbeat" / f"{stage}.json"
-
-
-def heartbeat_cmd(args) -> None:
-    """`sigma x heartbeat <stage> --by NAME`: record that a stage ran, in <x dir>/heartbeat/<stage>.json (private data, one
-    file per stage so the scanner's and the editor's clones never conflict). Commit and push it with the stage's other output."""
-    p = heartbeat_path(args.stage)
-    p.parent.mkdir(parents=True, exist_ok=True)
-    rec = {"stage": args.stage, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), "by": args.by, "date": args.date}
-    p.write_text(json.dumps(rec) + "\n", encoding="utf-8")
-    print(f"[x] heartbeat {args.stage}: {p}")
-
-
-def health(now: datetime, max_hours: float = HEARTBEAT_MAX_HOURS) -> tuple[list[str], list[str]]:
-    """(status lines, problems). A stage is stale when its newest signal is older than max_hours: the scan's is the later of its
-    heartbeat and the newest manifest's window_end; the edition's is its heartbeat. It reads only the x dir, so any machine with
-    the scanner or the editor can report that it has run."""
-    lines, probs = [], []
-    for stage in HEARTBEAT_STAGES:
-        seen: list[tuple[datetime, str]] = []
-        try:
-            hb = json.loads(heartbeat_path(stage).read_text(encoding="utf-8"))
-            seen.append((_ts(hb["at"]), f"heartbeat from {hb.get('by') or 'unknown'}"))
-        except (OSError, ValueError, KeyError):
-            pass
-        if stage == "scan":
-            for m in sorted((x_dir() / "scan").glob("*/manifest.json")):
-                try:
-                    seen.append((_ts(json.loads(m.read_text(encoding="utf-8"))["window_end"]), f"scan {m.parent.name}"))
-                except (OSError, ValueError, KeyError):
-                    pass
-        if not seen:
-            lines.append(f"{stage}: no heartbeat")
-            probs.append(f"{stage}: no heartbeat yet in {x_dir()}/heartbeat/")
-            continue
-        at, what = max(seen)
-        age = (now - at).total_seconds() / 3600
-        lines.append(f"{stage}: last signal {age:.1f} h ago ({what})")
-        if age > max_hours:
-            probs.append(f"{stage}: nothing for {age:.0f} h (limit {max_hours:g} h); last was {what}")
-    return lines, probs
-
-
-def health_cmd(args) -> None:
-    lines, probs = health(datetime.now(timezone.utc), args.max_hours)
-    for ln in lines:
-        print(f"[x] {ln}")
-    for p in probs:
-        print(f"[x] stale: {p}")
-    if probs:
-        raise SystemExit(1)
-
-
 def account_handles() -> set[str]:
     """Lower-case handles in the Signals account list."""
     return {a["handle"].lower() for a in accounts()}

@@ -105,21 +105,6 @@ def test_ingest_lists_a_restated_point_once_with_the_ranking_readers_tag(tmp_pat
     assert len(rows) == 1 and "NVDA" in rows[0]["tickers"]  # three wordings in, one claim out, with the ranking reader's tags
 
 
-def test_published_claims_are_collapsed_in_place_and_only_that_file_changes(tmp_path):
-    d = tmp_path / "2026-10-28"
-    d.mkdir()
-    (d / "episodes.json").write_text("[]")
-    rows = three() + [claim("An unrelated point about hiring.", 900, title="T")]
-    (d / "claims.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
-    res = published.dedupe_claims(tmp_path)
-    assert res["2026-10-28"]["before"] == 4 and res["2026-10-28"]["after"] == 2
-    assert res["2026-10-28"]["episodes"][EP]["removed"] == 2
-    left = [json.loads(line) for line in (d / "claims.jsonl").read_text().splitlines()]
-    assert [c["text"] for c in left] == [REPORT, "An unrelated point about hiring."] and left[0]["tickers"] == ["private:Northwind"]
-    assert (d / "episodes.json").read_text() == "[]"
-    assert published.dedupe_claims(tmp_path)["2026-10-28"]["after"] == 2  # re-running changes nothing
-
-
 def test_an_episode_page_lists_a_point_once_even_when_two_runs_worded_it_differently(tmp_path):
     root = tmp_path / "published"
     for name, text in (("2026-10-27", RANKED), ("2026-10-28", REPORT)):
@@ -134,18 +119,12 @@ def test_an_episode_page_lists_a_point_once_even_when_two_runs_worded_it_differe
     assert [c["text"] for c in reg[EP]["claims"]] == [REPORT]
 
 
-def test_the_data_check_names_every_pair_that_restates_a_point_and_passes_clean_data(tmp_path):
+def test_the_data_check_names_every_pair_that_restates_a_point_and_passes_clean_data():
     """Owner, 2026-10-28: this should have been caught by a test over the data. `restated_problems` compares all pairs."""
     problems = published.restated_problems(three(), "published/2026-10-28")
     assert len(problems) == 3 and all("published/2026-10-28" in m and "@3:05" in m for m in problems)  # every pair of the three
     assert published.restated_problems(claimdedupe.dedupe(three())[0], "x") == []
     assert published.restated_problems([claim(REPORT, 185), claim(REPORT, 400), claim(REPORT, None), claim(SHORT, 185, speaker="Other")], "x") == []
-    d = tmp_path / "2026-10-28"
-    d.mkdir()
-    (d / "claims.jsonl").write_text("".join(json.dumps(r) + "\n" for r in three()))
-    assert len(published.check_claims(tmp_path)) == 3
-    published.dedupe_claims(tmp_path)
-    assert published.check_claims(tmp_path) == []
 
 
 def test_an_export_that_would_list_a_point_twice_is_refused_and_leaves_nothing_behind(tmp_path, monkeypatch):
@@ -156,7 +135,7 @@ def test_an_export_that_would_list_a_point_twice_is_refused_and_leaves_nothing_b
     (run / "report.json").write_text(json.dumps(rep))
     root = tmp_path / "published"
     published.export(run, root=root, resolver=lambda *a, **k: {})  # merged at ingest: exports fine
-    assert published.check_claims(root) == []
+    assert published.restated_problems(published._read_claims(root / run.name / "claims.jsonl"), "x") == []
     monkeypatch.setattr(library, "_merge_restated", lambda claims: claims)  # a regression in the merge
     with pytest.raises(ValueError, match="listed twice"):
         published.export(run, root=root, name="again", resolver=lambda *a, **k: {})

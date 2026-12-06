@@ -30,7 +30,7 @@ class Creator:
     name: str
     sources: list[str] = field(default_factory=list)  # ids in sources.yaml
     x: list[str] = field(default_factory=list)        # handles in x-accounts.json
-    hosts: list[str] = field(default_factory=list)    # names the show's own hosts go by, when the creator's name is not one (calls.py)
+    hosts: list[str] = field(default_factory=list)    # names the show's own hosts go by, when the creator's name is not one
 
 
 def read_raw(path: Path | None = None) -> dict:

@@ -357,25 +357,3 @@ def test_today_is_the_pacific_date_even_when_the_machine_clock_is_utc(monkeypatc
 
     monkeypatch.setattr(clock, "datetime", Clock)
     assert xdaily.today() == "2026-10-27"
-
-
-def test_health_says_which_stage_went_quiet_from_the_x_dir_alone(monkeypatch, tmp_path):
-    """stated-rule (the scan is nightly, the edition follows it): a stage with no signal for over the limit is stale, and a
-    scan's own manifest counts as a signal, so the check works before the scanner ever writes a heartbeat. Hours worked by hand."""
-    from datetime import datetime, timezone
-    from types import SimpleNamespace
-
-    from sigma import clock, xdaily
-
-    monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
-    now = datetime(2026, 10, 28, 12, 0, tzinfo=timezone.utc)
-    assert len(xdaily.health(now)[1]) == 2  # nothing written yet: both stages report no heartbeat
-    sd = tmp_path / "scan" / "2026-10-27"
-    sd.mkdir(parents=True)
-    (sd / "manifest.json").write_text(json.dumps({"window_end": "2026-10-28T04:00:00Z"}))  # 8 h ago
-    xdaily.heartbeat_cmd(SimpleNamespace(stage="edition", by="editor", date="2026-10-27"))
-    hb = tmp_path / "heartbeat" / "edition.json"
-    hb.write_text(json.dumps({**json.loads(hb.read_text()), "at": "2026-10-27T08:00:00Z"}))  # 28 h ago
-    lines, probs = xdaily.health(now)
-    assert len(probs) == 1 and probs[0].startswith("edition: nothing for 28 h") and lines[0].startswith("scan: last signal 8.0 h ago")
-    assert xdaily.health(now, max_hours=30)[1] == []

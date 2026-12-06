@@ -628,39 +628,6 @@ def restated_problems(rows: list[dict], where: str) -> list[str]:
             f"restates @{at(b)} \"{(b.get('text') or '')[:70]}\"" for a, b in claimdedupe.restated_pairs(rows)]
 
 
-def check_claims(root: str | Path | None = None) -> list[str]:
-    """The data-quality check: the problems (restated_problems) in every published/<name>/claims.jsonl. Nothing is changed."""
-    root = Path(root or ROOT)
-    return [m for d in sorted(p for p in root.iterdir() if (p / "claims.jsonl").is_file())
-            for m in restated_problems(_read_claims(d / "claims.jsonl"), f"published/{d.name}")]
-
-
-def dedupe_claims(root: str | Path | None = None, names: list[str] | None = None, write: bool = True) -> dict:
-    """Collapse the restated claims (claimdedupe) in the claims.jsonl of published/<name>/ for each name (all when None), in
-    place and nothing else. Re-running changes nothing. Returns {name: {"before": n, "after": n, "episodes": {episode_id:
-    {"title", "removed"}}}} for the folders that have a claims.jsonl."""
-    from . import claimdedupe
-
-    root = Path(root or ROOT)
-    out = {}
-    for d in sorted(p for p in root.iterdir() if p.is_dir() and (names is None or p.name in names)):
-        f = d / "claims.jsonl"
-        if not f.is_file():
-            continue
-        rows = _read_claims(f)
-        for r in rows:  # the published shape names the tags `tickers`, which claimdedupe unions
-            r.setdefault("tickers", [])
-        kept, merged = claimdedupe.dedupe(rows)
-        per: dict = {}
-        for keep, dropped in merged:
-            e = per.setdefault(keep["episode_id"], {"title": keep.get("title"), "removed": 0})
-            e["removed"] += len(dropped)
-        if write and len(kept) != len(rows):
-            f.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in kept))
-        out[d.name] = {"before": len(rows), "after": len(kept), "episodes": per}
-    return out
-
-
 def _swap(a: Path, b: Path) -> None:
     """Exchange two existing directories in one step, so a reader or a crash sees one or the other at each path, never
     neither: renamex_np(RENAME_SWAP) on macOS, renameat2(RENAME_EXCHANGE) on Linux."""

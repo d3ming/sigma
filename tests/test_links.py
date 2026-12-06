@@ -348,20 +348,11 @@ def test_published_files_and_the_site_carry_the_links_and_nothing_private(tmp_pa
     assert "[Spotify (show)](https://open.spotify.com/show/abc)" in (only_show / "runs/2026-10-17-weekly.md").read_text()
 
 
-def chan_xml(chan, titles):
-    return f"<feed><title>{chan}</title>" + "".join(f"<entry><title>{t}</title></entry>" for t in titles) + "</feed>"
-
-
-def test_show_links_are_discovered_filled_verified_and_only_a_wrong_channel_is_blanked(tmp_path, monkeypatch):
+def test_show_links_are_discovered_and_filled_without_overwriting_a_person(tmp_path):
     out = ("https://www.youtube.com/channel/UCbloomberg\tBloomberg Podcasts\n"
            "https://www.youtube.com/channel/UCbigtech\tBig Technology Podcast\n")
     assert showlinks.yt_channel_search("Big Technology Podcast", run=lambda cmd: out) == "https://www.youtube.com/channel/UCbigtech"
     assert showlinks.yt_channel_search("Supply Chained", run=lambda cmd: "https://www.youtube.com/channel/UCnow\tSupply Chain Now\n") == ""
-
-    def dead(url, **k):
-        raise OSError("HTTP Error 404")
-
-    assert showlinks.channel_titles("UCx", dead, run=lambda cmd: "Semi Doped\tFirst video\nSemi Doped\tSecond video\n") == ("Semi Doped", ["First video", "Second video"])
     assert showlinks.name_like("Apple Events", "Apple") and showlinks.name_like("Sourcery", "Sourcery with Molly O'Shea")
     assert not showlinks.name_like("Supply Chained", "Supply Chain Now") and not showlinks.name_like("Big Technology Podcast", "Bloomberg Podcasts")
     src = {"id": "x", "name": "Show X", "rss": "https://feed/x", "youtube_channel_id": "UCabc"}
@@ -396,43 +387,6 @@ def test_show_links_are_discovered_filled_verified_and_only_a_wrong_channel_is_b
     assert changed == {"x": ["youtube"]} and "calls-y" not in showlinks.load(path) and showlinks.by_name(path)["show x"]["youtube"] == "https://yt"
     assert show_line({"site": "https://s", "youtube": "", "apple": "https://a", "spotify": ""}) == "Show: [Site](https://s) · [Apple](https://a)"
     assert show_line({}) == ""
-    # verify: reports, edits nothing; --fix blanks only a channel with another name and other videos
-    monkeypatch.setattr(links, "ytdlp_run", lambda *a, **k: (_ for _ in ()).throw(OSError("no yt-dlp in tests")))
-    chans = {"a": "Show A", "b": "Show B", "c": "Show C", "d": "Show D"}
-    vsrc, vpath = tmp_path / "v-sources.yaml", tmp_path / "v-show_links.yaml"
-    vsrc.write_text(yaml.safe_dump({"sources": [{"id": k, "name": v, "rss": f"https://feed/{k}"} for k, v in chans.items()]}))
-    vpath.write_text(yaml.safe_dump({k: {"name": v, "site": "", "youtube": f"https://www.youtube.com/channel/UC{k * 22}", "apple": "", "spotify": ""}
-                                     for k, v in chans.items()}))
-    before = vpath.read_text()
-    titles = ["Episode one about chips", "Episode two about power", "Episode three about bonds"]
-    xml = {"a": chan_xml("Show A", titles), "b": chan_xml("Other Network", ["Cooking pasta", "Cat videos", "Guitar lesson"]),  # wrong channel
-           "c": chan_xml("Show C", ["Cooking pasta", "Cat videos", "Guitar lesson"])}  # right name, retitled videos
-
-    def yt(url):
-        k = url.split("UC")[1][0]
-        if k == "d":
-            raise OSError("timeout")
-        return xml[k]
-
-    class Feed:
-        entries = [{"title": t} for t in titles]
-
-    rows = showlinks.verify(vsrc, vpath, yt_fetch=yt, parse=lambda u: Feed(), sleep=lambda s: None)
-    assert {r["id"]: r["status"] for r in rows} == {"a": "ok", "b": "mismatch", "c": "mismatch", "d": "unreachable"}
-    assert vpath.read_text() == before
-    assert [r["id"] for r in showlinks.apply_fix(vpath, rows)] == ["b"]  # c is named like the show, d is unreachable
-    data = showlinks.load(vpath)
-    assert data["b"]["youtube"] == "" and data["a"]["youtube"] and data["c"]["youtube"] and data["d"]["youtube"]
-    assert showlinks.classify_youtube(["Cooking pasta", "Cat videos"], ["only one"])[0] == "unreachable"  # thin evidence never blanks a link
-    calls = []
-
-    def blocked(url):
-        calls.append(url)
-        raise showlinks.Blocked("HTTP 429")
-
-    rows = showlinks.verify(vsrc, tmp_path / "v-show_links.yaml", yt_fetch=blocked, parse=lambda u: Feed(), sleep=lambda s: None)
-    assert len(calls) == 1 and {r["status"] for r in rows} == {"unreachable"}  # after one block it stops asking YouTube
-    assert showlinks.apply_fix(tmp_path / "v-show_links.yaml", rows) == []
 
 
 def test_transcript_links_prefer_the_publishers_page_then_youtube_captions(tmp_path):

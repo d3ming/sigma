@@ -34,7 +34,7 @@ QUIET = {"status", "doctor", "stats", "find", "library_query", "library_stats", 
 # Anchored at the start of the line so data a command prints (a claim, a title) never marks the run as warn.
 PROBLEM = re.compile(r"^\[[\w-]+\] (?:\d\d:\d\d:\d\d )?(?:warning:|invalid:|FAILED\b)")
 MAX_WARN, WARN_CHARS, ERR_CHARS = 5, 200, 500
-SUBCOMMANDS = {"x": "x_cmd", "library": "lib_cmd", "source": "src_cmd", "entities": "ent_cmd", "score-eval": "eval_cmd", "events": "events_cmd"}
+SUBCOMMANDS = {"x": "x_cmd", "library": "lib_cmd", "source": "src_cmd", "entities": "ent_cmd", "score-eval": "eval_cmd"}
 
 _active: dict = {}  # the command being wrapped by run_command(): step, run, quiet, notes, tee
 _ROOT = Path(__file__).resolve().parent.parent
@@ -57,13 +57,12 @@ def _pacific_date(now: datetime) -> str:
         return now.strftime("%Y-%m-%d")
 
 
-def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, by=None, ref=None, at=None) -> None:
-    """Append one event line, stamped now or `at` (a UTC datetime: harvest files a past session under its own day).
-    Never raises and prints nothing."""
+def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, by=None, ref=None) -> None:
+    """Append one event line, stamped now. Never raises and prints nothing."""
     try:
         if not enabled():
             return
-        now = at or datetime.now(timezone.utc)
+        now = datetime.now(timezone.utc)
         n = dict(n or {})
         if isinstance(warn, str):
             warn = [warn]
@@ -290,129 +289,3 @@ def event_main(argv) -> int:
     except (_Quiet, SystemExit, Exception) as exc:
         print(f"sigma event: ignored, nothing logged ({exc})", file=sys.stderr)
     return 0
-
-
-# --- agent runs: read from the session files Claude Code already writes ------------------------------------------------
-
-# This reads the session files Claude Code keeps on disk, a format that is Claude Code's own and not a documented interface. If it
-# changes, scheduled runs are counted as "other sessions" in harvest's summary line and no agent_run lines are written. Dollars
-# are not recorded: only tokens, requests and tool results.
-SCHEDULED = re.compile(r'^\s*<scheduled-task name="([^"]+)"')
-
-
-def sessions_dir() -> Path:
-    """Where Claude Code keeps this checkout's sessions: ~/.claude/projects/<the path with every non-signalsnumeric as ->."""
-    return Path(os.environ.get("SIGMA_SESSIONS_DIR") or Path.home() / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(_ROOT)))
-
-
-def _rows(path: Path):
-    with open(path, encoding="utf-8", errors="replace") as f:
-        for line in f:
-            try:
-                yield json.loads(line)
-            except ValueError:
-                continue
-
-
-def _text(content) -> str:
-    if isinstance(content, list):
-        content = " ".join(b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text")
-    return content if isinstance(content, str) else ""
-
-
-def _scheduled_name(path: Path) -> str | None:
-    """The task name when the session's first user message is a scheduled task's prompt. Reads no further than that
-    message, so an interactive session of hundreds of megabytes costs one line."""
-    for r in _rows(path):
-        if r.get("type") == "user" and (text := _text((r.get("message") or {}).get("content"))).strip():
-            return m.group(1) if (m := SCHEDULED.match(text)) else None
-    return None
-
-
-def _when(stamp: str) -> datetime:
-    return datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-
-
-def summarize_session(path: Path) -> dict:
-    """Tokens, requests, tool results and timing of one session file. Claude writes one line per content block of a
-    response, each with the response's usage, so usage is counted once per requestId."""
-    stamps, requests, tools, texts, models = [], {}, {}, {}, []
-    for r in _rows(path):
-        if r.get("timestamp"):
-            stamps.append(_when(r["timestamp"]))
-        msg = r.get("message") or {}
-        if r.get("type") == "assistant":
-            key = r.get("requestId") or msg.get("id") or r.get("uuid")
-            use = msg.get("usage") or {}
-            if key not in requests or use.get("output_tokens", 0) >= requests[key].get("output_tokens", 0):
-                requests[key] = use
-            texts.setdefault(key, []).append(_text(msg.get("content")))
-            if msg.get("model") and msg["model"] not in models and not msg["model"].startswith("<"):
-                models.append(msg["model"])
-        elif r.get("type") == "user" and isinstance(msg.get("content"), list):
-            for b in msg["content"]:
-                if isinstance(b, dict) and b.get("type") == "tool_result":
-                    tools[b.get("tool_use_id")] = bool(b.get("is_error"))
-    total = lambda k: sum(u.get(k, 0) or 0 for u in requests.values())
-    last = " ".join(" ".join(texts[next(reversed(texts))]).split()) if texts else ""
-    start, end = min(stamps), max(stamps)
-    return {"start": start, "end": end, "models": models, "summary": last[:300],
-            "n": {"input": total("input_tokens"), "cache_write": total("cache_creation_input_tokens"),
-                  "cache_read": total("cache_read_input_tokens"), "output": total("output_tokens"), "requests": len(requests),
-                  "tool_results": len(tools), "tool_errors": sum(tools.values())}}
-
-
-def logged_sessions() -> set[str]:
-    """Session ids that already have an agent_run line, in any day's file."""
-    seen = set()
-    try:
-        for f in events_dir().glob("*.jsonl"):
-            for line in f.read_text(encoding="utf-8", errors="replace").split("\n"):
-                if '"agent_run"' in line:
-                    with contextlib.suppress(ValueError, AttributeError, KeyError, TypeError):
-                        seen.add(json.loads(line)["ref"]["session"])
-    except OSError:
-        pass
-    return seen
-
-
-def harvest(directory: Path, min_age: float = 600, now: float | None = None) -> dict:
-    """One agent_run event per finished scheduled-task session in `directory`, once each (idempotent by session id).
-    Interactive and worker sessions are skipped, and so is a session file changed in the last `min_age` seconds, which
-    is still running (a later harvest picks it up; it is never logged half done)."""
-    now = time.time() if now is None else now
-    done, out = logged_sessions(), {"new": [], "already": 0, "other": 0, "running": 0}
-    for path in sorted(directory.glob("*.jsonl"), key=lambda p: p.stat().st_mtime):
-        if now - path.stat().st_mtime < min_age:
-            out["running"] += 1
-        elif not (name := _scheduled_name(path)):
-            out["other"] += 1
-        elif path.stem in done:
-            out["already"] += 1
-        else:
-            s = summarize_session(path)
-            emit("agent_run", None, "ok", (s["end"] - s["start"]).total_seconds(), n=s["n"], by=f"agent:{name}", at=s["end"],
-                 ref={"session": path.stem, "task": name, "start": s["start"].strftime("%Y-%m-%dT%H:%M:%SZ"),
-                      "models": s["models"], "summary": s["summary"]})
-            out["new"].append((name, path.stem, s))
-    return out
-
-
-def events_cmd(args) -> None:
-    """`sigma events harvest`."""
-    if not enabled():
-        sys.exit("[harvest] the event log is off (SIGMA_NO_EVENTS); nothing harvested")
-    d = Path(args.dir) if args.dir else sessions_dir()
-    if not d.is_dir():
-        sys.exit(f"[harvest] no session folder at {d}; set SIGMA_SESSIONS_DIR or pass --dir")
-    r = harvest(d, args.min_age)
-    from zoneinfo import ZoneInfo
-
-    for name, session, s in r["new"]:
-        n = s["n"]
-        print(f"[harvest] {name} {s['start'].astimezone(ZoneInfo('America/Los_Angeles')):%Y-%m-%d %H:%M} PT "
-              f"{(s['end'] - s['start']).total_seconds():.0f} s, output {n['output']:,}, cache-read {n['cache_read'] / 1e6:.2f} M, "
-              f"tool results {n['tool_results']} ({n['tool_errors']} errors), session {session[:8]}")
-    note(new=len(r["new"]), already=r["already"], running=r["running"])
-    print(f"[harvest] {len(r['new'])} new agent runs, {r['already']} already logged, {r['other']} other sessions, "
-          f"{r['running']} still running")

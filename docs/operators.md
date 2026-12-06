@@ -26,8 +26,7 @@ and data only through git; they never share a working tree.
 
 ## Rules for contributors
 
-- **Stage only what your job names.** Commit the exact paths your skill delivers (for example `scan/D/` and
-  `heartbeat/scan.json`); never `git add -A` in the data repo. This keeps your `operator.json` out of every commit.
+- **Stage only what your job names.** Commit the exact paths your skill delivers (for example `scan/D/`); never `git add -A` in the data repo. This keeps your `operator.json` out of every commit.
 - **Deliver by pull request.** Code goes to a pull request into `develop`; data goes to a pull request against the
   data repo's configured branch. Do not merge your own pull request; the publisher accepts it (for a scan, through
   x-daily's **Accept the scan PR**) or the owner merges it.

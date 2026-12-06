@@ -16,11 +16,9 @@ tasks do not deploy the site.
 > If there is no usable scan, write no edition from any other source and run no X tool yourself; publish nothing and
 > report "X edition skipped: <reason>".
 >
-> First, before anything else, tell the owner the run has started (time, and the time it was due) and run
-> `sigma step begin --scheduled <HH:MM>` with the scheduled time. Time every step as skills/x-daily's Step timing says.
+> First, before anything else, tell the owner the run has started (time, and the time it was due).
 >
-> Finish with 3 lines: X edition written or skipped and its headline, the private data save status, and its path; then the
-> output of `sigma step table`.
+> Finish with 3 lines: X edition written or skipped and its headline, the private data save status, and its path.
 
 ## Weekly digest (once a week, after the weekly fetch job)
 

@@ -48,7 +48,7 @@ Missing accounts, an uncovered window, failed paging or other systemic collectio
 5. **Write** `scan/D/posts.jsonl`, `quoted.jsonl` and, last, `manifest.json`, as the schema says.
 6. **Check** with `.venv/bin/sigma x scan-check D` until it prints `ok`, and act on its warnings. Fix the files, never
    the check.
-7. **Deliver.** `.venv/bin/sigma x heartbeat scan --by <your name>`, then commit only `scan/D/` and `heartbeat/scan.json` under the configured private X directory. Beat after a failed run too. Push the delivery branch and open or update its pull request against the configured data branch. Keep raw post text out of the PR title and body. Report the PR URL, exact head SHA, Pacific date, UTC window, account and post counts, completeness, warnings, and the command and result from `scan-check`. A failed check delivers an explicitly incomplete PR; it never becomes usable scan data. Do not merge the PR.
+7. **Deliver.** Commit only `scan/D/` under the configured private X directory. Push the delivery branch and open or update its pull request against the configured data branch. Keep raw post text out of the PR title and body. Report the PR URL, exact head SHA, Pacific date, UTC window, account and post counts, completeness, warnings, and the command and result from `scan-check`. A failed check delivers an explicitly incomplete PR; it never becomes usable scan data. Do not merge the PR.
 8. **Digest.** Follow `skills/x-digest` for D. Add only `digest/D.md` to the same delivery branch and PR; if that PR has merged, use a separate digest PR against the configured data branch. It never delays step 7 or authorizes a report-page write. End with your clone clean and report any new head SHA.
 
 ## Rules

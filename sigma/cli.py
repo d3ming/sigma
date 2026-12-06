@@ -6,7 +6,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import events, steplog, verify
+from . import events, verify
 from .config import STYLES
 from .fetch import DEFAULT_AUDIO_MINUTES, scan, transcribe_run
 from .paths import data_root
@@ -174,25 +174,6 @@ def export_published(args) -> None:
     print(f"[published] {dest}: {', '.join(files)}")
 
 
-def dedupe_published(args) -> None:
-    from . import published
-
-    res = published.dedupe_claims(names=args.names or None, write=not args.dry_run)
-    for name, r in res.items():
-        print(f"[dedupe] published/{name}: {r['before']} claims -> {r['after']}" + (" (dry run)" if args.dry_run else ""))
-        for eid, e in r["episodes"].items():
-            print(f"[dedupe]   {e['removed']} removed: {(e['title'] or eid)[:70]}")
-
-
-def check_claims(args) -> None:
-    from . import published
-
-    problems = published.check_claims()
-    if problems:
-        sys.exit("\n".join(f"[check-claims] {m}" for m in problems) + f"\n[check-claims] {len(problems)} restated; `sigma dedupe-published` merges them")
-    print("[check-claims] every published claims file lists each point once")
-
-
 def themes_check(args) -> None:
     from . import themes
 
@@ -331,21 +312,6 @@ def show_links(args) -> None:
     from . import showlinks
 
     path = Path(args.file)
-    if args.fix and not args.verify:
-        sys.exit("[show-links] --fix needs --verify")
-    if args.verify:
-        results = showlinks.verify(Path(args.sources), path, set(args.only.split(",")) if args.only else None, pause=1.0)
-        print(f"{'show':<24} {'field':<8} {'status':<12} evidence")
-        for r in results:
-            print(f"{r['id'][:24]:<24} {r['field']:<8} {r['status']:<12} {r['evidence']}")
-        counts = {st: sum(r["status"] == st for r in results) for st in ("ok", "mismatch", "unreachable")}
-        print(f"[show-links] verify: {counts['ok']} ok, {counts['mismatch']} mismatch, {counts['unreachable']} unreachable")
-        if args.fix:
-            for r in showlinks.apply_fix(path, results):
-                print(f"[show-links] blanked {r['id']}.{r['field']} (was {r['value']})")
-        elif counts["mismatch"]:
-            print("[show-links] nothing edited; rerun with --fix to blank the mismatches")
-        return
     changed = showlinks.fill(Path(args.sources), path, set(args.only.split(",")) if args.only else None,
                               ytsearch=args.ytsearch, websearch=args.websearch)
     data = showlinks.load(path)
@@ -483,30 +449,19 @@ def doctor_cmd(args) -> None:
         sys.exit(1)
 
 
-def step_cmd(args) -> None:
-    if code := steplog.step_cmd(args):
-        sys.exit(code)
-
-
 def x_cmd(args) -> None:
     from . import xdaily
 
-    from . import xlinks, xprune
+    from . import xprune
 
     {"status": xdaily.status_cmd, "scan-check": xdaily.scan_check_cmd, "prep": xdaily.prep_cmd, "check": xdaily.check_cmd,
-     "publish": xdaily.publish_cmd, "heartbeat": xdaily.heartbeat_cmd, "health": xdaily.health_cmd, "links": xlinks.links_cmd, "prune": xprune.prune_cmd}[args.x_cmd](args)
+     "publish": xdaily.publish_cmd, "prune": xprune.prune_cmd}[args.x_cmd](args)
 
 
 def source_cmd(args) -> None:
     from . import sources
 
     (sources.add_cmd if args.src_cmd == "add" else sources.review_cmd)(args)
-
-
-def calls_cmd(args) -> None:
-    from . import calls
-
-    calls.calls_cmd(args)
 
 
 def edit_cmd(args) -> None:
@@ -648,7 +603,6 @@ def _main(argv=None):
     tr.add_argument("--language", required=True, help="source language code, for example zh")
     tr.add_argument("--out", required=True, help="new translation file; does not replace a source transcript")
     t.add_argument("--per-episode", type=float)
-    t.add_argument("--force", action="store_true", help="ignore a stale transcribe.lock")
     t.add_argument("--retry-errors", action="store_true", help="retry episodes that failed before")
     t.add_argument("--include-reruns", action="store_true")
     t.add_argument("--min-transcript-chars", type=int, default=5000)
@@ -691,10 +645,6 @@ def _main(argv=None):
     ep.add_argument("run")
     ep.add_argument("--name", help="folder name under data/published/ (default: the run folder's name)")
     ep.add_argument("--top", type=int, default=15, help="themes.json only: the digest's top N its evidence must sit in")
-    dp = sub.add_parser("dedupe-published", help="collapse restated claims in data/published/<run>/claims.jsonl, in place (a new export does it already)")
-    dp.add_argument("names", nargs="*", help="folders under data/published/ (default: all)")
-    dp.add_argument("--dry-run", action="store_true", help="report what would go; write nothing")
-    sub.add_parser("check-claims", help="fail when an exported claims file lists the same point twice")
     rp = sub.add_parser("rank-prep", help="condense transcripts the library has not scored and split them into reader batches")
     rp.add_argument("run")
     rp.add_argument("--batches", type=int, default=4)
@@ -745,9 +695,6 @@ def _main(argv=None):
     sl.add_argument("--ytsearch", action="store_true", help="also search YouTube (yt-dlp) for blank channels; Mac/residential IP only")
     sl.add_argument("--websearch", action="store_true",
                     help="also look for blank Spotify pages with a free DuckDuckGo search (stops at the first rate-limit page); results are title-checked")
-    sl.add_argument("--verify", action="store_true",
-                    help="check set YouTube channels (>= 2 of the last 15 videos match recent feed titles) and Spotify pages; prints a table, edits nothing")
-    sl.add_argument("--fix", action="store_true", help="with --verify: blank the values that are clearly wrong (mismatch, never unreachable)")
     mk = sub.add_parser("mark", help="record a stage start/end timestamp in the run's manifest.json")
     mk.add_argument("stage", choices=["fetch", "transcribe", "select", "report", "publish"])
     mk.add_argument("event", choices=["start", "end"])
@@ -814,10 +761,6 @@ def _main(argv=None):
     esub.add_parser("check", parents=[ecom], help="new companies and people with 3+ claims, shows with no topic; exit 1 on a broken reference")
     ebf = esub.add_parser("backfill", parents=[ecom], help="suggest a company for people without one, from the role their claims gave")
     ebf.add_argument("--write", action="store_true", help="add the suggestions to entities.json")
-    ca = sub.add_parser("calls", help="private ledger of each creator's stock calls and the returns since (data/calls/); fetches daily closes")
-    ca.add_argument("--creator", help="one creator id from creators.json")
-    ca.add_argument("--refresh", action="store_true", help="fetch prices again even when the cache is under 12 hours old")
-    ca.add_argument("--published", default=str(DATA / "published"))
     so = sub.add_parser("source", help="sources.yaml: add a show from an Apple Podcasts, YouTube or feed url, or review tiers against scores")
     ssub = so.add_subparsers(dest="src_cmd", required=True)
     scom = argparse.ArgumentParser(add_help=False)
@@ -837,7 +780,7 @@ def _main(argv=None):
     srv.add_argument("--published", default=str(DATA / "published"))
     from . import xdaily
 
-    xd = sub.add_parser("x", help="daily X edition: status, scan-check, prep, check, publish, prune, heartbeat, health (see skills/x-daily)")
+    xd = sub.add_parser("x", help="daily X edition: status, scan-check, prep, check, publish, prune (see skills/x-daily)")
     xsub = xd.add_subparsers(dest="x_cmd", required=True)
     xcom = argparse.ArgumentParser(add_help=False)
     xcom.add_argument("date", nargs="?", default=xdaily.today(), help="YYYY-MM-DD (default today)")
@@ -849,37 +792,10 @@ def _main(argv=None):
     xpr.add_argument("--keep", type=int, default=xdaily.PREP_KEEP)
     xsub.add_parser("check", parents=[xcom], help="check days/<date>/edition.json: cited ids in the scan, numbers in the cited text, no copied runs")
     xsub.add_parser("publish", parents=[xcom], help="write data/published/x/editions/<date>.json (ids and Sigma's sentences only)")
-    xhb = xsub.add_parser("heartbeat", help="record that a stage ran (<x dir>/heartbeat/<stage>.json); the scanner and the editor call it after every run")
-    xhb.add_argument("stage", choices=xdaily.HEARTBEAT_STAGES)
-    xhb.add_argument("--by", default="unknown", help="who ran it")
-    xhb.add_argument("--date", default=xdaily.today(), help="the day it worked on (default today)")
-    xhl = xsub.add_parser("health", help="exit 1 when the scan or the edition has gone quiet (no heartbeat or scan for --max-hours); reads only the x dir")
-    xhl.add_argument("--max-hours", type=float, default=xdaily.HEARTBEAT_MAX_HOURS)
-    xsub.add_parser("links", parents=[xcom], help="YouTube/Apple/Spotify links the followed accounts posted, as custom-run picks (days/<date>/links.json)")
     xpn = xsub.add_parser("prune", parents=[xcom], help="remove the posts scan <date> reports gone from X (deleted, protected) from the editions, stances and scans, and write check-ids.json for the next scan")
     xpn.add_argument("--force", action="store_true", help="act on a gone list that looks like a failed lookup (over half the checked ids)")
-    sp = sub.add_parser("step", help="per-run step timing log: run a command timed, mark a step start/end, begin (lateness), table (see sigma/steplog.py)")
-    sp.add_argument("--log", help="the log file (default $SIGMA_STEPLOG, else <x dir>/steps/<Pacific date>.jsonl)")
-    spsub = sp.add_subparsers(dest="step_cmd", required=True)
-    spr = spsub.add_parser("run", help="time a command: sigma step run NAME -- CMD...; exits with its code")
-    spr.add_argument("name")
-    spr.add_argument("command", nargs=argparse.REMAINDER)
-    spm = spsub.add_parser("mark", help="record the start or end of a step no command wraps")
-    spm.add_argument("name")
-    spm.add_argument("event", choices=["start", "end"])
-    spm.add_argument("--note", default="")
-    spb = spsub.add_parser("begin", help="first line of a run: start time against the due time")
-    spb.add_argument("--scheduled", required=True, help="HH:MM Pacific, the time the schedule says")
-    spb.add_argument("--note", default="")
-    spt = spsub.add_parser("table", help="the steps, the gaps between them, the slowest step")
-    spt.add_argument("--json", action="store_true")
     sub.add_parser("doctor", help="check Python, audio tools, network, the configured data root and disk")
     sub.add_parser("event", add_help=False, help="append one line to the pipeline event log (data/events/); always exits 0; the line format is in sigma/events.py")
-    eh = sub.add_parser("events", help="the event log: harvest each scheduled agent run's cost and time from Claude's session files")
-    hsub = eh.add_subparsers(dest="events_cmd", required=True)
-    hv = hsub.add_parser("harvest", help="one agent_run line per finished scheduled-task session, once each (env SIGMA_SESSIONS_DIR)")
-    hv.add_argument("--dir", help="the session folder (default: this checkout's under ~/.claude/projects)")
-    hv.add_argument("--min-age", type=float, default=600, help="skip a session changed in the last N seconds: still running")
     vf = sub.add_parser("verify", help="GET the live site: 200 and milliseconds to the event log; with --run, the home page and the run's page load")
     vf.add_argument("url", help="the site, e.g. https://sigma.example")
     vf.add_argument("--run", help="the run just published: home and /runs/<run>/ must load, and where that address redirects must exist")
@@ -900,11 +816,8 @@ def _main(argv=None):
         os.environ["SIGMA_WHISPER_BACKEND"] = args.backend  # the queued transcribe child inherits it
     own ={"status": status_cmd, "score-audit": score_audit_cmd, "transcript": transcript_cmd, "translate-audio": translate_audio_cmd, "edit": edit_cmd,"find": find_cmd, "custom-run": custom_run_cmd, "doctor": doctor_cmd,
            "entities": entities_cmd,
-           "calls": calls_cmd,
            "source": source_cmd,
            "x": x_cmd,
-           "step": step_cmd,
-           "events": events.events_cmd,
            "verify": verify.verify_cmd}
     if args.cmd == "signals-index":
         from . import signals_index
@@ -920,7 +833,7 @@ def _main(argv=None):
         from . import heavy
 
         heavy.nice()
-    {"scan": scan, "transcribe": transcribe_run, "publish": publish, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "export-published": export_published, "dedupe-published": dedupe_published, "check-claims": check_claims, "mark": mark, "stats": stats, "library": library_cmd}[args.cmd](args)
+    {"scan": scan, "transcribe": transcribe_run, "publish": publish, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "export-published": export_published, "mark": mark, "stats": stats, "library": library_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":
