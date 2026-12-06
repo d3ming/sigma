@@ -199,7 +199,7 @@ def from_youtube(src: Source, now: datetime, days: int, max_items: int = 8) -> l
                 duration=int(info["duration"]) if info.get("duration") else None,
                 image_url=image_url(info.get("thumbnail")), show_image_url=show_image,
             ))
-        if not src.discover_youtube or len(uploads) < max_items:
+        if len(uploads) < max_items or (out and not src.discover_youtube):
             return out
         start += max_items
 

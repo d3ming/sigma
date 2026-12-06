@@ -1,6 +1,6 @@
 ---
 name: ingest-request
-description: Handle owner-sent episode links and one-off ingestion of named sources for grounded notes, reports or publication.
+description: Handle owner-sent episode links, one-off ingestion of named sources, and on-demand scans of the followed podcasts and YouTube channels over a date range, for grounded notes, reports or publication.
 ---
 
 # Ingest on request
@@ -21,7 +21,11 @@ budget the job will use. Add one line per source as it lands
 |---|---|---|
 | Podcast episode or YouTube video | `sigma custom-run <slug> --url <url>` for Picks. For a private request, use `sigma custom-run <slug> --notes-only <url>` in its own run. | Claims cite seconds |
 | X post or thread | [Bird](https://github.com/steipete/bird), read-only, signed in through the operator's browser. Run `bird thread <id> --all --json` and keep the tweets whose `authorId` is the root's: that is the whole multi-tweet thread plus the author's own replies, which often hold the links the post leaves out | Fails when the browser session is unreadable or expired; then recover below or record it unreadable |
+| Every followed podcast and YouTube channel over a date range | `sigma scan --since YYYY-MM-DD --until YYYY-MM-DD` (Pacific days, inclusive; `--until` defaults to today). It also runs the people.yaml search and queues transcription | Claims cite seconds |
 | Article, PDF, filing, release | [source-reading](../source-reading/SKILL.md): read the original, keep the canonical URL and a section or paragraph locator | Private notes only; no publish check yet |
+
+For a scan, take the dates from the request and ask when it gives none: a guessed window silently drops or adds episodes.
+Then follow `sigma status <run>` through transcription, scoring, `sigma edit` and export, as for a weekly run.
 
 Follow `sigma status <run>` through each Picks stage. Reuse a complete transcript when available and score the Pick
 in its own run. At export, complete the independent source review below. The publisher runs `make publish` from

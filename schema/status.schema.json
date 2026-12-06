@@ -7,12 +7,12 @@
   "properties": {
     "run": {"type": "string", "description": "run folder as given on the command line"},
     "name": {"type": "string"},
-    "kind": {"enum": ["daily", "weekly", "custom"]},
+    "kind": {"enum": ["daily", "weekly", "custom", "scan"]},
     "exists": {"type": "boolean"},
     "stage": {"type": "string", "description": "first incomplete stage id, or 'done'"},
     "stages": {
       "type": "object",
-      "description": "weekly: fetch, rank_prep, readers, rank_merge, edit, publish; custom: fetch, transcribe; owner picks add rank_prep, readers, rank_merge, edit, export, publish; a retired daily run has none",
+      "description": "weekly and scan: fetch, transcribe, rank_prep, readers, rank_merge, edit, publish; custom: fetch, transcribe; owner picks add rank_prep, readers, rank_merge, edit, export, publish; a retired daily run has none",
       "additionalProperties": {"enum": ["pending", "running", "failed", "done"]}
     },
     "blockers": {"type": "array", "items": {"type": "string"}, "description": "why the run cannot advance (running jobs, validation errors)"},

@@ -26,11 +26,12 @@ def update(path, fn, default=None) -> dict:
         return manifest
 
 
-KINDS = ("daily", "weekly", "custom")
+KINDS = ("daily", "weekly", "custom", "scan")
 
 
 def kind(manifest: dict, path) -> str:
-    """The run kind its creator recorded: `sigma daily` writes daily, `sigma fetch` weekly, `sigma custom-run` custom."""
+    """The run kind its creator recorded: `sigma scan` writes scan (weekly with --weekly), `sigma custom-run` custom; daily
+    runs are the retired daily edition's."""
     value = manifest.get("kind")
     if value not in KINDS:
         raise ValueError(f"{path}: kind is {value!r}, expected one of {', '.join(KINDS)}")

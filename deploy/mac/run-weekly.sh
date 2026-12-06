@@ -25,7 +25,7 @@ ev --status start
 
 caffeinate -dimsu -w $$ &
 git checkout -q develop && git pull --ff-only -q || { echo "warn: git pull failed; running current checkout"; ev --status warn --warn "git pull failed; ran the current checkout"; }
-[ -f "$RUN_DIR/manifest.json" ] || "$PA" fetch --days 7 --run-name "$RUN" \
+[ -f "$RUN_DIR/manifest.json" ] || "$PA" scan --weekly --no-transcribe --run-name "$RUN" \
   || fail "fetch"
 "$PA" transcribe "$RUN_DIR" --top 0 --minutes 6000 --backend "$SIGMA_WHISPER_BACKEND" || fail "transcribe"
 ev --status ok --dur "$SECONDS"

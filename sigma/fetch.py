@@ -7,16 +7,17 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import yaml
 
 from . import events
+from .clock import PACIFIC
 from .config import load_sources
 from .ingest import Episode, discover
 from .people import apply_source_tiers, discover_people, load_people
-from .ingest import counterparts, different_youtube_videos, in_window, is_rerun, video_id
+from .ingest import counterparts, different_youtube_videos, is_rerun, video_id
 from .manifest import update as update_manifest
 from .transcribe import MIN_TRANSCRIPT_CHARS, fmt_ts, get_transcript, is_fallback, title_match, transcript_chars
 from .transcripts import Copy, choose, copy_of, norm_audio, partial
@@ -111,37 +112,79 @@ def safe_transcript(ep, budget):
         return None, FAILED
 
 
-def fetch(args) -> Path:
+def window(since: date, until: date | None, now: datetime) -> tuple[datetime, datetime]:
+    """UTC start and end of the Pacific days `since` through `until` (default today), inclusive; it never ends after now."""
+    until = until or now.astimezone(PACIFIC).date()
+    if until < since:
+        raise SystemExit(f"[scan] --until {until} is before --since {since}")
+    start = datetime.combine(since, datetime.min.time(), PACIFIC).astimezone(timezone.utc)
+    end = min(datetime.combine(until + timedelta(days=1), datetime.min.time(), PACIFIC).astimezone(timezone.utc), now)
+    if end <= start:
+        raise SystemExit(f"[scan] the window starts {start.astimezone(PACIFIC):%Y-%m-%d %H:%M} Pacific, after now")
+    return start, end
+
+
+def scan_plan(args, now: datetime) -> tuple[str, str, date, date]:
+    """(kind, run name, first day, last day). `--weekly` is the weekly issue's window: the 7 days before today, then today."""
+    today = now.astimezone(PACIFIC).date()
+    if args.weekly:
+        if args.until:
+            raise SystemExit("[scan] --weekly sets its own window; drop --until")
+        since, until, kind = today - timedelta(days=7), today, "weekly"
+        name = f"{today - timedelta(days=today.weekday())}-weekly"
+    else:
+        since, until, kind = args.since, args.until or today, "scan"
+        name = f"{since}-scan" if since == until else f"{since}-to-{until}-scan"
+    return kind, args.run_name or name, since, until
+
+
+def scan(args) -> Path:
+    """Fetch the followed shows and the people search for one window into a run folder, then queue transcribe."""
     now = datetime.now(timezone.utc)
+    kind, name, since, until = scan_plan(args, now)
+    start, end = window(since, until, now)
+    days = (end - start).total_seconds() / 86400
+    python = None if args.no_transcribe else whisper_python()  # fail fast, before the slow fetch
     sources, t3_cap = load_sources(args.sources)
     if args.only:
         sources = [s for s in sources if s.id in args.only.split(",")]
-    run_dir = Path(args.runs) / (args.run_name or now.strftime("%Y-%m-%d"))
+    run_dir = Path(args.runs) / name
     run_dir.mkdir(parents=True, exist_ok=True)
     if pid := transcriber(run_dir):
-        raise SystemExit(f"[fetch] {run_dir / 'transcribe.lock'} held by running transcribe pid {pid}; wait for it to finish, then rerun")
+        raise SystemExit(f"[scan] {run_dir / 'transcribe.lock'} held by running transcribe pid {pid}; wait for it to finish, then rerun")
     path = run_dir / "manifest.json"
     prior = json.loads(path.read_text()) if path.exists() else None
-    if prior and prior.get("kind") != args.kind:
-        raise SystemExit(f"[fetch] {run_dir} is a {prior.get('kind') or 'kind-less'} run, not a {args.kind} run; pick another name")
+    span = {"since": since.isoformat(), "until": until.isoformat()}
+    if prior and prior.get("kind") != kind:
+        raise SystemExit(f"[scan] {run_dir} is a {prior.get('kind') or 'kind-less'} run, not a {kind} run; pick another name")
+    if prior and {k: (prior.get("window") or {}).get(k) for k in span} != span:
+        raise SystemExit(f"[scan] {run_dir} covers {prior.get('window')}, not {span}; pick another name")
     have = {e["episode_id"] for e in (prior or {}).get("episodes", [])}
     if prior:
         print(f"[run] {run_dir} exists ({len(have)} episodes); adding only new ones")
-    manifest = {"run_at": now.isoformat(timespec="seconds"), "days": args.days, "kind": args.kind, "episodes": [], "skipped_seen": []}
+    manifest = {"run_at": now.isoformat(timespec="seconds"), "kind": kind,
+                "window": {**span, "start": start.isoformat(timespec="seconds"), "end": end.isoformat(timespec="seconds")},
+                "episodes": [], "skipped_seen": []}
+    print(f"[scan] {kind} {since} to {until} (Pacific): {len(sources)} sources" + (" and the people search" if args.people else ""))
     from .timing import apply as timing_apply
 
     timing_apply(manifest, "fetch", "start", now.isoformat(timespec="seconds"))
     health = {}
-    person_eps, eps = [], discover(sources, now, args.days, t3_cap, per_source=args.per_source, health=health)
-    if args.people:
-        person_eps, manifest["people"] = discover_people(load_people(args.people), now, args.days, eps, args.per_person)
-        apply_source_tiers(person_eps, load_sources(args.sources)[0])
-    eps += person_eps
+    with ThreadPoolExecutor(2) as pool:
+        feeds = pool.submit(discover, sources, end, days, t3_cap, per_source=args.per_source, health=health)
+        found = pool.submit(discover_people, load_people(args.people), end, days, [], args.per_person) if args.people else None
+        eps = feeds.result()
+        person_eps, people = found.result() if found else ([], None)
+    if people is not None:
+        manifest["people"] = people
+    apply_source_tiers(person_eps, load_sources(args.sources)[0])
+    eps += [p for p in person_eps if not any(same_episode(p, e) for e in eps)]
     manifest["sources"] = health
     manifest["excluded"] = []
     keep_reruns = getattr(args, "include_reruns", False)
+    limit = end + timedelta(hours=1) if end == now else end  # a feed may stamp an episode released now a little ahead
     for e in list(eps):
-        why = "outside window" if not in_window(e.published_at, now, args.days) else (
+        why = "outside window" if not start <= e.published_at < limit else (
             "rerun" if is_rerun(e.title, e.description) and not keep_reruns else None)
         if why:
             eps.remove(e)
@@ -196,7 +239,16 @@ def fetch(args) -> Path:
 
     final = update_manifest(path, apply, lambda: new)
     print(f"[run] {run_dir} ({len(final['episodes'])} episodes, +{len(new['episodes'])} new)")
-    events.note(episodes=len(final["episodes"]), new=len(new["episodes"]), skipped_seen=len(new["skipped_seen"]))
+    bad = [f"{k} ({v['error']})" for k, v in health.items() if v.get("error")]
+    print(f"[scan] source errors {len(bad)}/{len(health)}" + (f": {'; '.join(bad)}" if bad else ""))
+    events.note(episodes=len(final["episodes"]), new=len(new["episodes"]), skipped_seen=len(new["skipped_seen"]),
+                sources=len(health), source_errors=len(bad))
+    if args.no_transcribe:
+        print(f"[scan] transcribe later: sigma transcribe {run_dir}")
+    else:
+        pid = queue_transcribe(run_dir, args.minutes, python, args.news, args.top, args.people or None, not args.no_tier1_floor)
+        print(f"[scan] transcribe queued pid={pid} log={run_dir / 'transcribe.log'}")
+    print(f"[scan] next: sigma status {run_dir}")
     return run_dir
 
 
@@ -603,7 +655,7 @@ def whisper_python() -> str:
     for c in dict.fromkeys(x for x in cands if x):
         if (c == sys.executable or Path(c).exists()) and has_whisper(c):
             return c
-    raise SystemExit("[daily] no interpreter with mlx_whisper or faster_whisper (tried " + ", ".join(x for x in cands if x) +
+    raise SystemExit("[scan] no interpreter with mlx_whisper or faster_whisper (tried " + ", ".join(x for x in cands if x) +
                      "). Install with `pip install -e '.[whisper]'` (Mac: `'.[whisper,mac]'`) or set SIGMA_PYTHON; rerun with --no-transcribe to skip.")
 
 

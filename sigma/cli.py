@@ -8,7 +8,7 @@ from pathlib import Path
 
 from . import events, steplog, verify
 from .config import STYLES
-from .fetch import DEFAULT_AUDIO_MINUTES, fetch, transcribe_run
+from .fetch import DEFAULT_AUDIO_MINUTES, scan, transcribe_run
 from .paths import data_root
 from .triage import DEFAULT_TOP
 from .whisper import BACKEND_CHOICES
@@ -574,15 +574,30 @@ def library_cmd(args) -> None:
         print(json.dumps(library.stats(db), indent=1))
 
 
-def add_fetch_args(f) -> None:
+def pacific_day(value: str):
+    from datetime import date
+
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not a YYYY-MM-DD date") from None
+
+
+def add_scan_args(f) -> None:
+    window = f.add_mutually_exclusive_group(required=True)
+    window.add_argument("--since", type=pacific_day, metavar="YYYY-MM-DD", help="first Pacific day of the window")
+    window.add_argument("--weekly", action="store_true",
+                        help="the weekly issue: the 7 days before today plus today, run kind weekly, named <Monday>-weekly")
+    f.add_argument("--until", type=pacific_day, metavar="YYYY-MM-DD",
+                   help="with --since: last Pacific day of the window, inclusive (default: today, up to now)")
     f.add_argument("--sources", default=str(DATA / "sources.yaml"))
     f.add_argument("--runs", default=str(DATA / "runs"))
     f.add_argument("--only", help="comma-separated source ids")
     f.add_argument("--per-source", type=int, default=6, help="episodes kept per source in the window; the rest are listed in manifest sources.<id>.capped")
     f.add_argument("--people", default=str(people_file()), help="people watchlist; empty string disables")
     f.add_argument("--per-person", type=int, default=3)
-    f.add_argument("--run-name", help="run folder name (default: today's date)")
-    f.add_argument("--whisper-minutes", type=float, help="whisper minutes inside fetch (default 0; transcribe does the whispering)")
+    f.add_argument("--run-name", help="run folder name (default: <since>-to-<until>-scan, or <since>-scan for one day)")
+    f.add_argument("--whisper-minutes", type=float, help="whisper minutes inside the scan (default 0; transcribe does the whispering)")
     f.add_argument("--whisper-per-episode", type=float, help="cap per episode in minutes (default: whole episode)")
     f.add_argument("--min-transcript-chars", type=int, default=5000, help="shorter text is flagged fallback, not a transcript")
     f.add_argument("--include-reruns", action="store_true", help="keep replays and re-airs")
@@ -590,6 +605,12 @@ def add_fetch_args(f) -> None:
                    help="for episodes without a feed transcript, search YouTube for the same episode and use its captions "
                         "(Mac/residential IP only; runs before whisper; for a machine where Whisper is slow, since the Mac "
                         "transcribes podcast audio first)")
+    f.add_argument("--minutes", type=float, default=DEFAULT_AUDIO_MINUTES,
+                   help="source-audio minutes for the queued transcribe (default: 3600; not wall-clock time)")
+    f.add_argument("--no-transcribe", action="store_true", help="queue no transcribe; run `sigma transcribe <run>` yourself")
+    f.add_argument("--news", action="store_true", help="queued transcribe also whispers news shows, last (default: skip)")
+    f.add_argument("--top", type=int, default=DEFAULT_TOP, help="queued transcribe whispers only the top N by triage score, plus core people (0 = all)")
+    f.add_argument("--no-tier1-floor", action="store_true", help="queued transcribe: no extra whisper floor for tier-1 episodes")
 
 
 def other_worktree(cwd: Path) -> Path | None:
@@ -614,10 +635,9 @@ def main(argv=None):
 def _main(argv=None):
     ap = argparse.ArgumentParser(prog="sigma")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    f = sub.add_parser("fetch", help="ingest a weekly run's episodes: transcripts plus manifest.json in a run folder")
-    f.add_argument("--days", type=int, default=7)
-    add_fetch_args(f)
-    f.set_defaults(kind="weekly")
+    sc = sub.add_parser("scan", help="fetch the followed podcasts and YouTube channels (sources.yaml) and the people search "
+                                     "(people.yaml) published in a Pacific date range into a run folder, then queue transcribe")
+    add_scan_args(sc)
     t = sub.add_parser("transcribe", help="whisper untranscribed episodes in a run folder; resumable, run it detached")
     t.add_argument("run")
     t.add_argument("--minutes", type=float, default=DEFAULT_AUDIO_MINUTES,
@@ -865,7 +885,7 @@ def _main(argv=None):
     vf.add_argument("--run", help="the run just published: home and /runs/<run>/ must load, and where that address redirects must exist")
     vf.add_argument("--signals", metavar="DATE", help="the Signals index of DATE must be served at /signals/DATE.json, valid, and listed in /signals/index.json")
     vf.add_argument("--expect", action="append", default=[], help="text the page (with --run, the page that shows the run) must contain; repeatable")
-    for sp in (t, tr):
+    for sp in (t, sc, tr):
         sp.add_argument("--backend", choices=BACKEND_CHOICES, help="whisper backend (env SIGMA_WHISPER_BACKEND; default auto)")
     args = ap.parse_args(argv)
     if wt := other_worktree(Path.cwd()):
@@ -896,11 +916,11 @@ def _main(argv=None):
         from . import site
 
         return site.main(["--out", args.out, "--published", args.published] + (["--base-url", args.base_url] if args.base_url else []))
-    if args.cmd == "fetch":
+    if args.cmd == "scan":
         from . import heavy
 
         heavy.nice()
-    {"fetch": fetch, "transcribe": transcribe_run, "publish": publish, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "export-published": export_published, "dedupe-published": dedupe_published, "check-claims": check_claims, "mark": mark, "stats": stats, "library": library_cmd}[args.cmd](args)
+    {"scan": scan, "transcribe": transcribe_run, "publish": publish, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "export-published": export_published, "dedupe-published": dedupe_published, "check-claims": check_claims, "mark": mark, "stats": stats, "library": library_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":

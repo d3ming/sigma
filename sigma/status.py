@@ -16,7 +16,7 @@ from pathlib import Path
 import jsonschema
 
 EVAL_SAMPLE = 6  # stored episodes the weekly re-scores blind to measure drift
-WEEKLY_STAGES = ("fetch", "rank_prep", "readers", "rank_merge", "edit", "publish")
+RANKED_STAGES = ("fetch", "transcribe", "rank_prep", "readers", "rank_merge", "edit", "publish")
 CUSTOM_STAGES = ("fetch", "transcribe")
 PICK_STAGES = ("fetch", "transcribe", "rank_prep", "readers", "rank_merge", "edit", "export", "publish")
 
@@ -106,12 +106,11 @@ def _mtime(p: Path) -> float:
     return p.stat().st_mtime
 
 
-def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = None, env: dict | None = None) -> dict:
+def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = None) -> dict:
     run = Path(run)
     arg = arg or str(run)
-    env = os.environ if env is None else env
     manifest = _json(run / "manifest.json") if (run / "manifest.json").exists() else None
-    kind = run_kind(run, manifest) if manifest is not None else "weekly"
+    kind = run_kind(run, manifest) if manifest is not None else "weekly" if weekly else "scan"
     custom = kind == "custom"
     picks = [row for row in manifest.get("episodes", []) if row.get("user_pick")] if custom else []
     out = {"run": arg, "name": run.name, "kind": kind, "exists": run.is_dir(), "stages": {}, "blockers": [], "notes": []}
@@ -120,7 +119,7 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
         from . import scoreaudit
 
         out["notes"].append(scoreaudit.summary(scoreaudit.audit(run.resolve().parent.parent)))
-    stages = PICK_STAGES if picks else CUSTOM_STAGES if custom else WEEKLY_STAGES if kind == "weekly" else ()
+    stages = PICK_STAGES if picks else CUSTOM_STAGES if custom else RANKED_STAGES if kind in ("weekly", "scan") else ()
     for s in stages:
         st[s] = "pending"
 
@@ -131,7 +130,9 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
 
     if manifest is None:
         out["stages"]["fetch"] = "pending"
-        return finish("fetch", "command", "No manifest.json: fetch the episodes.", f"sigma fetch --days 7 --run-name {run.name}")
+        cmd = (f"sigma scan --weekly --run-name {run.name}" if kind == "weekly" else
+               f"sigma scan --since YYYY-MM-DD --until YYYY-MM-DD --run-name {run.name}")
+        return finish("fetch", "command", "No manifest.json: scan the window this run covers.", cmd)
     if kind == "daily":
         return _retired_daily(run, out, finish)
     st["fetch"] = "done"
@@ -145,7 +146,7 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
                      for k in ("fetch", "transcribe") if k in tm}
     if custom:
         return _custom(run, arg, manifest, out, finish, picks)
-    return _weekly(run, arg, manifest, out, finish, env)
+    return _ranked(run, arg, manifest, out, finish, kind)
 
 
 def _retired_daily(run, out, finish):
@@ -297,16 +298,34 @@ def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
     return True
 
 
-def _weekly(run, arg, manifest, out, finish, env):
+def _ranked(run, arg, manifest, out, finish, kind):
+    """A scan or weekly run: transcribe, score, edit, export."""
     st = out["stages"]
     tr = transcribe_state(run, manifest)
+    out["transcribe"] = tr
+    q = shlex.quote(arg)
     if tr["state"] in ("running", "starting"):  # scoring now would miss the episodes still in the queue
-        out["transcribe"] = tr
+        st["transcribe"] = "running"
         out["blockers"].append(f"transcribe still running, {tr['transcribed']}/{tr['total']} transcribed, "
-                               f"~{tr['audio_minutes_pending']} min of audio left")
-        return finish("rank_prep", "wait", f"Wait for transcribe to finish (log: {arg}/transcribe.log), then run status again.",
-                      f"sigma status {arg}")
-    if (done := _score(run, arg, out, finish, "ranked.json", EVAL_SAMPLE)) is not True:
+                               f"{tr['whisper_pending']} queued, ~{tr['audio_minutes_pending']} min of audio left")
+        return finish("transcribe", "wait", f"Wait for transcribe to finish (log: {arg}/transcribe.log), then run status again.",
+                      f"sigma status {q}")
+    if tr["state"] in ("not_started", "interrupted"):
+        st["transcribe"] = "failed" if tr["state"] == "interrupted" else "pending"
+        why = "was interrupted (no live process, no end recorded)" if tr["state"] == "interrupted" else "has not started"
+        out["blockers"].append(f"transcribe {why}; {tr['whisper_pending']} episodes to whisper")
+        return finish("transcribe", "command", f"Transcribe {why}: (re)start it detached; it is resumable.", restart_command(q))
+    st["transcribe"] = "done"
+    if tr["whisper_pending"]:
+        out["notes"].append(f"transcribe finished with {tr['whisper_pending']} eligible episodes still without a transcript")
+    if tr["errors"]:
+        out["notes"].append(f"{tr['errors']} episode(s) failed to transcribe (whisper_error)")
+    if tr["skipped_deliberate"]:
+        out["notes"].append(f"{tr['skipped_deliberate']} episode(s) skipped by transcription policy (see transcribe_skip in manifest.json)")
+    if tr["skipped_fixable"]:
+        out["notes"].append(f"{tr['skipped_fixable']} episode(s) have no transcript for a fixable reason (see transcribe_skip in manifest.json); "
+                            "they cannot be scored until `sigma transcribe --top 0` runs")
+    if (done := _score(run, arg, out, finish, "ranked.json", EVAL_SAMPLE if kind == "weekly" else 0)) is not True:
         return done
     ranked_p = run / "ranked.json"
     from . import editor, ranked

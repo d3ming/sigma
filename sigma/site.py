@@ -70,6 +70,8 @@ def issue_title(r: dict) -> str:
         return r["title"]
     if r["kind"] == "weekly":
         return f"Week of {human_date(r['date'])}"
+    if r["kind"] == "scan":
+        return f"Scan from {human_date(r['date'])}"
     return human_date(r["date"], weekday=r["kind"] == "daily")
 
 
@@ -600,7 +602,7 @@ def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | N
     if tr := latest_themes(runs):
         rest += f'<div style="margin-top:{"3.2em" if body else "0"}">{themes_brief(tr)}</div>'
     anchor = " id=issues"
-    for kind, heading in (("weekly", "Weekly issues"), ("custom", "Special issues")):  # a daily issue is its day in the Newest list above
+    for kind, heading in (("weekly", "Weekly issues"), ("scan", "Scans"), ("custom", "Special issues")):  # a daily issue is its day in the Newest list above
         if same := [x for x in runs if x["kind"] == kind and shown(x)]:
             rest += f'<h2{anchor}>{heading}</h2>{run_list(same)}'
             anchor = ""
@@ -1333,7 +1335,7 @@ def run_md(r: dict, reg: dict) -> str:
     eps = shown(r)
     out = [f"# {title}", ""]
     jl = absu("/runs/" + quote(r["name"]) + "/claims.jsonl")
-    out += [f"{'Weekly' if r['kind'] == 'weekly' else 'Daily'} issue: {plural(len(eps), 'episode')}, {plural(len(r['claims']), 'claim')}. "
+    out += [f"{ {'weekly': 'Weekly', 'scan': 'Scan'}.get(r['kind'], 'Daily')} issue: {plural(len(eps), 'episode')}, {plural(len(r['claims']), 'claim')}. "
             f"[This issue as JSONL]({jl}){themes_json_md(r)} · [Site index]({absu('/llms.txt')})", "", NOTE, ""]
     out += themes_md(r, reg, 2)
     for e in eps:

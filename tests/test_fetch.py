@@ -1,4 +1,4 @@
-"""`sigma fetch`, `sigma merge` and `sigma transcribe`: feeds in, a run folder out. Feeds, transcript files, yt-dlp and Whisper are fakes."""
+"""`sigma scan` and `sigma transcribe`: feeds in, a run folder out. Feeds, transcript files, yt-dlp and Whisper are fakes."""
 import json
 import os
 import subprocess
@@ -70,10 +70,13 @@ def web(monkeypatch):
     return seen
 
 
+WEEK_AGO = (NOW - timedelta(days=7)).date().isoformat()
+
+
 def fetch(tmp_path, name, *extra):
     (tmp_path / "sources.yaml").write_text(SOURCES)
-    main(["fetch", "--sources", str(tmp_path / "sources.yaml"), "--runs", str(tmp_path / "runs"), "--run-name", name, "--people", "",
-          "--days", "7", "--per-source", "3", *extra])
+    main(["scan", "--sources", str(tmp_path / "sources.yaml"), "--runs", str(tmp_path / "runs"), "--run-name", name, "--people", "",
+          "--since", WEEK_AGO, "--no-transcribe", "--per-source", "3", *extra])
     run = tmp_path / "runs" / name
     return run, json.loads((run / "manifest.json").read_text())
 
@@ -322,8 +325,8 @@ def test_rss_and_supplemental_youtube_keep_rss_and_skip_verified_copies_across_r
     monkeypatch.setattr(transcribe, "get_transcript", lambda episode, budget: (LONG, "podcast:transcript"))
 
     def run(name):
-        main(["fetch", "--sources", str(source), "--runs", str(tmp_path / "runs"), "--run-name", name,
-              "--people", "", "--days", "7", "--per-source", "2"])
+        main(["scan", "--sources", str(source), "--runs", str(tmp_path / "runs"), "--run-name", name,
+              "--people", "", "--since", WEEK_AGO, "--no-transcribe", "--per-source", "2"])
         return json.loads((tmp_path / "runs" / name / "manifest.json").read_text())
 
     first = run("first")
