@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-YTDLP_PACE = ["--sleep-requests", "2", "--sleep-interval", "10", "--max-sleep-interval", "30", "--limit-rate", "1M"]
+YTDLP_PACE = ["--sleep-requests", "2", "--sleep-interval", "10", "--max-sleep-interval", "30"]
 DOWNLOAD_SECONDS = int(os.environ.get("SIGMA_DOWNLOAD_SECONDS", "900"))  # a trickling server must not hold the queue
 DEFAULT_THREADS = 4  # faster-whisper CPU threads; SIGMA_WHISPER_THREADS overrides
 _model = None
