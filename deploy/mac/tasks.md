@@ -2,9 +2,7 @@
 
 The prompts a scheduler can run, word for word. Each is a thin wrapper: the work is in the prompt or skill it names.
 The operator chooses when each one runs, in whatever scheduler runs the agent; see [README.md](README.md). A clock time in a prompt below is a placeholder. Run output is saved under `SIGMA_DATA_ROOT`
-with `deploy/mac/data-commit.sh`. A data-only site update is a separate operator action: run `make publish` from the
-production `main` checkout after saving private data. Source changes go through an owner-reviewed release PR; scheduled
-tasks do not deploy the site.
+with `deploy/mac/data-commit.sh`. Scheduled tasks do not deploy the site; `make publish` does.
 
 ## X edition (weekdays, after the scan lands)
 

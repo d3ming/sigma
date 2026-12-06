@@ -46,7 +46,6 @@ a worker in a worktree needs and the briefs do not repeat.
 - Proof is the command in use on real data or a faithful copy, with what it printed, in the commit message or report.
   `make check` must pass; most changes need no new test (CONTRIBUTING.md).
 - A change to published data does not republish from a worker: name the days or runs it affects in your report. The
-  lead republishes them through the `develop`→`main` release PR and `make publish` from the release checkout; a worker
-  never runs `make publish`.
+  lead republishes them with `make publish`; a worker never runs it.
 - Report: commit hash and branch, the proof, numbers before and after when the change moves a number people read, and
   what you did not verify.

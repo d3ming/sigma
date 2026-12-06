@@ -58,16 +58,11 @@ transcribe ends. The script is safe to rerun: fetch is skipped when the run exis
 Set `SIGMA_DATA_ROOT` to a private data directory before running the jobs. The agent tasks save private changes with
 `deploy/mac/data-commit.sh`; that command lands only the configured data directory on private `main`.
 
-Promote source to `main` through a reviewed release PR. A passing release PR authorizes `make publish`; its frozen
-build and private-data checks must pass before tagging or upload. Private data lands on its own repository's `main`
-without changing the ingest checkout or unrelated dirty folders. A conflict stops publication. So does a build that
-lacks an episode the live site or the last deployment serves, or a scored episode; one left out on purpose is named with a
-reason in the data root's `withheld.json` (`python -m sigma.coverage --help`). The command details
-belong to `scripts/release.sh --help`. Keep automatic Git deployments disabled: a cloud build cannot read the private
-data root.
-
-A data-only publication can reuse the version tag while `main` is unchanged. A new source version needs a reviewed
-version bump. For a local site build without a Vercel account, use `deploy/mac/site-deploy.sh --site-only`.
+Publish with `make publish` from any checkout at `develop`'s head once its CI passed; `scripts/release.sh --help` owns
+the steps. A build that lacks an episode the live site or the last deployment serves, or a scored episode, stops it; one
+left out on purpose is named with a reason in the data root's `withheld.json` (`python -m sigma.coverage --help`). Keep
+automatic Git deployments disabled: a cloud build cannot read the private data root. For a local site build without a
+Vercel account, use `deploy/mac/site-deploy.sh --site-only`.
 
 The launchd label is `com.sigma.weekly`. The scheduled script uses the repository path passed to
 `deploy/mac/install.sh` through `SIGMA_REPO` or its own location.

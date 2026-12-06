@@ -37,7 +37,7 @@ in the commit message.
 
 ## Proposing a change
 
-Push changes to `develop` and propose a release PR into `main`. Keep source lists and editorial output in your configured data root; suggest generic examples instead of submitting a real follow list. Never commit `data/`, `runs/`, publication output, transcripts, `.env` content or local reference copies.
+Open a pull request into `develop`. Keep source lists and editorial output in your configured data root; suggest generic examples instead of submitting a real follow list. Never commit `data/`, `runs/`, publication output, transcripts, `.env` content or local reference copies.
 
 Run `make setup` once to install dependencies and the local hooks. Before pushing, run `scripts/check.sh` and exercise the affected command with real or clearly identified example inputs. Record the command, output and limits in the commit body. A passing offline suite does not prove a live deployment.
 

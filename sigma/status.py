@@ -237,7 +237,7 @@ def _owner_picks(run, arg, out, finish, ids):
                       "skills/ingest-request/SKILL.md")
     out["stages"]["export"] = "done"
     return finish("publish", "agent", "Verify the live episode and its Picks listing. If this export is not live, "
-                  "publish from reviewed main, then verify both before closing the request.", "make publish",
+                  "run make publish, then verify both before closing the request.", "make publish",
                   "skills/ingest-request/SKILL.md")
 
 

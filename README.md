@@ -50,10 +50,8 @@ independent rating; Find's picks filter includes episodes below the homepage rat
 
 Research lists special reports and articles. Set `"kind": "special-report"` in `research/posts/<slug>.json` to put a post in the report library. Add the slug to `research/index.json` only after the maintainer approves that draft. An invalid listed post stops the build.
 
-The site is built locally from private data and uploaded prebuilt. Push source changes to `develop`, then review a
-release PR into `main`. A passing release PR authorizes `make publish` (a post still needs the maintainer's yes): it checks the frozen build, saves private data
-to its repository's `main`, tags the version and uploads. Merging does not deploy. `scripts/release.sh --help` owns the
-commands, including a plan-only dry run.
+The site is built locally from private data and uploaded prebuilt by `make publish` from a `develop` head whose CI passed
+(a post still needs the maintainer's yes). `scripts/release.sh --help` owns what it checks and its dry run.
 
 ## Contribute
 

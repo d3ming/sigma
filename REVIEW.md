@@ -1,6 +1,6 @@
 # Review a change
 
-Read the exact proposed head and the code it changes. Review the `develop` → `main` release PR. A passing release PR authorizes publication through `make publish`.
+Read the exact proposed head and the code it changes.
 
 Report real wrong outcomes first, with a tight file and line reference (score >= 5 under the global 1–10 frequency × impact rule; file smaller items as issues). Keep speculative future cases and style preferences out of the blocking findings.
 
@@ -18,6 +18,6 @@ A missing value is not a bug when it is shown as missing. Public facts about a c
 
 Name what you checked, what you did not check and what you inferred. Leave the owner with the blocker and the smallest complete repair, not a list of possible refactors.
 
-Review once, fix material findings, then verify those fixes and the release gates. Stop when the frozen head passes
+Review once, fix material findings, then verify those fixes. Stop when the head passes
 and material findings are fixed or explicitly accepted. Record unrelated cleanup and accepted limits in the private
 issue tracker; do not restart a broad review after every fix.

@@ -9,15 +9,15 @@ the pipeline and the site. The owner's instance has a [Mac publisher and cloud c
 | An episode link alone from the owner requests a live Picks entry. Honor an explicit private scope. | [Ingest request](skills/ingest-request/SKILL.md) routes intake. `sigma status` drives Picks through checked export and live verification. |
 | A duplicate episode keeps its Pick flag and the Pick editorial’s source timestamps. | The site merges the editorial and its source before building the Picks index and episode page. |
 
-The publisher pushes to `develop`; contributors open PRs. Source reaches `main` through a reviewed `develop`→`main` PR. A passing release
-PR authorizes publication, including new public pages, without another owner approval, except a post. Use `make publish`. Merging alone does not deploy. Keep automatic Git deployments
+The publisher pushes to `develop`; contributors open PRs into `develop`, reviewed there. `make publish` from a `develop` head
+whose CI passed publishes it, including new public pages, without another owner approval, except a post. Keep automatic Git deployments
 disabled. Private migration notes never enter this repository or its history.
 
 ## Where things are
 
 - [SECURITY.md](SECURITY.md): what counts as private, and how to report a problem.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to propose a change and what stays out of the repo.
-- [REVIEW.md](REVIEW.md): how to review a change and the `develop`→`main` release PR.
+- [REVIEW.md](REVIEW.md): how to review a change.
 - [docs/architecture.md](docs/architecture.md): how the pipeline, data root and site fit together.
 - [deploy/mac/README.md](deploy/mac/README.md): the publisher's macOS setup.
 - [skills/test-audit](skills/test-audit/SKILL.md): whether a test earns its place; apply it to every added or changed test.
@@ -64,9 +64,7 @@ Everything else is yours to decide. Be bold with reversible work.
 - Use `--force-with-lease` for rewrites on `develop`; preserve other contributors' work.
 - **Prove a change by using it.** Run the command a person or a routine would run, on real inputs, and put the command
   and what it printed in the commit message. A passing test suite is not proof that a tool works.
-- Use at most one helper agent, unless the owner has asked you to coordinate others.
 - Use the project `podcast_editor` agent for episode editing; its model and effort live in `.codex/agents/podcast-editor.toml`.
-- Use the `prompt-engineer` skill for repository instruction-text changes.
 - Keep the active task list in the configured private data root. Add steers to it, preserve earlier work unless canceled, and summarize the changed and remaining tasks after a steer.
 
 ## Commands
@@ -80,7 +78,7 @@ Choose proof with [verify](skills/verify/SKILL.md) and its feature map.
 - UI: drive affected journeys and entry points; retain actions, results and browser evidence. HTTP/HTML checks do not prove interaction.
 - CLI/data: run the actual command in isolated data and inspect outputs and side effects. Keep automatic proof of grounding, calculations, privacy and stored-data integrity.
 - Instructions: run document guards; exercise changed instructions in a fresh context when practical.
-- Publication: use reviewed main, `make publish` and live checks. Never release fictional fixtures.
+- Publication: `make publish`, which ends with a live check. Never release fictional fixtures.
 
 ## Tests
 
