@@ -659,6 +659,25 @@ def dedupe_claims(root: str | Path | None = None, names: list[str] | None = None
     return out
 
 
+def _swap(a: Path, b: Path) -> None:
+    """Exchange two existing directories in one step, so a reader or a crash sees one or the other at each path, never
+    neither: renamex_np(RENAME_SWAP) on macOS, renameat2(RENAME_EXCHANGE) on Linux."""
+    import ctypes
+    import sys
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst, swap = os.fsencode(a), os.fsencode(b), ctypes.c_uint(2)
+    if sys.platform == "darwin":
+        rc = libc.renamex_np(src, dst, swap)
+    elif sys.platform.startswith("linux"):
+        rc = libc.renameat2(-100, src, -100, dst, swap)
+    else:
+        raise OSError(f"[published] no atomic directory swap on {sys.platform}")
+    if rc != 0:
+        err = ctypes.get_errno()
+        raise OSError(err, f"[published] swap failed: {os.strerror(err)}", str(b))
+
+
 def export(run_dir: str | Path, root: str | Path | None = None, name: str | None = None, resolver=None,
            top: int | None = None) -> tuple[Path, list[str]]:
     """Write published/<name>/ from the run folder (replacing what was there). Returns the folder and the files written.
@@ -697,6 +716,9 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
     stances = dest / STANCES  # labels (stance.py) are made after the export and outlive it: a re-export keeps them
     kept = stances.read_bytes() if stances.is_file() else None
     dest.parent.mkdir(parents=True, exist_ok=True)
+    for left in dest.parent.glob(f".{dest.name}.*"):
+        if left.is_dir() and not left.is_symlink():
+            shutil.rmtree(left)
     stage = Path(tempfile.mkdtemp(prefix=f".{dest.name}.", dir=dest.parent))
     try:
         if kept is not None:
@@ -721,8 +743,9 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
                 if hits := private_hits_file(p):
                     raise ValueError(f"[published] {p.name} looks private ({hits}); fix it before export")
         if dest.exists():
-            shutil.rmtree(dest)
-        os.replace(stage, dest)
+            _swap(stage, dest)
+        else:
+            os.rename(stage, dest)
     finally:
         if stage.exists():
             shutil.rmtree(stage)
