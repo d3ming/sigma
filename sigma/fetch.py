@@ -128,9 +128,8 @@ def fetch(args) -> Path:
     store = Store(args.db)
     run_dir = Path(args.runs) / (args.run_name or now.strftime("%Y-%m-%d"))
     run_dir.mkdir(parents=True, exist_ok=True)
-    lock = run_dir / "transcribe.lock"
-    if lock.exists() and pid_alive(pid := lock.read_text().strip()):
-        raise SystemExit(f"[fetch] {lock} held by running transcribe pid {pid}; wait for it to finish, then rerun")
+    if pid := transcriber(run_dir):
+        raise SystemExit(f"[fetch] {run_dir / 'transcribe.lock'} held by running transcribe pid {pid}; wait for it to finish, then rerun")
     path = run_dir / "manifest.json"
     prior = json.loads(path.read_text()) if path.exists() else None
     have = {e["episode_id"] for e in (prior or {}).get("episodes", [])}
@@ -310,13 +309,7 @@ def transcribe_run(args) -> Path:
     # News and market-recap shows are not whispered unless asked (--news): select.md rejects them, so their audio is
     # mostly wasted GPU time. A free transcript is still kept, and a custom run's picks are always wanted.
     skip_news = not custom and not getattr(args, "news", False)
-    lock = run_dir / "transcribe.lock"
-    if lock.exists() and not args.force:
-        pid = lock.read_text().strip()
-        if pid_alive(pid):
-            raise SystemExit(f"[transcribe] {lock} held by running pid {pid} (use --force)")
-        log(f"stale lock from dead pid {pid or '?'}; taking over")
-    lock.write_text(str(os.getpid()))
+    lock = take_run(run_dir)
     reuse = ReuseIndex(run_dir.parent, exclude=run_dir)
     from .timing import apply as timing_apply
 
@@ -435,7 +428,6 @@ def transcribe_run(args) -> Path:
     finally:
         for pf in prefetched.values():
             pf.cleanup()
-        lock.unlink(missing_ok=True)
 
         def finish(m):
             if done_ok + done_fail == 0 and prior_timing.get("transcribe", {}).get("end"):
@@ -453,6 +445,7 @@ def transcribe_run(args) -> Path:
             update_manifest(path, finish)
         except (OSError, ValueError):
             pass
+        os.close(lock)
     events.note(transcribed=done_ok, failed=done_fail, whisper_min=round(budget.used / 60, 1))
     log(f"finished, {round(budget.used / 60, 1)} min used")
     return run_dir
@@ -466,14 +459,42 @@ def is_news(e: dict) -> bool:
     return bool(e.get("news")) or bool(NEWS.search(f"{e.get('source', '')} {e.get('source_tag', '')}"))
 
 
-def pid_alive(pid: str) -> bool:
+def take_run(run_dir: Path) -> int:
+    """Hold the run's transcribe.lock for the life of this process (the kernel frees it when the process dies), with this
+    pid written in it for `sigma status`. A second transcribe of the run stops."""
+    import fcntl
+
+    fd = os.open(run_dir / "transcribe.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    for _ in range(10):  # transcriber() in `sigma status` holds a shared lock for an instant
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            time.sleep(0.05)
+    else:
+        pid = os.read(fd, 32).decode(errors="replace").strip() or "?"
+        os.close(fd)
+        raise SystemExit(f"[transcribe] {run_dir / 'transcribe.lock'} held by running pid {pid}")
+    os.ftruncate(fd, 0)
+    os.write(fd, str(os.getpid()).encode())
+    return fd
+
+
+def transcriber(run_dir: Path) -> str | None:
+    """Pid of the transcribe holding the run's lock ("?" before it has written it), else None."""
+    import fcntl
+
     try:
-        os.kill(int(pid), 0)
-    except (ValueError, ProcessLookupError):
-        return False
-    except PermissionError:
-        return True
-    return True
+        fd = os.open(run_dir / "transcribe.lock", os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        return os.read(fd, 32).decode(errors="replace").strip() or "?"
+    finally:
+        os.close(fd)
 
 
 def segments_from_md(text: str) -> list[dict]:
@@ -625,7 +646,6 @@ def queue_transcribe(run_dir: Path, minutes: float, db: str | None, python: str 
         proc = subprocess.Popen(cmd, stdout=log_file, stderr=subprocess.STDOUT, start_new_session=True,
                                 cwd=Path(__file__).resolve().parent.parent)
     # The child takes transcribe.lock a moment after it starts; until then `status` reads this marker as "starting".
-    # (Not the lock itself: the child refuses a lock naming a live pid.)
     (run_dir / "transcribe.queued").write_text(str(proc.pid))
     return proc.pid
 

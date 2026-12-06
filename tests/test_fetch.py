@@ -209,7 +209,7 @@ def test_transcribe_is_resumable_prefetches_and_records_failures(tmp_path, monke
     assert b["whisper_error"] == "HTTPError 404" and not b["has_transcript"]
     assert [f["episode_id"] for f in man["failures"]] == ["rss:b"] and man["failures"][0]["transient"] is False
     assert "rss:b" in (run / "transcribe.failed.log").read_text() and man["whisper_minutes"] == 5.0
-    assert not (run / "transcribe.lock").exists() and not any(os.path.exists(f) for f in files)  # downloaded audio is removed
+    assert fetch_mod.transcriber(run) is None and not any(os.path.exists(f) for f in files)  # downloaded audio is removed
     text = (run / a["file"]).read_text()
     assert "transcript_source: whisper base.en (2 min)" in text and "[0:10:00] bye b" in text and "_No transcript" not in text
     assert Store(db).db.execute("SELECT transcript_source FROM episodes WHERE id='rss:a'").fetchone()[0] == "whisper base.en (2 min)"

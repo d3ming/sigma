@@ -273,9 +273,9 @@ def test_status_follows_a_stuck_transcribe(day, monkeypatch):
     d = status(root)
     assert d["stage"] == "transcribe" and d["next"]["type"] == "command" and d["next"]["command"].startswith("nohup '/Users/me/My Venv/bin/python' -m sigma.cli transcribe ")
     assert " >> " in d["next"]["command"]  # appends: the first attempt's log survives
-    (run / "transcribe.lock").write_text(str(os.getpid()))
+    held = fetch_mod.take_run(run)
     assert status(root)["next"]["type"] == "wait" and status(root)["stages"]["transcribe"] == "running"
-    (run / "transcribe.lock").write_text("999999999")
+    os.close(held)
     m["timing"] = {"transcribe": {"start": "2026-10-23T10:00:00+00:00"}}
     (run / "manifest.json").write_text(json.dumps(m))
     assert status(root)["stages"]["transcribe"] == "failed"  # started, no end, nobody running

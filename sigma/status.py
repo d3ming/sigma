@@ -70,7 +70,7 @@ DELIBERATE_SKIPS = ("news or market-recap", "rerun of", "no audio or YouTube sou
 
 
 def transcribe_state(run: Path, manifest: dict) -> dict:
-    from .fetch import can_whisper
+    from .fetch import can_whisper, transcriber
     from .triage import verdict
 
     eps = manifest.get("episodes", [])
@@ -81,18 +81,16 @@ def transcribe_state(run: Path, manifest: dict) -> dict:
     todo = [e for e in missing if can_whisper(e) and not e.get("whisper_error")
             and not e.get("rerun") and verdict(e) is not False
             and not (e.get("transcribe_skip") or "").startswith(DELIBERATE_SKIPS)]
-    lock, pid = run / "transcribe.lock", None
-    if lock.exists():
-        pid = lock.read_text().strip()
+    pid = transcriber(run)
     t = (manifest.get("timing") or {}).get("transcribe", {})
-    running = bool(pid) and _pid_alive(pid)
+    running = pid is not None
     if running:
         state = "running"
     elif not t.get("end") and _starting(run):
         state = "starting"  # queued child alive but has not taken the lock yet
     elif t.get("end"):
         state = "finished"
-    elif t.get("start") or pid:
+    elif t.get("start"):
         state = "interrupted"  # started, no end, no live process: crashed or killed
     elif not todo:
         state = "finished"  # nothing to whisper
