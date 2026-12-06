@@ -211,14 +211,14 @@ def record_speakers(run: Path) -> dict:
 def speakers_cmd(args) -> None:
     import shutil
 
-    from . import published, speakers
+    from . import edit, published
 
     run = Path(args.run)
     try:
         if args.read:
             if not shutil.which("codex"):
                 sys.exit("[speakers] codex is not installed")
-            speakers.read_run(run, args.only, args.jobs)
+            edit.read_speakers(run, args.only, args.jobs)
         r = record_speakers(run)
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         sys.exit(f"[speakers] {exc}")

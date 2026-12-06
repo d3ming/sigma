@@ -122,37 +122,3 @@ def record_run(run_dir: str | Path, people) -> dict:
     manifest.update(run_dir / "manifest.json", apply)
     return stat
 
-
-def safe(episode_id: str) -> str:
-    return episode_id.replace(":", "_")
-
-
-def read_run(run_dir: str | Path, ids: list[str] | None = None, jobs: int = 4) -> list[str]:
-    """Have Codex read each episode's description and whole transcript (prompts/speakers.md) and write rank/speakers-<id>-out.json,
-    for the episodes that have a transcript and no such file yet, or just `ids`. Returns the ids it read. Run `record_run` after."""
-    from concurrent.futures import ThreadPoolExecutor
-
-    from . import edit
-
-    run_dir = Path(run_dir)
-    rank = run_dir / "rank"
-    rank.mkdir(exist_ok=True)
-    man = json.loads((run_dir / "manifest.json").read_text())
-    todo = [e for e in man["episodes"] if e.get("file") and (run_dir / e["file"]).is_file()
-            and (e["episode_id"] in ids if ids else not (rank / f"speakers-{safe(e['episode_id'])}-out.json").exists())]
-    template = (edit.ROOT / "prompts" / "speakers.md").read_text()
-    model, effort, _ = edit.agent()
-
-    def one(e: dict) -> str:
-        out = rank / f"speakers-{safe(e['episode_id'])}-out.json"
-        out.unlink(missing_ok=True)
-        facts = {"episode_id": e["episode_id"], "title": e.get("title") or "", "description": e.get("description") or "",
-                 "transcript": (run_dir / e["file"]).resolve(), "out": out.resolve()}
-        failure = edit.codex(template.format(**facts), rank, rank / f"speakers-{safe(e['episode_id'])}.log")
-        if failure or not out.is_file():
-            raise RuntimeError(f"{e['episode_id']}: {failure or 'the reader wrote no output'}")
-        return e["episode_id"]
-
-    print(f"[speakers] {len(todo)} episode(s) to read with {model} ({effort}), {jobs} at a time")
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        return list(pool.map(one, todo))
