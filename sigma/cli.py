@@ -696,10 +696,10 @@ def _main(argv=None):
                         description="Searches SIGMA_DATA_ROOT/runs (default: this checkout's data/runs). Reports the selected root and why copies were skipped. Exits 1 if no complete transcript was found.")
     tx.add_argument("episode_id")
     tx.add_argument("--json", action="store_true")
-    ed = sub.add_parser("edit", help="write the full editor.json entry (prompts/edit.md) for each ranked episode scoring --min-score or more that has none: one Codex run each, checked alone, then merged",
+    ed = sub.add_parser("edit", help="write the full editor.json entry (prompts/edit.md) for each owner pick (any score, no ranked.json needed), or else each ranked episode scoring --min-score or more, that has none: one Codex run each, checked alone, then merged",
                         description="Model and effort come from .codex/agents/podcast-editor.toml. Each draft is saved in <run>/edits/ and merged into editor.json only after `python -m sigma.editor` checks it against its transcript; a failed check is fed back to Codex up to --fixes times.")
     ed.add_argument("run")
-    ed.add_argument("--min-score", type=int, help="lowest score to write (default: 7, sigma.editor.MIN_SCORE)")
+    ed.add_argument("--min-score", type=int, help="lowest score to write in a run without owner picks (default: 7, sigma.editor.MIN_SCORE)")
     ed.add_argument("--limit", type=int, help="write at most this many episodes, best score first")
     ed.add_argument("--jobs", type=int, default=3, help="episodes written at the same time")
     ed.add_argument("--fixes", type=int, default=3, help="rewrites of a draft that fails the check, before giving up on it")

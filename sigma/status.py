@@ -202,10 +202,27 @@ def _custom(run, arg, manifest, out, finish, picks):
 
 
 def _owner_picks(run, arg, out, finish, ids):
-    from . import editor, rank
+    from . import edit, editor, rank
 
+    try:
+        edits = editor.load(run)
+    except (OSError, ValueError, jsonschema.ValidationError) as exc:
+        out["stages"]["edit"] = "failed"
+        out["blockers"].append(f"editor.json fails its check: {exc}")
+        return finish("edit", "agent", "Repair the episode edit and rerun its source check.",
+                      f"python -m sigma.editor {arg}", "prompts/edit.md")
+    unedited = ids - edits.keys()
+    editing = edit.holder(run)
+    if unedited and editing:
+        out["stages"]["edit"] = "running"
+        out["notes"].append(f"sigma edit running (pid {editing}; log: {arg}/edit.log)")
+    elif unedited and (run / "edit.log").exists():
+        out["notes"].append(f"an earlier sigma edit ended without an entry for every pick; read {arg}/edit.log before rerunning it")
     result = _score(run, arg, out, finish, "ranked.json", rescore=True)
     if result is not True:
+        if unedited and not editing:
+            out["next"]["also"] = {"summary": "The edit does not wait for scores: start it now, detached, and score while it runs.",
+                                   "command": f"nohup sigma edit {arg} >> {arg}/edit.log 2>&1 &", "prompt": "prompts/edit.md"}
         return result
     ranked = _json(run / "ranked.json")
     social = _json(run / rank.INFLUENCER_FILE)
@@ -215,16 +232,12 @@ def _owner_picks(run, arg, out, finish, ids):
         out["blockers"].append(f"Owner picks missing from ranked.json: {', '.join(sorted(missing))}")
         return finish("rank_prep", "command", "Prepare fresh scoring batches including the missing owner picks.",
                       f"sigma rank-prep {arg} --rescore")
-    try:
-        edits = editor.load(run)
-    except (OSError, ValueError, jsonschema.ValidationError) as exc:
-        out["stages"]["edit"] = "failed"
-        out["blockers"].append(f"editor.json fails its check: {exc}")
-        return finish("edit", "agent", "Repair the episode edit and rerun its source check.",
-                      f"python -m sigma.editor {arg}", "prompts/edit.md")
-    if ids - edits.keys():
+    if unedited and editing:
+        return finish("edit", "wait", f"Wait for sigma edit (pid {editing}) to finish, then run status again.",
+                      f"sigma status {arg}")
+    if unedited:
         return finish("edit", "command", "Write a source-checked editorial for each owner pick, regardless of score.",
-                      f"sigma edit {arg} --min-score 1", "prompts/edit.md")
+                      f"sigma edit {arg}", "prompts/edit.md")
     out["stages"]["edit"] = "done"
     exported = data_root() / "published" / run.name
     rows = _json(exported / "episodes.json") or []
@@ -360,4 +373,8 @@ def render_text(info: dict) -> str:
         lines.append(f"    follow: {nx['prompt']}")
     if nx.get("command"):
         lines.append(f"    run: {nx['command']}")
+    if also := nx.get("also"):
+        lines.append(f"  in parallel: {also['summary']}")
+        lines.append(f"    follow: {also['prompt']}")
+        lines.append(f"    run: {also['command']}")
     return "\n".join(lines)

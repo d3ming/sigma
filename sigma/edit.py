@@ -93,22 +93,60 @@ def merge(run: Path, entry: dict) -> None:
     os.replace(tmp, path)
 
 
+LOCK = "edit.lock"
+
+
+def holder(run: Path) -> str | None:
+    """Pid of the `sigma edit` holding the run's edit.lock ("?" before it has written it), else None."""
+    import fcntl
+
+    try:
+        fd = os.open(run / LOCK, os.O_RDONLY)
+    except FileNotFoundError:
+        return None
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return None
+    except BlockingIOError:
+        return os.read(fd, 32).decode(errors="replace").strip() or "?"
+    finally:
+        os.close(fd)
+
+
+def take_lock(run: Path) -> int:
+    """Hold the run's edit.lock for the life of this process, so a second `sigma edit` of the run (status offers it beside
+    the readers) stops instead of racing the first for the same drafts."""
+    import fcntl
+
+    fd = os.open(run / LOCK, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        pid = os.read(fd, 32).decode(errors="replace").strip() or "?"
+        os.close(fd)
+        sys.exit(f"[edit] {run / LOCK} held by running sigma edit pid {pid}; wait for it, then run status again")
+    os.ftruncate(fd, 0)
+    os.write(fd, str(os.getpid()).encode())
+    return fd
+
+
 def edit_cmd(args) -> None:
     run = Path(args.run).resolve()
     if not shutil.which("codex"):
         sys.exit("[edit] codex is not installed")
+    take_lock(run)
+    args.min_score = args.min_score or editor.MIN_SCORE
     try:
-        data = ranked.load(run / "ranked.json")
-        args.min_score = args.min_score or editor.MIN_SCORE
+        data = ranked.load(run / "ranked.json") if (run / "ranked.json").exists() else None
         todo = editor.unedited(run, data, args.min_score)
     except (OSError, ValueError, ranked.RankedError) as exc:
         sys.exit(f"[edit] {exc}")
     todo = todo[:args.limit] if args.limit else todo
     if not todo:
-        print(f"[edit] every transcribed ranked episode scoring {args.min_score}+ has an editor.json entry")
+        print("[edit] every episode that needs an editor.json entry has one")
         return
     model, effort, _ = agent()
-    print(f"[edit] {len(todo)} episode(s) scoring {args.min_score}+ to write with {model} ({effort}), {args.jobs} at a time")
+    print(f"[edit] {len(todo)} episode(s) to write with {model} ({effort}), {args.jobs} at a time")
     manifest = {r["episode_id"]: r for r in json.loads((run / "manifest.json").read_text())["episodes"]}
     (run / DRAFTS).mkdir(exist_ok=True)
     failed = []

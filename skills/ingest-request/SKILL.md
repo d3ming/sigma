@@ -28,7 +28,8 @@ For a scan, take the dates from the request and ask when it gives none: a guesse
 Then follow `sigma status <run>` through transcription, scoring, `sigma edit` and export, as for a weekly run.
 
 Follow `sigma status <run>` through each Picks stage. Reuse a complete transcript when available and score the Pick
-in its own run. At export, complete the independent source review below. The publisher runs `make publish`, then checks the production episode page and its entry under Picks before closing the private request.
+in its own run. The edit does not wait for scores: when status prints an `in parallel` command, start it first, then
+do the scoring step in the same turn, and run status again when both are done. At export, complete the independent source review below. The publisher runs `make publish`, then checks the production episode page and its entry under Picks before closing the private request.
 Contributors hand off through the private data PR in [operators.md](../../docs/operators.md). Record the live link or
 the exact failed gate in the request.
 

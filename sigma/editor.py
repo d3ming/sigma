@@ -7,9 +7,9 @@ from urllib.parse import urlsplit
 
 import jsonschema
 
-from . import entities, grounding, rank, report
+from . import entities, grounding, report
 from .fetch import segments_from_md
-from .ranked import load as load_ranked, owner_pick_ids, private_hits
+from .ranked import owner_pick_ids, private_hits
 
 FILE = "editor.json"
 MIN_SCORE = 7
@@ -104,21 +104,21 @@ def validate(run_dir: Path, data: dict) -> dict[str, dict]:
     return out
 
 
-def unedited(run_dir: str | Path, ranked: dict, min_score: int = MIN_SCORE) -> list[dict]:
-    """Transcribed ranked episodes scoring at least min_score that editor.json has no entry for, best score first.
-    Raises ValueError when the existing editor.json fails its check."""
+def unedited(run_dir: str | Path, ranked: dict | None, min_score: int = MIN_SCORE) -> list[dict]:
+    """Episodes that need an editor.json entry. In a run with owner picks: every transcribed pick, at any score and before
+    ranked.json exists (the editor never reads scores). Otherwise: transcribed ranked episodes scoring at least min_score,
+    best score first. Raises ValueError when the existing editor.json fails its check."""
     run_dir = Path(run_dir)
     have = load(run_dir)
     manifest = json.loads((run_dir / "manifest.json").read_text())
     transcribed = {row["episode_id"] for row in manifest.get("episodes", []) if row.get("has_transcript")}
-    candidates = ranked["episodes"]
-    picks = owner_pick_ids(manifest)
-    if picks and (social := run_dir / rank.INFLUENCER_FILE).is_file():
-        candidates = candidates + [e for e in load_ranked(social, ranking=False)["episodes"] if e["episode_id"] in picks]
-    rows = [e for e in candidates if (e.get("score") or 0) >= min_score and e["episode_id"] in transcribed
+    if picks := owner_pick_ids(manifest):
+        return [row for row in manifest["episodes"] if row["episode_id"] in picks & transcribed and row["episode_id"] not in have]
+    if ranked is None:
+        raise ValueError("ranked.json is required to choose which episodes to edit")
+    rows = [e for e in ranked["episodes"] if (e.get("score") or 0) >= min_score and e["episode_id"] in transcribed
             and e["episode_id"] not in have]
     return sorted(rows, key=lambda e: -e["score"])
-
 
 if __name__ == "__main__":
     import argparse
