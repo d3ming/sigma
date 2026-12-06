@@ -65,8 +65,8 @@ DELIBERATE_SKIPS = ("news or market-recap", "rerun of", "no audio or YouTube sou
 
 
 def transcribe_state(run: Path, manifest: dict) -> dict:
-    from .fetch import can_whisper, transcriber
-    from .triage import verdict
+    from .fetch import transcriber
+    from .triage import can_whisper, verdict
 
     eps = manifest.get("episodes", [])
     total = len(eps)

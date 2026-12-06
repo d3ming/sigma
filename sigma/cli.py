@@ -10,15 +10,13 @@ from . import events, verify
 from .config import STYLES
 from .fetch import DEFAULT_AUDIO_MINUTES, scan, transcribe_run
 from .paths import data_root
+from .people import people_file
 from .triage import DEFAULT_TOP
 from .whisper import BACKEND_CHOICES
 
 ROOT = Path(__file__).resolve().parent.parent
 
 
-
-def people_file() -> Path:
-    return data_root() / "people.yaml"
 
 def export(args) -> None:
     run_dir = Path(args.run).resolve()

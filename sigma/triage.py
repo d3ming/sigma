@@ -171,10 +171,13 @@ def backfill(eps: list[dict], run_dir) -> None:
             e["description"] = m.group(1).strip()[:1500] if m else ""
 
 
+def can_whisper(e: dict) -> bool:
+    """Audio to download: the feed enclosure, or else a YouTube video (yt-dlp audio)."""
+    return bool(e.get("audio_url") or e.get("youtube_id"))
+
+
 def candidates(eps: list[dict]) -> list[dict]:
     """Episodes triage decides on: no transcript yet, and audio to whisper (an enclosure or a YouTube video)."""
-    from .fetch import can_whisper
-
     return [e for e in eps if not e.get("has_transcript") and can_whisper(e)]
 
 

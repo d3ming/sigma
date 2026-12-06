@@ -9,6 +9,7 @@ from urllib.parse import quote_plus
 import yaml
 
 from .feedcache import image_url
+from .paths import data_root
 from .ingest import Episode, yt_json, canonical_id, in_window, parse_date
 from .config import check
 from .speakers import check_profile
@@ -51,6 +52,10 @@ class Person:
     @property
     def tag(self) -> str:
         return f"person:{self.name}"
+
+
+def people_file() -> Path:
+    return data_root() / "people.yaml"
 
 
 def load_people(path: str | Path) -> list[Person]:

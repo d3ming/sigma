@@ -100,7 +100,7 @@ def check_disk():
 
 
 def check_people():
-    from .cli import people_file
+    from .people import people_file
 
     p = people_file()
     return ("ok", f"watchlist {p}") if p.exists() else ("fail", f"no watchlist at {p}")

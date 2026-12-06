@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .config import Source, load_sources
 from .entities import slug
-from .links import _get, similar
+from .links import get_json, similar
 from .publication_policy import MIN_SCORE
 from .showlinks import fill, name_like
 
@@ -66,7 +66,7 @@ def _itunes_by_name(name: str, get) -> dict:
     return {}
 
 
-def resolve(url: str, get=_get, ytdlp=_ytdlp, parse=None) -> dict:
+def resolve(url: str, get=get_json, ytdlp=_ytdlp, parse=None) -> dict:
     """{name, rss, itunes_id, youtube_channel_id} for an Apple Podcasts, YouTube or feed url. Keys it cannot find are empty."""
     out = {"name": "", "rss": "", "itunes_id": None, "youtube_channel_id": ""}
     hit: dict = {}

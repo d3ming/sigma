@@ -44,7 +44,7 @@ def similar(a: str, b: str, min_words: int = 2) -> float:
     return SequenceMatcher(None, a2, b2).ratio()
 
 
-def _text(url: str, timeout: float = 15, data: bytes | None = None) -> str:
+def get_text(url: str, timeout: float = 15, data: bytes | None = None) -> str:
     hdr = {"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36"}
     with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=hdr), timeout=timeout) as r:
         return r.read().decode("utf-8", "replace")
@@ -155,7 +155,7 @@ def yt_matches(ep: dict, vtitle: str, channel: str = "", published: str | None =
     return False
 
 
-def yt_channel_rss(ep: dict, channel_id: str, fetch=_text) -> str | None:
+def yt_channel_rss(ep: dict, channel_id: str, fetch=get_text) -> str | None:
     xml = fetch(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}")
     for entry in re.findall(r"<entry>(.*?)</entry>", xml, re.S):
         vid = re.search(r"<yt:videoId>([^<]+)", entry)
@@ -166,14 +166,14 @@ def yt_channel_rss(ep: dict, channel_id: str, fetch=_text) -> str | None:
     return None
 
 
-def yt_oembed(vid: str, fetch=_text) -> dict | None:
+def yt_oembed(vid: str, fetch=get_text) -> dict | None:
     try:
         return json.loads(fetch(f"https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v={vid}"))
     except Exception:
         return None
 
 
-def yt_verify(ep: dict, url: str, published: str | None = None, fetch=_text, duration=None, own_channel: bool = False) -> str | None:
+def yt_verify(ep: dict, url: str, published: str | None = None, fetch=get_text, duration=None, own_channel: bool = False) -> str | None:
     """Agent- or search-supplied URL: keep it only if oEmbed title/channel match the episode."""
     vid = yt_id(url)
     meta = yt_oembed(vid, fetch) if vid else None  # oEmbed has no upload date: only the caller's date for THIS video counts
@@ -182,7 +182,7 @@ def yt_verify(ep: dict, url: str, published: str | None = None, fetch=_text, dur
     return None
 
 
-def yt_ddg(ep: dict, fetch=_text) -> str | None:
+def yt_ddg(ep: dict, fetch=get_text) -> str | None:
     """Free DuckDuckGo HTML search; often rate-limited ("anomaly" page), then returns None."""
     guests = " ".join(g["name"] for g in ep.get("guests") or [] if isinstance(g, dict))
     q = f"site:youtube.com {ep.get('show', '')} {guests or ep.get('title', '')}"
@@ -259,7 +259,7 @@ def _yt_pick(ep: dict, out: str, fetch, run, own_channel: bool = False) -> str |
 YT_LIST = "%(id)s\t%(title)s\t%(channel)s\t%(upload_date)s\t%(duration)s"
 
 
-def yt_ytsearch(ep: dict, fetch=_text, run=None) -> str | None:
+def yt_ytsearch(ep: dict, fetch=get_text, run=None) -> str | None:
     """Last resort, opt-in (Mac/residential IP; YouTube blocks servers): yt-dlp's ytsearch5, first with the show and the guest
     (or title), then with the title alone (the video may sit on another channel, e.g. a host's own). Results are only accepted
     through yt_verify (oEmbed title/channel match, then the upload date, looked up with a second yt-dlp call)."""
@@ -281,7 +281,7 @@ def channel_base(url: str | None) -> str:
     return re.sub(r"^https?://(?:www\.|m\.)?youtube\.com/", "https://www.youtube.com/", base)
 
 
-def yt_channel_uploads(ep: dict, channel_url: str, fetch=_text, run=None, newest: int = 60) -> str | None:
+def yt_channel_uploads(ep: dict, channel_url: str, fetch=get_text, run=None, newest: int = 60) -> str | None:
     """The show's own channel (opt-in, same limits as yt_ytsearch). YouTube's channel RSS only lists the last 15 videos and
     returns 404 today, so ask yt-dlp: the channel's search for the title, then its newest uploads (/videos) and newest live
     streams (/streams: a show such as TBPN publishes there only). Same oEmbed and date checks."""
@@ -303,7 +303,7 @@ def yt_channel_uploads(ep: dict, channel_url: str, fetch=_text, run=None, newest
 YT_URL = re.compile(r"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?[^\s\"'<>]*v=|live/|shorts/)|youtu\.be/)[\w-]{11}[^\s\"'<>]*")
 
 
-def yt_show_notes(ep: dict, fetch=_text) -> str | None:
+def yt_show_notes(ep: dict, fetch=get_text) -> str | None:
     """YouTube links the publisher put in the feed description/show notes; oEmbed-verified (notes often link other eps)."""
     seen = []
     for u in YT_URL.findall(ep.get("description") or ""):
@@ -315,7 +315,7 @@ def yt_show_notes(ep: dict, fetch=_text) -> str | None:
     return None
 
 
-def youtube(ep: dict, channel_id: str | None = None, fetch=_text, ytsearch: bool = False, run=None,
+def youtube(ep: dict, channel_id: str | None = None, fetch=get_text, ytsearch: bool = False, run=None,
             channel_url: str | None = None) -> str | None:
     """Order: known id, agent-supplied url, feed show notes, channel RSS, web search, then (ytsearch=True) the show's channel
     through yt-dlp (channel_url, or built from channel_id) and a general yt-dlp search."""
@@ -336,7 +336,7 @@ def youtube(ep: dict, channel_id: str | None = None, fetch=_text, ytsearch: bool
     return None
 
 
-def _get(url: str, timeout: float = 15) -> dict:
+def get_json(url: str, timeout: float = 15) -> dict:
     with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=timeout) as r:
         return json.loads(r.read().decode())
 
@@ -363,7 +363,7 @@ def is_homepage(url: str | None, site: str | None = None) -> bool:
     return False
 
 
-def itunes_episodes(collection_id: str, get=_get, cache: dict | None = None) -> list[dict]:
+def itunes_episodes(collection_id: str, get=get_json, cache: dict | None = None) -> list[dict]:
     """Episodes of one Apple collection (free iTunes Lookup, up to 200), or none when the lookup fails. An answer is cached
     per collection in `cache`; a failure is not, so each episode that needs it sees the failure."""
     if cache is not None and collection_id in cache:
@@ -446,7 +446,7 @@ def match_itunes_episode(title: str, published: str | None, eps: list[dict], min
     return best["trackViewUrl"].split("&uo=")[0] if best else None
 
 
-def apple_show_episode(title: str, published: str | None, apple_url: str | None, get=_get, cache: dict | None = None,
+def apple_show_episode(title: str, published: str | None, apple_url: str | None, get=get_json, cache: dict | None = None,
                        ident: dict | None = None) -> str | None:
     """Episode page on Apple Podcasts via the show's collection id from show_links.yaml."""
     cid = apple_collection_id(apple_url)
@@ -511,7 +511,7 @@ def spotify_episode(ep: dict, show_url: str | None = None, fetch=_spotify_page) 
     return None
 
 
-def apple_episode_link(ep: dict, show_apple: str | None, get=_get, cache: dict | None = None) -> str | None:
+def apple_episode_link(ep: dict, show_apple: str | None, get=get_json, cache: dict | None = None) -> str | None:
     """Apple Podcasts episode page, never the show page: the feed's own Apple episode url (an iTunes-discovered episode has
     one), else the strict iTunes match (guid or enclosure, or near-exact title and date) through the show's collection id."""
     for u in (ep.get("url"), ep.get("listen_url")):
@@ -555,7 +555,7 @@ def _watched(fn, failures: list):
 LOOKUP_WORKERS = 4
 
 
-def listen_links(rows: list[dict], shows: dict, srcs: dict | None = None, *, get=_get, fetch=_text, ytsearch: bool = True,
+def listen_links(rows: list[dict], shows: dict, srcs: dict | None = None, *, get=get_json, fetch=get_text, ytsearch: bool = True,
                  run=None, spotify_fetch=_spotify_page, failed: set | None = None) -> dict:
     """Per-episode listen links for publishing: {episode_id: {youtube_url, apple_url, spotify_url, spotify_kind}}, only keys
     that were found. `rows` carry title, show/source, published and whatever the manifest knows (youtube_id, url, description,

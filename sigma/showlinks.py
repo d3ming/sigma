@@ -11,7 +11,7 @@ from pathlib import Path
 
 import yaml
 
-from .links import _get, bad_url, similar
+from .links import get_json, bad_url, similar
 
 FIELDS = ("site", "youtube", "apple", "spotify")
 HEADER = ("# Per-podcast links, keyed by the id in sources.yaml. Edit any value to correct it: `sigma show-links`\n"
@@ -54,7 +54,7 @@ def _first(pattern: re.Pattern, text: str) -> str:
     return m.group(0) if m else ""
 
 
-def apple_show(src: dict, get=_get) -> str:
+def apple_show(src: dict, get=get_json) -> str:
     """Apple Podcasts show page: by itunes_id if the source has one, else a search that must match the feed URL."""
     feed = (src.get("rss") or "").rstrip("/")
     if src.get("itunes_id"):
@@ -113,12 +113,12 @@ def spotify_search(name: str, fetch=None) -> list[str]:
     are made in this process. Candidates still have to pass the Spotify title check."""
     import urllib.parse
 
-    from .links import _text
+    from .links import get_text
 
     if _DDG["blocked"]:
         return []
     q = urllib.parse.urlencode({"q": f"site:open.spotify.com/show {name} podcast"}).encode()
-    page = (fetch or _text)("https://html.duckduckgo.com/html/", data=q)
+    page = (fetch or get_text)("https://html.duckduckgo.com/html/", data=q)
     if "anomaly" in page.lower():
         _DDG["blocked"] = True
         return []
@@ -143,7 +143,7 @@ def yt_channel_search(name: str, run=None) -> str:
     return ""
 
 
-def discover(src: dict, get=_get, fetch=_page, parse=None, ytsearch: bool = False, search=None) -> dict:
+def discover(src: dict, get=get_json, fetch=_page, parse=None, ytsearch: bool = False, search=None) -> dict:
     found = {f: "" for f in FIELDS}
     if src.get("youtube_channel_id"):
         found["youtube"] = f"https://www.youtube.com/channel/{src['youtube_channel_id']}"

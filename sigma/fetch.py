@@ -21,7 +21,7 @@ from .ingest import counterparts, different_youtube_videos, is_rerun, video_id
 from .manifest import update as update_manifest
 from .transcribe import MIN_TRANSCRIPT_CHARS, fmt_ts, get_transcript, is_fallback, title_match, transcript_chars
 from .transcripts import Copy, choose, copy_of, norm_audio, partial
-from .triage import DEFAULT_TOP
+from .triage import DEFAULT_TOP, can_whisper
 from .whisper import Budget
 
 DEFAULT_AUDIO_MINUTES = 3600
@@ -601,11 +601,6 @@ class ReuseIndex:
             return None
         old = c.row
         return segments_from_md(c.path.read_text()), old["transcript_source"], f"{c.run}/{old['file']}", old.get("transcript_url"), old
-
-
-def can_whisper(e: dict) -> bool:
-    """Audio to download: the feed enclosure, or else a YouTube video (yt-dlp audio)."""
-    return bool(e.get("audio_url") or e.get("youtube_id"))
 
 
 def refresh_flags(manifest: dict, run_dir: Path, min_chars: int) -> dict:
