@@ -29,7 +29,7 @@ from .paths import data_root
 VERSION = 1
 STATUSES = ("ok", "warn", "fail", "skip", "start")
 LONG = {"scan", "transcribe"}  # also write a `start` line: a start with no end was interrupted
-QUIET = {"status", "doctor", "stats", "find", "library_query", "library_stats", "score_audit", "transcript", "site"}  # polling, reads and site builds: logged only on failure
+QUIET = {"status", "doctor", "find", "library_query", "library_stats", "score_audit", "transcript", "site"}  # polling, reads and site builds: logged only on failure
 # A problem line as the commands print it: "[command] warning: ...", "[command] invalid: ...", "[transcribe] 12:00:00 FAILED ...".
 # Anchored at the start of the line so data a command prints (a claim, a title) never marks the run as warn.
 PROBLEM = re.compile(r"^\[[\w-]+\] (?:\d\d:\d\d:\d\d )?(?:warning:|invalid:|FAILED\b)")
@@ -186,7 +186,7 @@ def discard() -> None:
 def command(args) -> None:
     """Called by cli.main once the command line is parsed: names the event the wrapper will write."""
     try:
-        if not _active or _active.get("step"):  # the outermost command names the event (`today` runs `daily` inside it)
+        if not _active or _active.get("step"):  # the outermost command names the event
             return
         step, run, quiet = describe(args)
         _active.update(step=step, run=run, quiet=quiet)

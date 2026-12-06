@@ -40,7 +40,6 @@
     },
     "optional": {"type": "object", "properties": {"seeds": {"type": "boolean"}, "missed": {"type": "boolean"}}},
     "readers": {"type": "object", "properties": {"batches": {"type": "integer"}, "done": {"type": "integer"}}},
-    "timing": {"type": "object"},
-    "recorded": {"type": "array", "items": {"type": "string"}, "description": "only with --record: timing marks written"}
+    "timing": {"type": "object"}
   }
 }

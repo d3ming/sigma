@@ -1,8 +1,4 @@
-"""Read-only run inspector: which stage a run folder is in and the single next action for an agent.
-
-`inspect_run` never writes. `record_boundaries` is the only writer (opt-in, `status --record`): it stamps
-select start/end and report start/end in manifest.json through the locked `timing.mark`.
-"""
+"""Read-only run inspector: which stage a run folder is in and the single next action for an agent."""
 from __future__ import annotations
 
 import json
@@ -10,7 +6,6 @@ import os
 import shlex
 import sys
 import time
-from datetime import datetime, timezone
 from pathlib import Path
 
 import jsonschema
@@ -351,52 +346,6 @@ def _ranked(run, arg, manifest, out, finish, kind):
                       f"sigma publish {arg}/ranked.json --top 15")
     st["publish"] = "done"
     return finish("done", "done", f"Finished. Exported to {exported}")
-
-
-def record_boundaries(run: str | Path, info: dict | None = None) -> list[str]:
-    """Stamp stage boundaries code can observe, once each, from file times. Returns what it recorded.
-
-    select.start = first look after transcribe ended; select.end = selected.json passed check (file mtime);
-    report.start = select end; report.end = report.md rendered (file mtime). Never overwrites a mark.
-    """
-    from .timing import mark
-
-    run = Path(run)
-    info = info or inspect_run(run)
-    if info.get("kind") != "daily" or not (run / "manifest.json").exists():
-        return []
-    t = (_json(run / "manifest.json") or {}).get("timing") or {}
-    iso = lambda p: datetime.fromtimestamp(_mtime(p), timezone.utc).isoformat(timespec="seconds")
-    done, s = [], info["stages"]
-    if s.get("transcribe") == "done" and not t.get("select", {}).get("start"):
-        end_t = _mtime(run / "selected.json") if (run / "selected.json").exists() else None
-        if end_t is None or end_t >= time.time():
-            mark(run, "select", "start")
-        else:  # selected.json already exists: start at its time so select.seconds is never negative
-            mark(run, "select", "start", iso(run / "selected.json"))
-        done.append("select start")
-    if s.get("select") == "done" and not t.get("select", {}).get("end"):
-        mark(run, "select", "end", iso(run / "selected.json"))
-        done.append("select end")
-        if not t.get("report", {}).get("start"):
-            mark(run, "report", "start", iso(run / "selected.json"))
-            done.append("report start")
-    if s.get("render") == "done" and not t.get("report", {}).get("end"):
-        mark(run, "report", "end", iso(run / "report.md"))
-        done.append("report end")
-    return done
-
-
-def log_stage(info: dict) -> None:
-    """Event log: one `status` line when the stage, the next action or the number of blockers differs from the run's last one.
-    The agent polls this every few minutes; only a change is news. Blockers and notes are printed once and otherwise lost."""
-    from . import events
-
-    ref = {"stage": info.get("stage"), "next": (info.get("next") or {}).get("type")}
-    n = {"blockers": len(info["blockers"]), "notes": len(info["notes"])}
-    if (last := events.last("status", info["name"])) and last.get("ref") == ref and (last.get("n") or {}).get("blockers") == n["blockers"]:
-        return
-    events.emit("status", info["name"], "warn" if info["blockers"] else "ok", n=n, warn=info["blockers"], ref=ref)
 
 
 def render_text(info: dict) -> str:

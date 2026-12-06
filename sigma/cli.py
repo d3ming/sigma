@@ -72,15 +72,8 @@ def publish(args) -> None:
 
 
 def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None) -> None:
-    """Bookkeeping code can do for the agent: stamp stage timings, and load a finished run into the library.
-    `top` is the weekly digest's top N, which themes.json evidence must sit in. Never fails the command that called it."""
-    from . import status
-
-    try:
-        if done := status.record_boundaries(run_dir):
-            print(f"[timing] recorded {', '.join(done)}")
-    except Exception as exc:
-        print(f"[timing] warning: could not record stage times: {type(exc).__name__}: {exc}")
+    """Export a finished run to data/published/ and load it into the library. `top` is the weekly digest's top N, which
+    themes.json evidence must sit in."""
     if ingest and not os.environ.get("SIGMA_NO_PUBLISHED"):
         from . import published
 
@@ -108,19 +101,6 @@ def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None) -> 
         except Exception as exc:
             events.note(library_failed=1)
             print(f"[library] warning: not ingested ({type(exc).__name__}: {exc}); run sigma library ingest {run_dir}")
-
-
-def mark(args) -> None:
-    from .timing import mark as do_mark
-
-    t = do_mark(Path(args.run), args.stage, args.event)["timing"]
-    print(f"[mark] {args.stage} {args.event} {t[args.stage][args.event]}" + (f" ({t[args.stage]['seconds']} s)" if args.event == "end" and "seconds" in t[args.stage] else ""))
-
-
-def stats(args) -> None:
-    from .timing import stats as table
-
-    print(table(Path(args.runs)), end="")
 
 
 def links(args) -> None:
@@ -372,15 +352,10 @@ def status_cmd(args) -> None:
 
     run = Path(args.run)
     info = st.inspect_run(run, arg=getattr(args, "label", None) or args.run, weekly=True if args.weekly else None)
-    if args.record:
-        info["recorded"] = st.record_boundaries(run, info)
-        st.log_stage(info)
     if args.json:
         print(json.dumps(info, indent=2, ensure_ascii=False))
     else:
         print(st.render_text(info))
-        if info.get("recorded"):
-            print(f"[status] recorded timing: {', '.join(info['recorded'])}")
 
 
 def score_audit_cmd(args) -> None:
@@ -695,12 +670,6 @@ def _main(argv=None):
     sl.add_argument("--ytsearch", action="store_true", help="also search YouTube (yt-dlp) for blank channels; Mac/residential IP only")
     sl.add_argument("--websearch", action="store_true",
                     help="also look for blank Spotify pages with a free DuckDuckGo search (stops at the first rate-limit page); results are title-checked")
-    mk = sub.add_parser("mark", help="record a stage start/end timestamp in the run's manifest.json")
-    mk.add_argument("stage", choices=["fetch", "transcribe", "select", "report", "publish"])
-    mk.add_argument("event", choices=["start", "end"])
-    mk.add_argument("--run", required=True)
-    st = sub.add_parser("stats", help="trend table across runs: stage durations, e2e and transcribed")
-    st.add_argument("--runs", default=str(DATA / "runs"))
     lib = sub.add_parser("library", help="durable insight library: ingest runs, query claims and transcripts, export")
     lsub = lib.add_subparsers(dest="lib_cmd", required=True)
     ldb = argparse.ArgumentParser(add_help=False)
@@ -734,7 +703,6 @@ def _main(argv=None):
     stp.add_argument("run")
     stp.add_argument("--json", action="store_true", help="machine-readable output (schema/status.schema.json)")
     stp.add_argument("--weekly", action="store_true", help="force the weekly (rank) flow instead of auto-detecting")
-    stp.add_argument("--record", action="store_true", help="also stamp select/report start/end timing the code can observe (the only write)")
     sa = sub.add_parser("score-audit", help="list stored scores whose transcript is partial, short of the media, superseded by a fuller copy, missing or changed since scoring; changes nothing")
     sa.add_argument("--json", action="store_true")
     tx = sub.add_parser("transcript", help="find the fullest complete transcript of an episode",
@@ -833,7 +801,7 @@ def _main(argv=None):
         from . import heavy
 
         heavy.nice()
-    {"scan": scan, "transcribe": transcribe_run, "publish": publish, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "export-published": export_published, "mark": mark, "stats": stats, "library": library_cmd}[args.cmd](args)
+    {"scan": scan, "transcribe": transcribe_run, "publish": publish, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "export-published": export_published, "library": library_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":

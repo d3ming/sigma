@@ -10,29 +10,14 @@ from sigma import timing
 from sigma.cli import main
 
 
-def test_stage_times_split_idle_from_active_and_stats_prints_the_trend(tmp_path, capsys):
-    m = {"episodes": []}
-    for st, a, b in [("fetch", "04:00", "04:05"), ("transcribe", "04:05", "04:15"), ("select", "09:00", "09:03"),
-                     ("report", "09:03", "09:05")]:
-        timing.apply(m, st, "start", f"2026-10-23T{a}:00+00:00")
-        timing.apply(m, st, "end", f"2026-10-23T{b}:00+00:00")
-    e2e = m["timing"]["e2e"]
-    assert m["timing"]["fetch"]["seconds"] == 300
-    assert e2e["active_seconds"] == 20 * 60 and e2e["idle_seconds"] == 4 * 3600 + 45 * 60  # 04:15 to 09:00 is waiting, not work
-    assert e2e["seconds"] == 5 * 3600 + 5 * 60
-    timing.apply(m, "transcribe", "start", "2026-10-23T10:00:00+00:00")  # failure seen: 2026-10-30 lost its first 37 minutes
+def test_a_restarted_transcribe_keeps_the_minutes_of_its_first_attempt():
+    """Failure seen: the 2026-10-30 run lost its first 37 minutes when transcribe restarted. 10 + 5 minutes by hand."""
+    m = {}
+    timing.apply(m, "transcribe", "start", "2026-10-23T04:05:00+00:00")
+    timing.apply(m, "transcribe", "end", "2026-10-23T04:15:00+00:00")
+    timing.apply(m, "transcribe", "start", "2026-10-23T10:00:00+00:00")
     timing.apply(m, "transcribe", "end", "2026-10-23T10:05:00+00:00")
-    assert m["timing"]["transcribe"]["seconds"] == 10 * 60 + 5 * 60
-    run = tmp_path / "2026-10-22"
-    run.mkdir()
-    ep = {"title": "x", "source": "Show", "source_tag": "", "tier": 2, "audio_url": None, "published": "2026-10-22"}
-    (run / "manifest.json").write_text(json.dumps({"episodes": [{**ep, "episode_id": "a", "has_transcript": True},
-                                                                {**ep, "episode_id": "b", "has_transcript": False}]}))
-    main(["mark", "select", "start", "--run", str(run)])
-    main(["mark", "select", "end", "--run", str(run)])
-    main(["stats", "--runs", str(tmp_path)])
-    out = capsys.readouterr().out
-    assert "2026-10-22" in out and "1/2" in out  # one of two episodes was transcribed
+    assert m["timing"]["transcribe"]["seconds"] == 15 * 60
 
 
 def test_event_log_leaves_a_failing_command_unchanged_and_two_writers_never_interleave(tmp_path, monkeypatch):
