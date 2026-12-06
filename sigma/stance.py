@@ -324,7 +324,7 @@ def _target(run: str | None, x: str | None, published: Path) -> tuple[Path, Path
     run_dir = Path(run)
     claims = Path(published) / run_dir.name / "claims.jsonl"
     if not claims.exists():
-        raise StanceError(f"no {claims}: publish the run first (sigma report / sigma publish)")
+        raise StanceError(f"no {claims}: export the run first (sigma export)")
     return run_dir / STANCE_DIR, Path(published) / run_dir.name / "stances.jsonl", claim_items(read_jsonl(claims), us), run_dir.name
 
 

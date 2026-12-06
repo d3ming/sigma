@@ -232,7 +232,7 @@ def _owner_picks(run, arg, out, finish, ids):
             or _json(exported / editor.FILE) != _json(run / editor.FILE)
             or not ids <= {row["episode_id"] for row in rows if row.get("user_pick")}):
         return finish("export", "agent", "Independently review the edit against its source, repair material findings, "
-                      "then export the checked Picks entry.", f"sigma publish {arg}/ranked.json",
+                      "then export the checked Picks entry.", f"sigma export {arg}",
                       "skills/ingest-request/SKILL.md")
     out["stages"]["export"] = "done"
     return finish("publish", "agent", "Verify the live episode and its Picks listing. If this export is not live, "
@@ -343,7 +343,7 @@ def _ranked(run, arg, manifest, out, finish, kind):
     exported = published.ROOT / run.name
     if _json(exported / "ranked.json") != _json(ranked_p) or _json(exported / editor.FILE) != _json(run / editor.FILE):
         return finish("publish", "command", "Render the digest and export into data/published/.",
-                      f"sigma publish {arg}/ranked.json --top 15")
+                      f"sigma export {arg} --top 15")
     st["publish"] = "done"
     return finish("done", "done", f"Finished. Exported to {exported}")
 

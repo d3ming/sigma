@@ -21,64 +21,70 @@ DATA = data_root()
 def people_file() -> Path:
     return DATA / "people.yaml"
 
-def publish(args) -> None:
+def export(args) -> None:
+    run_dir = Path(args.run).resolve()
+    if (run_dir / "ranked.json").exists():
+        check_ranked(run_dir, args.top, args.top_claims)
+    after_stage(run_dir, ingest=True, top=args.top, name=args.name)
+
+
+def check_ranked(run_dir: Path, top: int | None, top_claims: int) -> None:
     from . import ranked
     from .digest import render
 
     from . import links as links_mod, report
 
-    run_dir = Path(args.ranked).resolve().parent
     manifest_path = run_dir / "manifest.json"
     try:
         manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {}
-        data = json.loads(Path(args.ranked).read_text())
+        data = json.loads((run_dir / "ranked.json").read_text())
         warnings = ranked.validate(data, picks=ranked.owner_pick_ids(manifest))
     except (OSError, ValueError) as exc:
-        sys.exit(f"[publish] invalid: {exc}")
+        sys.exit(f"[export] invalid: {exc}")
     man = {r["episode_id"]: r for r in manifest.get("episodes", [])}
     for e in data["episodes"]:
         if not e.get("transcript_url") and (u := links_mod.transcript_link(man.get(e["episode_id"], {}))):
             e["transcript_url"] = u
     errors, grounding = report.ranked_verify(data, run_dir)
     for w in warnings + grounding:
-        print(f"[publish] warning: {w}")
+        print(f"[export] warning: {w}")
     errors += grounding
     if errors:
-        sys.exit("\n".join(f"[publish] invalid: {e}" for e in errors))
+        sys.exit("\n".join(f"[export] invalid: {e}" for e in errors))
     from . import themes
 
     if (run_dir / themes.FILE).exists():
-        _, theme_errors, theme_warnings = themes.check_run(run_dir, data, args.top)
+        _, theme_errors, theme_warnings = themes.check_run(run_dir, data, top)
         for w in theme_warnings:
-            print(f"[publish] warning: {w}")
+            print(f"[export] warning: {w}")
         theme_errors += theme_warnings
         if theme_errors:
-            sys.exit("\n".join(f"[publish] invalid: {e}" for e in theme_errors))
-        print(f"[publish] {themes.FILE} ok")
+            sys.exit("\n".join(f"[export] invalid: {e}" for e in theme_errors))
+        print(f"[export] {themes.FILE} ok")
     from . import published
 
     try:
         published.validate_claim_inputs(run_dir)
     except Exception as exc:
-        sys.exit(f"[publish] invalid: {exc}")
+        sys.exit(f"[export] invalid: {exc}")
     from . import showlinks
 
     shows = showlinks.by_name(DATA / "show_links.yaml")
-    md = render(data, top_claims=args.top_claims, top=args.top, show_links=shows)
-    out = Path(args.out or Path(args.ranked).with_name(f"digest-{data['week_of']}.md"))
-    out.write_text(md)
-    print(f"[publish] {out}")
-    after_stage(run_dir, ingest=True, top=args.top)
+    out = run_dir / f"digest-{data['week_of']}.md"
+    out.write_text(render(data, top_claims=top_claims, top=top, show_links=shows))
+    print(f"[export] {out}")
 
 
-def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None) -> None:
+
+
+def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None, name: str | None = None) -> None:
     """Export a finished run to data/published/ and load it into the library. `top` is the weekly digest's top N, which
     themes.json evidence must sit in."""
     if ingest and not os.environ.get("SIGMA_NO_PUBLISHED"):
         from . import published
 
         try:
-            dest, files = published.export(run_dir, top=top)
+            dest, files = published.export(run_dir, name=name, top=top)
             rel = dest.relative_to(ROOT) if dest.is_relative_to(ROOT) else dest
             print(f"[published] {rel}: {', '.join(files)}")
         except Exception as exc:
@@ -138,20 +144,7 @@ def speakers_cmd(args) -> None:
         sys.exit(f"[speakers] {exc}")
     print(f"[speakers] {args.run}: {r['named']} of {r['episodes']} episodes name a speaker")
     if (published.ROOT / run.resolve().name / "episodes.json").is_file():
-        print(f"[speakers] published/{run.resolve().name} is out of date: run `sigma export-published {args.run}` before publishing")
-
-
-def export_published(args) -> None:
-    from . import published
-    from .themes import ThemesError
-
-    try:
-        dest, files = published.export(Path(args.run), name=args.name, top=args.top)
-    except FileNotFoundError as exc:
-        sys.exit(f"[published] {exc}")
-    except ThemesError as exc:
-        sys.exit("\n".join(f"[published] invalid: {e}" for e in str(exc).splitlines()))
-    print(f"[published] {dest}: {', '.join(files)}")
+        print(f"[speakers] published/{run.resolve().name} is out of date: run `sigma export {args.run}` before publishing")
 
 
 def themes_check(args) -> None:
@@ -616,10 +609,6 @@ def _main(argv=None):
     sk.add_argument("--read", action="store_true", help="first have Codex read each episode's description and transcript (prompts/speakers.md) into rank/speakers-<id>-out.json; the ones already read are skipped")
     sk.add_argument("--only", nargs="+", metavar="EPISODE_ID", help="with --read: read only these episodes, again")
     sk.add_argument("--jobs", type=int, default=4, help="with --read: Codex runs at a time")
-    ep = sub.add_parser("export-published", help="copy a run's report/ranking outputs into data/published/<run>")
-    ep.add_argument("run")
-    ep.add_argument("--name", help="folder name under data/published/ (default: the run folder's name)")
-    ep.add_argument("--top", type=int, default=15, help="themes.json only: the digest's top N its evidence must sit in")
     rp = sub.add_parser("rank-prep", help="condense transcripts the library has not scored and split them into reader batches")
     rp.add_argument("run")
     rp.add_argument("--batches", type=int, default=4)
@@ -694,11 +683,12 @@ def _main(argv=None):
     le.add_argument("--until")
     le.add_argument("--out", help="file (default stdout)")
     lsub.add_parser("stats", parents=[ldb], help="what the library holds")
-    p = sub.add_parser("publish", help="validate ranked.json and render the digest")
-    p.add_argument("ranked")
-    p.add_argument("--out")
+    p = sub.add_parser("export", help="check a run's ranked.json and themes.json, render its digest, copy its outputs into "
+                                      "data/published/<run> and load it into the library (make publish deploys)")
+    p.add_argument("run")
+    p.add_argument("--name", help="folder name under data/published/ (default: the run folder's name)")
     p.add_argument("--top-claims", type=int, default=3)
-    p.add_argument("--top", type=int, help="digest only the top N ranked episodes (ranked.json keeps all)")
+    p.add_argument("--top", type=int, help="digest only the top N ranked episodes (ranked.json keeps all); themes.json evidence must sit in them")
     stp = sub.add_parser("status", help="where is this run, and what is the single next action (read-only)")
     stp.add_argument("run")
     stp.add_argument("--json", action="store_true", help="machine-readable output (schema/status.schema.json)")
@@ -801,7 +791,7 @@ def _main(argv=None):
         from . import heavy
 
         heavy.nice()
-    {"scan": scan, "transcribe": transcribe_run, "publish": publish, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "export-published": export_published, "library": library_cmd}[args.cmd](args)
+    {"scan": scan, "transcribe": transcribe_run, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":

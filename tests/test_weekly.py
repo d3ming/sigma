@@ -311,25 +311,25 @@ def test_publish_refuses_ungrounded_rankings(ranked_week, tmp_path, monkeypatch)
     ep_row(private, "a").update(reason="our holding is 5% of NVDA")
     (run / "ranked.json").write_text(json.dumps(private))
     with pytest.raises(SystemExit, match="private text"):
-        main(["publish", str(run / "ranked.json"), "--top", "5"])
+        main(["export", str(run), "--top", "5"])
     assert not list(run.glob("digest-*.md")) and not (root / "data" / "published").exists()
     bad_claims = json.loads(ranked)
     ep_row(bad_claims, "a")["claims"][0].update(timestamp=4000, claim=said)
     ep_row(bad_claims, "b")["episode_id"] = "rss:nope"
     (run / "ranked.json").write_text(json.dumps(bad_claims))
     with pytest.raises(SystemExit) as refusal:
-        main(["publish", str(run / "ranked.json"), "--top", "5"])
+        main(["export", str(run), "--top", "5"])
     assert all(msg in str(refusal.value) for msg in ("not in manifest.json", "past the end of the transcript", "copied verbatim"))
     assert not list(run.glob("digest-*.md")) and not (root / "data" / "published").exists()
     (run / "ranked.json").write_text(ranked)
     edit(run / "manifest.json", lambda m: next(e for e in m["episodes"] if e["episode_id"] == "rss:b").update(has_transcript=False))
     with pytest.raises(SystemExit):
-        main(["publish", str(run / "ranked.json"), "--top", "5"])
+        main(["export", str(run), "--top", "5"])
     assert not list(run.glob("digest-*.md"))
     # eleven copied words are a paraphrase
     (run / "manifest.json").write_text(manifest)
     edit(run / "ranked.json", lambda d: ep_row(d, "a")["claims"][0].update(claim=" ".join(said.split()[:11])))
-    main(["publish", str(run / "ranked.json"), "--top", "5"])
+    main(["export", str(run), "--top", "5"])
     assert list(run.glob("digest-*.md")) and (root / "data" / "published" / RUN / "ranked.json").exists()
 
 
@@ -340,7 +340,7 @@ def test_ranking_with_claims_without_a_manifest_is_refused(ranked_week, capsys):
     edit(run / "ranked.json", lambda d: ep_row(d, "a").update(url=""))
     capsys.readouterr()
     with pytest.raises(SystemExit, match="cannot ground claims"):
-        main(["publish", str(run / "ranked.json"), "--top", "5"])
+        main(["export", str(run), "--top", "5"])
     assert not list(run.glob("digest-*.md"))
 
 
@@ -348,7 +348,7 @@ def test_number_grounding_warnings_block_digest_publication(ranked_week):
     run = ranked_week
     edit(run / "ranked.json", lambda d: ep_row(d, "a")["claims"][0].update(claim="Revenue grew 93%."))
     with pytest.raises(SystemExit, match="number 93 not spoken"):
-        main(["publish", str(run / "ranked.json"), "--top", "5"])
+        main(["export", str(run), "--top", "5"])
     assert not list(run.glob("digest-*.md"))
 
 
@@ -374,12 +374,12 @@ def test_failure_seen_published_themes_are_grounded_in_source(ranked_week, monke
     data["themes"][1]["evidence"][1] = {"episode_id": "rss:c", "claim_index": 4}
     (run / "themes.json").write_text(json.dumps(data))
     with pytest.raises(SystemExit) as e:
-        main(["publish", str(run / "ranked.json"), "--top", "5"])
-    assert "[publish] invalid: themes: themes[1] 'Foundry timing': evidence[1] (rss:c claims[4])" in str(e.value)
+        main(["export", str(run), "--top", "5"])
+    assert "[export] invalid: themes: themes[1] 'Foundry timing': evidence[1] (rss:c claims[4])" in str(e.value)
     assert not list(run.glob("digest-*.md")) and not (root / "data" / "published").exists()
-    # export-published: a good file exports; a later refusal leaves the earlier export alone
+    # a good file exports; a later refusal leaves the earlier export alone
     (run / "themes.json").write_text(json.dumps(themes_json()))
-    main(["export-published", str(run), "--top", "5"])
+    main(["export", str(run), "--top", "5"])
     published_themes = root / "data" / "published" / RUN / "themes.json"
     assert published_themes.exists()
     published.validate_publication_inputs(root / "data" / "published", root / "runs")
@@ -395,13 +395,13 @@ def test_failure_seen_published_themes_are_grounded_in_source(ranked_week, monke
     with pytest.raises(ValueError, match="themes.json differs from source run"):
         published.validate_publication_inputs(root / "data" / "published", root / "runs")
     published_themes.write_bytes(valid_themes)
-    with pytest.raises(SystemExit, match=r"\[published\] invalid: themes: themes\[2\]"):
-        main(["export-published", str(run), "--top", "4"])
+    with pytest.raises(SystemExit, match=r"\[export\] invalid: themes: themes\[2\]"):
+        main(["export", str(run), "--top", "4"])
     assert (root / "data" / "published" / RUN / "themes.json").exists()
     # a re-export replaces the folder, so a file dropped from the run does not linger; a run with nothing to publish is refused
     (root / "data" / "published" / RUN / "stale.txt").write_text("old")
-    main(["export-published", str(run), "--top", "5"])
+    main(["export", str(run), "--top", "5"])
     assert not (root / "data" / "published" / RUN / "stale.txt").exists()
     (root / "runs" / "empty").mkdir()
     with pytest.raises(SystemExit, match="nothing published"):
-        main(["export-published", str(root / "runs" / "empty")])
+        main(["export", str(root / "runs" / "empty")])
