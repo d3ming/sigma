@@ -20,6 +20,9 @@ def repo(tmp_path, words=(WORD,), list_name=".private-words.sha256"):
     (tmp_path / "scripts").mkdir()
     for name in ("private_words.py", "private-words.sh"):
         (tmp_path / "scripts" / name).write_bytes((ROOT / "scripts" / name).read_bytes())
+    (tmp_path / "sigma").mkdir()
+    for name in ("__init__.py", "private_words.py"):
+        (tmp_path / "sigma" / name).write_bytes((ROOT / "sigma" / name).read_bytes())
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     if words is not None:
         salt = "0123456789abcdef"
