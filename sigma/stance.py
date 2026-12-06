@@ -32,10 +32,9 @@ import json
 import math
 import re
 import shutil
-from datetime import datetime
 from pathlib import Path
 
-from . import tickers
+from . import clock, tickers
 from .paths import data_root
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -163,14 +162,7 @@ def _plain(text) -> str:
     return " ".join(URL.sub(" ", str(text or "")).split())
 
 
-def _pacific_day(created_at, tz) -> str:
-    try:
-        return datetime.fromisoformat(str(created_at).replace("Z", "+00:00")).astimezone(tz).date().isoformat()
-    except ValueError:
-        return str(created_at or "")[:10]
-
-
-def _thread_roots(posts: list[dict]) -> dict[str, str]:
+def thread_roots(posts: list[dict]) -> dict[str, str]:
     """post id -> the id of its thread's first post present in the scan, for posts of one author's own thread. Two posts
     of the same handle are one thread when one replies to the other (`in_reply_to_id`, followed link by link) or when they
     share a `conversation_id`. A thread whose first post is outside the scan starts at its earliest present post."""
@@ -207,14 +199,11 @@ def post_items(posts: list[dict], quoted: dict, us: dict, names: dict | None = N
     """One item per scanned post that names a US ticker or reads like a market view. `names` maps a company name (lower
     case) to its US ticker (entities.py), so "Microsoft" counts without a cashtag. Reposts, replies to other people and
     posts with no words of their own (a bare link, an emoji over a quoted post) are not candidates. An author's replies to
-    themselves are one item with the first post of the thread (`_thread_roots`): its key, link and day are the first
+    themselves are one item with the first post of the thread (`thread_roots`): its key, link and day are the first
     post's, its text is the posts in order, and it is read once, so a thread makes one view and not one per post. The
     reader sees every post whole, with the posts they quote, so every one is read for market targets too. An item's date is
     the first post's day in Pacific time, where Sigma dates everything: an evening post is stamped UTC the next day."""
-    from . import board
-
-    tz = board.pacific_tz()
-    root_of = _thread_roots(posts)
+    root_of = thread_roots(posts)
     threads: dict[str, list[dict]] = {}
     for p in {str(p["id"]): p for p in posts if str(p.get("id")) in root_of}.values():  # a post listed twice counts once
         threads.setdefault(root_of[str(p["id"])], []).append(p)
@@ -232,7 +221,7 @@ def post_items(posts: list[dict], quoted: dict, us: dict, names: dict | None = N
             continue
         qs = [quoted[q] for q in dict.fromkeys(p.get("quoted_id") for p in members) if q and q in quoted]
         rest = [str(p["id"]) for p in members if str(p["id"]) != root_id]
-        out.append({"key": post_key(root["id"]), "kind": "post", "date": _pacific_day(root.get("created_at"), tz), "id": root["id"],
+        out.append({"key": post_key(root["id"]), "kind": "post", "date": clock.publication_day(root.get("created_at")), "id": root["id"],
                     "handle": root["handle"], "text": text, "candidates": cand, "market": True, **({"thread": rest} if rest else {}),
                     **({"quoted": "\n".join(f"@{q.get('handle')}: {_plain(q.get('text'))[:600]}" for q in qs)} if qs else {})})
     return out

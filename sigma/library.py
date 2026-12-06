@@ -94,9 +94,9 @@ def _day(value) -> str | None:
     raw = str(value or "")
     if not re.match(r"\d{4}-\d{2}-\d{2}", raw):
         return None
-    from . import board
+    from . import clock
 
-    return board.publication_day(raw)
+    return clock.publication_day(raw)
 
 
 def run_date(name: str, manifest: dict, ranked: dict | None, report: dict | None) -> str:

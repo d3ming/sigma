@@ -8,7 +8,7 @@ def test_an_edition_publishes_only_numbers_its_cited_posts_state_and_never_the_p
     """stated-rule (AGENTS.md "every claim is grounded"): a figure must be in the cited post's text,
     and the public file carries ids and Sigma's sentences, never the authors' text. The raw U+2028 in the text is
     failure-seen: the scanner's first scan reported that it broke the scan reader."""
-    from sigma import xdaily
+    from sigma import clock, xdaily
 
     monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
     (tmp_path / "accounts.json").write_text(json.dumps({"accounts": [{"handle": "someanalyst", "tier": "core", "type": "news"}]}))
@@ -208,7 +208,7 @@ def test_a_day_is_rebuilt_when_the_scan_grows_after_its_edition_and_done_again_o
     edition replaces the published one."""
     from argparse import Namespace
 
-    from sigma import xdaily
+    from sigma import clock, xdaily
 
     x, pub = tmp_path / "x", tmp_path / "pub"
     monkeypatch.setenv("SIGMA_X_DIR", str(x))
@@ -252,7 +252,7 @@ def test_a_day_is_rebuilt_when_the_scan_grows_after_its_edition_and_done_again_o
 
 def test_the_x_dir_uses_the_data_root_unless_sigma_x_dir_is_set(monkeypatch, tmp_path):
     """Stated rule: the private X scan data is under the configured data root, or SIGMA_X_DIR when explicitly set."""
-    from sigma import xdaily
+    from sigma import clock, xdaily
     from sigma.paths import data_root
 
     monkeypatch.delenv("SIGMA_X_DIR")
@@ -268,7 +268,7 @@ def test_scan_check_warns_about_accounts_the_scan_missed_but_still_passes(monkey
     not the author). Counts here are worked by hand from the three accounts below."""
     from types import SimpleNamespace
 
-    from sigma import xdaily
+    from sigma import clock, xdaily
 
     monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
     rows = [{"handle": h, "tier": "core", "type": "news"} for h in ("Active", "Quiet", "bot")]
@@ -298,7 +298,7 @@ def test_a_declared_sample_is_complete_only_while_the_scan_keeps_what_it_declare
     check holds the scan to the declaration. Without a declaration the same posts are not capped."""
     from types import SimpleNamespace
 
-    from sigma import xdaily
+    from sigma import clock, xdaily
 
     monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
     rows = [{"handle": h, "tier": "core", "type": "news"} for h in ("Busy", "Calm")]
@@ -348,14 +348,14 @@ def test_today_is_the_pacific_date_even_when_the_machine_clock_is_utc(monkeypatc
     """stated-rule (AGENTS.md: Sigma dates everything in Pacific time): 02:30 UTC on Oct 28 is 19:30 PDT on Oct 27, hand-worked."""
     from datetime import datetime, timezone
 
-    from sigma import xdaily
+    from sigma import clock, xdaily
 
     class Clock(datetime):
         @classmethod
         def now(cls, tz=None):
             return datetime(2026, 10, 28, 2, 30, tzinfo=timezone.utc).astimezone(tz)
 
-    monkeypatch.setattr(xdaily, "datetime", Clock)
+    monkeypatch.setattr(clock, "datetime", Clock)
     assert xdaily.today() == "2026-10-27"
 
 
@@ -365,7 +365,7 @@ def test_health_says_which_stage_went_quiet_from_the_x_dir_alone(monkeypatch, tm
     from datetime import datetime, timezone
     from types import SimpleNamespace
 
-    from sigma import xdaily
+    from sigma import clock, xdaily
 
     monkeypatch.setenv("SIGMA_X_DIR", str(tmp_path))
     now = datetime(2026, 10, 28, 12, 0, tzinfo=timezone.utc)

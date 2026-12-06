@@ -457,13 +457,13 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
             scans.add(day)
 
     if scans:
-        from . import board, stance, xdaily
+        from . import clock, stance, xdaily
 
     posts_by_day, thread_members_by_day = {}, {}
     for day in sorted(stance_days):
         posts = xdaily.read_jsonl(x_root / "scan" / day / "posts.jsonl")
         posts_by_day[day] = {str(p.get("id")): p for p in posts}
-        roots = stance._thread_roots(posts)
+        roots = stance.thread_roots(posts)
         members = {}
         for post_id, root_id in roots.items():
             if post_id != root_id:
@@ -488,7 +488,7 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
         ) if "thread" in row else True
         if (row.get("key") != stance.post_key(post_id) or post is None or
                 row.get("handle") != post.get("handle") or
-                row.get("date") != stance._pacific_day(post.get("created_at"), board.pacific_tz()) or
+                row.get("date") != clock.publication_day(post.get("created_at")) or
                 not valid_thread):
             raise ValueError(f"[published] X stance source mismatch for {day}")
     if sentence_days:

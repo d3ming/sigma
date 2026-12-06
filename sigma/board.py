@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date, datetime, timedelta, timezone
+from datetime import date
 from pathlib import Path
 
-from . import creators, signals_sentiment, stance, tickers
+from . import clock, creators, signals_sentiment, stance, tickers
 
 MAX_AGE_DAYS = 30
 UNSCORED_QUALITY = 0.6                               # an episode with no score, and every X post; else score / 10
@@ -149,31 +149,6 @@ def score(records: list[dict], today: date, us: dict) -> dict:
     return {"as_of": today.isoformat(), "rows": rows, "market": market, "days": MAX_AGE_DAYS}
 
 
-def pacific_tz():
-    """Pacific time, where the issues are dated: the site host's clock is often UTC, a day ahead every evening."""
-    try:
-        from zoneinfo import ZoneInfo
-        return ZoneInfo("America/Los_Angeles")
-    except Exception:  # no time zone database on the host: standard time is close enough
-        return timezone(timedelta(hours=-8))
-
-
-def publication_day(value) -> str:
-    raw = str(value or "")
-    try:
-        moment = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return raw[:10]
-    if len(raw) <= 10:
-        return moment.date().isoformat()
-    moment = moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(pacific_tz()).date().isoformat()
-
-
-def pacific_today() -> date:
-    return datetime.now(pacific_tz()).date()
-
-
 def build(published: Path, episodes: dict, today: date | None = None, us: dict | None = None) -> dict:
     us = tickers.load() if us is None else us
-    return score(collect(published, episodes, us, stance.labelled(published)), today or pacific_today(), us)
+    return score(collect(published, episodes, us, stance.labelled(published)), today or clock.pacific_today(), us)

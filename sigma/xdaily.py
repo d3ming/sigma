@@ -703,9 +703,9 @@ def status_cmd(args) -> None:
 def today() -> str:
     """Today's date in Pacific time, where Sigma dates everything, whatever the machine's own zone (a UTC server would roll
     over at 5 PM PT)."""
-    from zoneinfo import ZoneInfo
+    from . import clock
 
-    return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
+    return clock.pacific_today().isoformat()
 
 
 def doctor_check() -> tuple[str, str]:

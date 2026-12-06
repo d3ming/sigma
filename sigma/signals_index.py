@@ -24,7 +24,7 @@ import sys
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-from . import signals_sentiment, board, stance, tickers
+from . import signals_sentiment, board, clock, stance, tickers
 from .paths import data_root
 from .publication_policy import MIN_SCORE
 
@@ -52,7 +52,7 @@ def signals_dir(published: Path = PUBLISHED) -> Path:
 def post_time(post_id, tz=None) -> str:
     """When a post was made, from its id (X ids carry the time), as ISO 8601 in Pacific time."""
     ms = (int(post_id) >> 22) + SNOWFLAKE_EPOCH_MS
-    return datetime.fromtimestamp(ms / 1000, tz or board.pacific_tz()).isoformat(timespec="seconds")
+    return datetime.fromtimestamp(ms / 1000, tz or clock.PACIFIC).isoformat(timespec="seconds")
 
 
 def _row_id(key: str, ticker: str) -> str:
@@ -206,7 +206,7 @@ def podcast_rows(published: Path, day: str, labels: dict, names: dict, us: dict,
         for lab in labels[key]:
             if not lab.get("stance"):
                 continue
-            out.append(_row(key=key, date_=board.publication_day(c.get("published") or c.get("date") or day), lab=lab, names=names,
+            out.append(_row(key=key, date_=clock.publication_day(c.get("published") or c.get("date") or day), lab=lab, names=names,
                             speaker=speaker or "unknown", role=role, link=link,
                             source_kind=kind,
                             source_id=c.get("episode_id"), source_name=c.get("show") or "", origin_d=origin,
@@ -311,7 +311,7 @@ def build(day: str, published: Path = PUBLISHED, us: dict | None = None, now: da
         if left:
             missing.append({"source": "x", "reason": f"{left} scanned posts of {day} have no stance label yet"})
     signals = sorted(pod + xs, key=_order)
-    now = now or datetime.now(board.pacific_tz())
+    now = now or datetime.now(clock.PACIFIC)
     return {"schema_version": SCHEMA_VERSION, "date": day, "generated_at": now.isoformat(timespec="minutes"),
             "complete": not missing, "missing": missing,
             **_summary(signals, published, day, labels),
