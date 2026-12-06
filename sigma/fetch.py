@@ -292,6 +292,7 @@ def skip_reason(e: dict, *, top: int, skip_news: bool, reruns: bool, retry: bool
 def transcribe_run(args) -> Path:
     from .store import Store
     from . import whisper
+    from .triage import candidates, triage, verdict
 
     run_dir = Path(args.run)
     path = run_dir / "manifest.json"
@@ -325,9 +326,7 @@ def transcribe_run(args) -> Path:
     def start(m):
         prior_timing.update(json.loads(json.dumps(m.get("timing") or {})))
         timing_apply(refresh_flags(m, run_dir, min_chars), "transcribe", "start")
-        if top and ("triage" not in m or getattr(args, "retriage", False)):
-            from .triage import triage
-
+        if top and (getattr(args, "retriage", False) or any(verdict(e) is None for e in candidates(m["episodes"]))):
             people = load_people(args.people) if getattr(args, "people", None) and Path(args.people).exists() else []
             floor = not getattr(args, "no_tier1_floor", False)
             picked = triage(m, people, top, is_news=is_news, run_dir=run_dir, tier1_floor=floor)
@@ -345,7 +344,7 @@ def transcribe_run(args) -> Path:
             todo = [e for e in manifest["episodes"] if not e["has_transcript"] and can_whisper(e)
                     and e["episode_id"] not in tried and (retry or not e.get("whisper_error"))
                     and not (e.get("rerun") and not reruns) and not (skip_news and is_news(e))
-                    and (not top or e.get("triage", {}).get("whisper", True))]
+                    and (not top or verdict(e) is True)]
             todo.sort(key=lambda e: (is_news(e), -e.get("triage", {}).get("score", 0),
                                      not e.get("source_tag", "").startswith("person:"), e["episode_id"]))
             if yt_blocked is not None:

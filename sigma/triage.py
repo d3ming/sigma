@@ -171,6 +171,19 @@ def backfill(eps: list[dict], run_dir) -> None:
             e["description"] = m.group(1).strip()[:1500] if m else ""
 
 
+def candidates(eps: list[dict]) -> list[dict]:
+    """Episodes triage decides on: no transcript yet, and audio to whisper (an enclosure or a YouTube video)."""
+    from .fetch import can_whisper
+
+    return [e for e in eps if not e.get("has_transcript") and can_whisper(e)]
+
+
+def verdict(e: dict) -> bool | None:
+    """triage.whisper: True picked, False below the cap, None not triaged yet, which is never a pick."""
+    v = e.get("triage", {}).get("whisper")
+    return v if isinstance(v, bool) else None
+
+
 DEFAULT_TOP = 30  # whisper the top N by triage score; the audio budget, not this cap, is the real limit (a day has ~15-25 candidates)
 
 
@@ -202,8 +215,7 @@ def triage(manifest: dict, people, top: int, now: datetime | None = None, is_new
         if n and k:
             e["triage"]["score"] -= 25 * n
             e["triage"]["reasons"].append(f"same show #{n + 1}")
-    need = sorted((e for e in eps if not e.get("has_transcript") and e.get("audio_url")),
-                  key=lambda e: (-e["triage"]["score"], e["episode_id"]))
+    need = sorted(candidates(eps), key=lambda e: (-e["triage"]["score"], e["episode_id"]))
     def eligible(e):  # outside the top N, still worth whispering
         return not e.get("rerun") and e["episode_id"] not in clips and not any(r.startswith("off-domain") for r in e["triage"]["reasons"])
 

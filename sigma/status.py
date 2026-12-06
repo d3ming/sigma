@@ -71,6 +71,7 @@ DELIBERATE_SKIPS = ("news or market-recap", "rerun of", "no audio or YouTube sou
 
 def transcribe_state(run: Path, manifest: dict) -> dict:
     from .fetch import can_whisper
+    from .triage import verdict
 
     eps = manifest.get("episodes", [])
     total = len(eps)
@@ -78,7 +79,7 @@ def transcribe_state(run: Path, manifest: dict) -> dict:
     missing = [e for e in eps if not e.get("has_transcript")]
     deliberate = [e for e in missing if (e.get("transcribe_skip") or "").startswith(DELIBERATE_SKIPS)]
     todo = [e for e in missing if can_whisper(e) and not e.get("whisper_error")
-            and not e.get("rerun") and e.get("triage", {}).get("whisper", True)
+            and not e.get("rerun") and verdict(e) is not False
             and not (e.get("transcribe_skip") or "").startswith(DELIBERATE_SKIPS)]
     lock, pid = run / "transcribe.lock", None
     if lock.exists():

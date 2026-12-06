@@ -236,11 +236,13 @@ def test_triage_whispers_the_top_pick_and_every_other_tier_1_episode_unless_told
     fetch_mod.transcribe_run(targs(week("nofloor"), top=1, people=None, no_tier1_floor=True))
     assert calls == ["rss:a.mp3"]  # --top 1 means one
     calls.clear()  # three tier-2 episodes and --top 2: the third is not whispered, and the manifest says what triage decided
+    monkeypatch.setattr(whisper, "transcribe_youtube", lambda vid, b: calls.append(vid) or (LONG, 60.0, 60.0))
+    video = replace(ep("yt:vid", "Random video"), tier=2, audio_url=None, youtube_id="vid")  # audit probe: YouTube-only bypassed the cap
     run = make_run(tmp_path / "t2" / "r", [replace(ep(f"rss:{c}", t), tier=2) for c, t in
-                                           (("a", "Founder interview on AI chips"), ("b", "Random chat"), ("c", "CEO on guidance"))])
+                                           (("a", "Founder interview on AI chips"), ("b", "Random chat"), ("c", "CEO on guidance"))] + [video])
     fetch_mod.transcribe_run(targs(run, top=2, people=None))
-    assert len(calls) == 2 and "rss:b.mp3" not in calls
-    assert json.loads((run / "manifest.json").read_text())["triage"] == {"top": 2, "tier1_floor": True, "candidates": 3, "whisper": 2, "clips": {}}
+    assert sorted(calls) == ["rss:a.mp3", "rss:c.mp3"]
+    assert json.loads((run / "manifest.json").read_text())["triage"] == {"top": 2, "tier1_floor": True, "candidates": 4, "whisper": 2, "clips": {}}
 
 
 def test_fetch_merge_and_transcribe_wait_for_the_manifest_lock_and_still_land_their_edits(tmp_path, web, monkeypatch):
