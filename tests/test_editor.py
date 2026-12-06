@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from sigma import editor, entities, published, site
+from sigma import catalog, editor, entities, published, site
 
 
 def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path, monkeypatch):
@@ -48,7 +48,7 @@ def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path,
     assert exported["key_insights"] == edit["key_insights"] and exported["dense_summary"] == edit["dense_summary"]
     assert exported["references"] == edit["references"]
     assert exported["show_image_url"] == row["show_image_url"]
-    registry = site.build_episodes(site.load_runs(tmp_path / "published"))
+    registry = catalog.build_episodes(catalog.load_runs(tmp_path / "published"))
     assert registry[row["episode_id"]]["show_image_url"] == row["show_image_url"]
     site_dir = tmp_path / "site"
     site.build(tmp_path / "published", site_dir, entities_file=vocabulary)

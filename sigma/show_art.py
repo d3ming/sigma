@@ -135,7 +135,7 @@ def show_sources(episodes: Iterable[dict]) -> dict[str, str]:
 
 def main() -> None:
     import argparse
-    from .site import load_runs
+    from .catalog import load_runs
 
     parser = argparse.ArgumentParser(description="Prepare cached 180px PNG show art before an offline site build; unavailable artwork is omitted.")
     parser.add_argument("published", type=Path)

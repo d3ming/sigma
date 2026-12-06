@@ -154,7 +154,7 @@ def add_cmd(args) -> None:
     sources_path.write_text(new, encoding="utf-8")
     print(f'[source] added "{name}" ({sid}) at tier {args.tier}{styled}\n{line}')
     if topics:
-        from .site import person_slug
+        from .catalog import person_slug
 
         ents.setdefault("show_topics", {})[person_slug(name)] = topics
         ent_path.write_text(json.dumps(ents, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
@@ -175,9 +175,9 @@ def add_cmd(args) -> None:
 def stats_by_source(sources: list[Source], published: Path) -> dict:
     """{source id: scores, newest first} from published/, matching a show to its source by name or alias. These are interview scores
     only (the site's episode registry leaves influencer episodes out), so a `style: influencer` source has none to review yet."""
-    from . import site
+    from . import catalog
 
-    reg = site.build_episodes(site.load_runs(published))
+    reg = catalog.build_episodes(catalog.load_runs(published))
     by_name = {}
     for s in sources:
         for n in [s.name, *s.aliases]:
@@ -206,7 +206,7 @@ def advice(tier: int, scores: list[int], bar: int) -> str:
 
 
 def review_cmd(args) -> None:
-    from .site import person_slug
+    from .catalog import person_slug
 
     sources, _ = load_sources(args.sources)
     scores = stats_by_source(sources, Path(args.published))

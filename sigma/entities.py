@@ -2,7 +2,7 @@
 
 `data/entities.json` holds what people curate: the topic list, each show's topics, companies with aliases and
 topics, people with company and role, and the lens rules. It is JSON because the Vercel build has no YAML parser.
-Everything else is derived from published claims by `sigma.site`: a claim ticker names a company, a named speaker may have
+Everything else is derived from published claims (sigma.catalog) and shown by `sigma.site`: a claim ticker names a company, a named speaker may have
 a curated company, and a lens is a rule over an episode's show topics and companies.
 """
 from __future__ import annotations
@@ -101,7 +101,7 @@ def title_hits(ent: Entities, title: str, min_len: int = 4) -> list[str]:
 
 def unknown_names(ent: Entities, claims: list[dict], min_claims: int = NEW_NAME_MIN_CLAIMS) -> dict:
     """Names with `min_claims` or more claims and no curated entry: {"companies": [(name, claims)], "people": [(name, claims)]}.
-    A person counts when the file has no affiliation for them. `claims` are enriched claims (see sigma.site.enrich)."""
+    A person counts when the file has no affiliation for them. `claims` are enriched claims (see sigma.catalog.enrich)."""
     cos: Counter = Counter()
     ppl: Counter = Counter()
     for c in claims:
@@ -118,13 +118,13 @@ def unknown_names(ent: Entities, claims: list[dict], min_claims: int = NEW_NAME_
 # ---------------------------------------------------------------- commands: sigma entities check | backfill
 
 def _published_claims(published: Path):
-    """(runs, episode registry, enriched claims, people) for the checks, reading published/ as `sigma site` does."""
-    from . import site
+    """(runs, episode registry, people) for the checks, reading published/ as `sigma site` does; page addresses are not needed here."""
+    from . import catalog
 
-    runs = site.load_runs(published)
-    people = site.enrich(runs)
-    reg = site.build_episodes(runs)
-    return site, runs, reg, people
+    runs = catalog.load_runs(published)
+    people = catalog.enrich(runs, "")
+    reg = catalog.build_episodes(runs)
+    return runs, reg, people
 
 
 def problems(raw: dict) -> list[str]:
@@ -152,12 +152,13 @@ def check_cmd(args) -> None:
     except (OSError, ValueError) as e:
         raise SystemExit(f"[entities] cannot read {path}: {e}")
     ent = load(path)
-    site, runs, reg, _ = _published_claims(Path(args.published))
+    runs, reg, _ = _published_claims(Path(args.published))
+    from .catalog import person_slug, uniq_claims
     from . import creators
 
     bad = problems(raw) + [f"creators.json: {b}" for b in creators.check()]
-    new = unknown_names(ent, [c for r in runs for c in site.uniq_claims(r["claims"])])
-    shows = sorted({e["show"] for e in reg.values() if e["claims"] and e["show"] and not ent.show_topics.get(site.person_slug(e["show"]))})
+    new = unknown_names(ent, [c for r in runs for c in uniq_claims(r["claims"])])
+    shows = sorted({e["show"] for e in reg.values() if e["claims"] and e["show"] and not ent.show_topics.get(person_slug(e["show"]))})
     for b in bad:
         print(f"[entities] problem: {b}")
     for n, k in new["companies"]:
@@ -165,7 +166,7 @@ def check_cmd(args) -> None:
     for n, k in new["people"]:
         print(f'[entities] person with no company: "{slug(n)}"  ({k} claims; `sigma entities backfill` suggests one from their role)')
     for s in shows:
-        print(f'[entities] show with no topic: "{site.person_slug(s)}"  ({s})')
+        print(f'[entities] show with no topic: "{person_slug(s)}"  ({s})')
     print(f"[entities] {len(bad)} problems, {len(new['companies'])} new companies, {len(new['people'])} people without a company, "
           f"{len(shows)} shows without a topic")
     if bad:
@@ -178,7 +179,7 @@ def backfill_cmd(args) -> None:
     path = Path(args.file or ENTITIES_FILE)
     raw = json.loads(path.read_text(encoding="utf-8"))
     ent = load(path)
-    _, _, _, people = _published_claims(Path(args.published))
+    _, _, people = _published_claims(Path(args.published))
     found = {}
     for ps, p in sorted(people.items()):
         if ps in (raw.get("people") or {}):

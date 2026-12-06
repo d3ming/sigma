@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from sigma import claimdedupe, library, published, site
+from sigma import catalog, claimdedupe, library, published
 from tests.helpers import run_manifest
 
 EP = "rss:example-guest"
@@ -130,7 +130,7 @@ def test_an_episode_page_lists_a_point_once_even_when_two_runs_worded_it_differe
         (d / "report.json").write_text(json.dumps({"date": name, "title": "t", "key_insights": ["x"], "episodes": [{"episode_id": EP, "headline": "h"}]}))
         row = claim(text, 185, title="A guest on the S-1", show="Show", published=name, run=name, url="https://example.com/e", link="https://example.com/e")
         (d / "claims.jsonl").write_text(json.dumps(row) + "\n")
-    reg = site.build_episodes(site.load_runs(root))
+    reg = catalog.build_episodes(catalog.load_runs(root))
     assert [c["text"] for c in reg[EP]["claims"]] == [REPORT]
 
 

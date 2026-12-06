@@ -17,7 +17,7 @@ from pathlib import Path
 from .links import yt_id
 from .paths import data_root
 from .library import run_date
-from .site import episode_scores, one_release, scored_here, social_listed
+from .catalog import episode_scores, one_release, scored_here, social_listed
 
 WITHHELD = "withheld.json"
 LISTS = ("episodes.json", "social/episodes.json")
