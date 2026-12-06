@@ -27,7 +27,6 @@ from urllib.parse import urlsplit
 
 from .paths import data_root
 
-ROOT = data_root() / "published"
 FILES = ("selected.json", "report.json", "report.md", "ranked.json", "scores.json", "scores-influencer.json", "editor.json")
 STANCES = "stances.jsonl"
 MAX_BYTES = 1_000_000  # a published file this large is almost certainly not a report; keep it out of git
@@ -36,7 +35,6 @@ EPISODE_KEYS = ("episode_id", "title", "source", "tier", "style", "published", "
 
 
 LINK_KEYS = ("youtube_url", "apple_url", "spotify_url", "spotify_kind")
-DATA = data_root()
 
 
 def episodes(manifest: dict, found: dict | None = None, edits: dict | None = None) -> list[dict]:
@@ -80,7 +78,7 @@ def default_resolver(rows: list[dict], failed: set) -> dict:
     network failure kept from an answer go into `failed`."""
     from . import links, showlinks
 
-    return links.listen_links(rows, showlinks.by_name(DATA / "show_links.yaml"), links.sources_by_name(DATA / "sources.yaml"),
+    return links.listen_links(rows, showlinks.by_name(data_root() / "show_links.yaml"), links.sources_by_name(data_root() / "sources.yaml"),
                               failed=failed)
 
 
@@ -159,7 +157,7 @@ def relink(run_dir: str | Path, root: str | Path | None = None, name: str | None
     folder supplies what a lookup needs (guid, audio url, length, show notes). Returns {"episodes": n listed, "before": n
     without a link, "after": n without a link}."""
     run_dir = Path(run_dir).resolve()
-    dest = Path(root or ROOT) / (name or run_dir.name)
+    dest = Path(root or data_root() / "published") / (name or run_dir.name)
     try:
         previous = json.loads((dest / "episodes.json").read_text())
         manifest = json.loads((run_dir / "manifest.json").read_text())
@@ -656,7 +654,7 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
     from . import editor, themes
 
     run_dir = Path(run_dir).resolve()
-    dest = Path(root or ROOT) / (name or run_dir.name)
+    dest = Path(root or data_root() / "published") / (name or run_dir.name)
     srcs = [run_dir / f for f in FILES] + sorted(run_dir.glob("digest-*.md"))
     srcs = [p for p in srcs if p.is_file()]
     if not srcs:

@@ -70,7 +70,7 @@ def edit_one(run: Path, row: dict, source: Path, fixes: int) -> tuple[dict | Non
     safe = row["episode_id"].replace(":", "_")
     draft, log = drafts / f"{safe}.json", drafts / f"{safe}.log"
     _, _, role = agent()
-    facts = {"repo": ROOT, "transcript": source, "draft": draft, "episode_id": row["episode_id"], "entities": entities.ENTITIES_FILE}
+    facts = {"repo": ROOT, "transcript": source, "draft": draft, "episode_id": row["episode_id"], "entities": entities.entities_file()}
     entry, error, mine = check_draft(run, draft, row["episode_id"], source)
     runs = 0
     while entry is None and runs <= fixes:

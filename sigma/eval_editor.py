@@ -42,7 +42,7 @@ def main() -> int:
         parser.error("repeat trials with --repeat")
     run = args.run.resolve()
     output = args.output.resolve()
-    if any(output.is_relative_to(root) for root in (run, edit.ROOT, entities.ENTITIES_FILE.resolve().parent)):
+    if any(output.is_relative_to(root) for root in (run, edit.ROOT, entities.entities_file().resolve().parent)):
         parser.error("keep evaluation output outside the run and source checkout")
     manifest = json.loads((run / "manifest.json").read_text())
     row = next((row for row in manifest["episodes"] if row["episode_id"] == args.episode), None)
@@ -61,7 +61,7 @@ def main() -> int:
         source_file = args.prompt if relative == "prompts/edit.md" and args.prompt else edit.ROOT / relative
         shutil.copyfile(source_file, target)
         hashes[relative] = sha256(target)
-    shutil.copyfile(entities.ENTITIES_FILE, frozen / "entities.json")
+    shutil.copyfile(entities.entities_file(), frozen / "entities.json")
     snapshot = frozen / "source.md"
     shutil.copyfile(source, snapshot)
     manifest_copy = frozen / "manifest.json"
@@ -107,7 +107,7 @@ def main() -> int:
     rng.shuffle(order)
     validation_inputs = {
         edit.ROOT / "schema/editor.schema.json": hashes["schema/editor.schema.json"],
-        entities.ENTITIES_FILE: sha256(frozen / "entities.json"),
+        entities.entities_file(): sha256(frozen / "entities.json"),
         snapshot: sha256(snapshot),
         manifest_copy: sha256(manifest_copy),
     }

@@ -3,13 +3,14 @@ import json
 
 import pytest
 
-from sigma import catalog, editor, entities, published, site
+from sigma import catalog, editor, published, site
 
 
 def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path, monkeypatch):
     vocabulary = tmp_path / "entities.json"
     vocabulary.write_text(json.dumps({"topic_names": {"methods": "Methods"}, "show_topics": {"example-show": ["methods"]}}))
-    monkeypatch.setattr(entities, "ENTITIES_FILE", vocabulary)
+    (tmp_path / "site.json").write_text('{"base_url": "https://example.invalid"}\n')
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
     run = tmp_path / "runs" / "2026-01-01"
     run.mkdir(parents=True)
     source = run / "episode.md"

@@ -29,8 +29,6 @@ from .paths import data_root
 from .publication_policy import MIN_SCORE
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = data_root()
-PUBLISHED = DATA / "published"
 SCHEMA_VERSION = 1
 HORIZONS = (5, 21, 63)       # trading days: the ledger grades a call at each
 HOSTS = {"host", "co-host", "cohost", "hosts", "anchor", "interviewer", "narrator"}
@@ -45,7 +43,7 @@ class SignalsError(ValueError):
     pass
 
 
-def signals_dir(published: Path = PUBLISHED) -> Path:
+def signals_dir(published: Path) -> Path:
     return Path(published) / "signals"
 
 
@@ -76,7 +74,7 @@ def _roles(published: Path, run: str) -> dict[str, str]:
     try:
         from . import people
 
-        for p in people.load_people(DATA / "people.yaml"):
+        for p in people.load_people(data_root() / "people.yaml"):
             if p.role:
                 out.setdefault(p.name.lower(), p.role)
     except Exception:  # no yaml parser on the site host, or no file: the selected guests are enough
@@ -86,7 +84,7 @@ def _roles(published: Path, run: str) -> dict[str, str]:
 
 def _x_accounts() -> dict[str, dict]:
     try:
-        rows = json.loads((DATA / "x-accounts.json").read_text(encoding="utf-8")).get("accounts") or []
+        rows = json.loads((data_root() / "x-accounts.json").read_text(encoding="utf-8")).get("accounts") or []
     except (OSError, ValueError):
         return {}
     return {str(a["handle"]).lower(): a for a in rows if isinstance(a, dict) and a.get("handle")}
@@ -276,7 +274,7 @@ def _x_unlabelled(published: Path, day: str, labels: dict, us: dict) -> int | No
     return sum(1 for it in items if it["key"] not in labels)
 
 
-def build(day: str, published: Path = PUBLISHED, us: dict | None = None, now: datetime | None = None) -> dict:
+def build(day: str, published: Path, us: dict | None = None, now: datetime | None = None) -> dict:
     """The day's index document. Never raises for a missing source: it says what is missing."""
     try:
         d = date.fromisoformat(day)
@@ -337,7 +335,7 @@ def _of_the_day(row: dict) -> set[str]:
     return {"role", *row.get("inferred", [])}
 
 
-def source_problems(doc: dict, published: Path = PUBLISHED) -> list[str]:
+def source_problems(doc: dict, published: Path) -> list[str]:
     """A stored day checked against its sources without re-deriving it from today's follow lists: the same rows as a rebuild,
     equal in every field the labels and scans decide, and counts, aggregates and order that follow from the stored rows.
     A row's role, and its origin and horizon where the label gave none, belong to the day (_of_the_day)."""
@@ -361,7 +359,7 @@ def source_problems(doc: dict, published: Path = PUBLISHED) -> list[str]:
     return problems
 
 
-def write_index(published: Path = PUBLISHED) -> Path:
+def write_index(published: Path) -> Path:
     """published/signals/index.json: every day's file, newest first."""
     ad = signals_dir(published)
     days = []
@@ -419,7 +417,7 @@ def prune(published: Path, gone: set[str], affected_days=()) -> int:
     return removed
 
 
-def check(doc: dict, published: Path = PUBLISHED) -> list[str]:
+def check(doc: dict, published: Path) -> list[str]:
     """Problems with a document: the schema, a gradable row without target, direction or horizon, copied words, and (when
     `published` holds the labels) an X row whose post was pruned."""
     import jsonschema

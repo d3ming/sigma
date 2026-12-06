@@ -18,10 +18,6 @@ from pathlib import Path
 
 from .paths import data_root
 
-DATA = data_root()
-CREATORS_FILE = DATA / "creators.json"
-SOURCES_FILE = DATA / "sources.yaml"
-X_ACCOUNTS_FILE = DATA / "x-accounts.json"
 
 
 @dataclass
@@ -35,7 +31,7 @@ class Creator:
 
 def read_raw(path: Path | None = None) -> dict:
     """creators.json as written. A missing file lists no creators; an unreadable or malformed one raises."""
-    path = Path(path or CREATORS_FILE)
+    path = Path(path or data_root() / "creators.json")
     if not path.exists():
         return {}
     try:
@@ -66,11 +62,11 @@ def source_names(path: Path | None = None) -> dict[str, list[str]]:
     """{source id: [name, *aliases]} from sources.yaml."""
     from .config import load_sources
 
-    return {s.id: [s.name, *s.aliases] for s in load_sources(Path(path or SOURCES_FILE))[0]}
+    return {s.id: [s.name, *s.aliases] for s in load_sources(Path(path or data_root() / "sources.yaml"))[0]}
 
 
 def x_handles(path: Path | None = None) -> list[str]:
-    path = Path(path or X_ACCOUNTS_FILE)
+    path = Path(path or data_root() / "x-accounts.json")
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):

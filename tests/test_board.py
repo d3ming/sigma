@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from sigma import board, creators, stance, tickers
+from sigma import board, stance, tickers
 
 US = {"AAA": "Signals Inc", "BBB": "Beta Inc"}
 TODAY = date(2026, 10, 26)
@@ -42,7 +42,7 @@ def test_a_configured_creator_has_one_vote_across_video_and_x(tmp_path, monkeypa
     """Failure seen: a creator's video name and configured X handle counted as two independent voices."""
     path = tmp_path / "creators.json"
     path.write_text(json.dumps({"creators": [{"id": "ada", "name": "Ada Creator", "sources": ["ada-video"], "x": ["AdaTrades"]}]}))
-    monkeypatch.setattr(creators, "CREATORS_FILE", path)
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
     scores = board.score([
         {**rec("SPY", 2, "social", 0.8, "2026-10-25", "Ada Creator"), "key": "video"},
         {**rec("SPY", -2, "x", 0.6, "2026-10-26", "@adatrades"), "key": "creator-post"},

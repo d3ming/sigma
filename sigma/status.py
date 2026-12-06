@@ -10,6 +10,8 @@ from pathlib import Path
 
 import jsonschema
 
+from .paths import data_root
+
 EVAL_SAMPLE = 6  # stored episodes the weekly re-scores blind to measure drift
 RANKED_STAGES = ("fetch", "transcribe", "rank_prep", "readers", "rank_merge", "edit", "publish")
 CUSTOM_STAGES = ("fetch", "transcribe")
@@ -146,10 +148,9 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
 
 def _retired_daily(run, out, finish):
     """The daily edition is retired; its runs stay because their published output is still on the site."""
-    from . import published
-
-    if (published.ROOT / run.name).is_dir():
-        return finish("done", "done", f"A daily issue of the retired daily edition, exported to {published.ROOT / run.name}.")
+    exported = data_root() / "published" / run.name
+    if exported.is_dir():
+        return finish("done", "done", f"A daily issue of the retired daily edition, exported to {exported}.")
     return finish("retired", "agent", "A run of the retired daily edition that was never exported; nothing more is done with it.")
 
 
@@ -201,7 +202,7 @@ def _custom(run, arg, manifest, out, finish, picks):
 
 
 def _owner_picks(run, arg, out, finish, ids):
-    from . import editor, published, rank
+    from . import editor, rank
 
     result = _score(run, arg, out, finish, "ranked.json", rescore=True)
     if result is not True:
@@ -225,7 +226,7 @@ def _owner_picks(run, arg, out, finish, ids):
         return finish("edit", "command", "Write a source-checked editorial for each owner pick, regardless of score.",
                       f"sigma edit {arg} --min-score 1", "prompts/edit.md")
     out["stages"]["edit"] = "done"
-    exported = published.ROOT / run.name
+    exported = data_root() / "published" / run.name
     rows = _json(exported / "episodes.json") or []
     if (_json(exported / "ranked.json") != ranked
             or _json(exported / rank.INFLUENCER_FILE) != social
@@ -338,9 +339,7 @@ def _ranked(run, arg, manifest, out, finish, kind):
                       f"{editor.MIN_SCORE}+ that have none (one Codex run each, checked, then merged into editor.json).",
                       f"sigma edit {arg}", "prompts/edit.md")
     st["edit"] = "done"
-    from . import published
-
-    exported = published.ROOT / run.name
+    exported = data_root() / "published" / run.name
     if _json(exported / "ranked.json") != _json(ranked_p) or _json(exported / editor.FILE) != _json(run / editor.FILE):
         return finish("publish", "command", "Render the digest and export into data/published/.",
                       f"sigma export {arg} --top 15")

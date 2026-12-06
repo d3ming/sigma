@@ -14,12 +14,11 @@ from .triage import DEFAULT_TOP
 from .whisper import BACKEND_CHOICES
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA = data_root()
 
 
 
 def people_file() -> Path:
-    return DATA / "people.yaml"
+    return data_root() / "people.yaml"
 
 def export(args) -> None:
     run_dir = Path(args.run).resolve()
@@ -69,7 +68,7 @@ def check_ranked(run_dir: Path, top: int | None, top_claims: int) -> None:
         sys.exit(f"[export] invalid: {exc}")
     from . import showlinks
 
-    shows = showlinks.by_name(DATA / "show_links.yaml")
+    shows = showlinks.by_name(data_root() / "show_links.yaml")
     out = run_dir / f"digest-{data['week_of']}.md"
     out.write_text(render(data, top_claims=top_claims, top=top, show_links=shows))
     print(f"[export] {out}")
@@ -131,7 +130,7 @@ def record_speakers(run: Path) -> dict:
 def speakers_cmd(args) -> None:
     import shutil
 
-    from . import edit, published
+    from . import edit
 
     run = Path(args.run)
     try:
@@ -143,7 +142,7 @@ def speakers_cmd(args) -> None:
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         sys.exit(f"[speakers] {exc}")
     print(f"[speakers] {args.run}: {r['named']} of {r['episodes']} episodes name a speaker")
-    if (published.ROOT / run.resolve().name / "episodes.json").is_file():
+    if (data_root() / "published" / run.resolve().name / "episodes.json").is_file():
         print(f"[speakers] published/{run.resolve().name} is out of date: run `sigma export {args.run}` before publishing")
 
 
@@ -354,14 +353,14 @@ def status_cmd(args) -> None:
 def score_audit_cmd(args) -> None:
     from . import scoreaudit
 
-    report = scoreaudit.audit(DATA)
+    report = scoreaudit.audit(data_root())
     print(json.dumps(report, indent=1, ensure_ascii=False) if args.json else scoreaudit.render(report))
 
 
 def transcript_cmd(args) -> None:
     from . import transcripts
 
-    found = transcripts.locate(DATA, args.episode_id)
+    found = transcripts.locate(data_root(), args.episode_id)
     print(json.dumps(found, indent=1, ensure_ascii=False) if args.json else transcripts.render(found))
     if not found["chosen"]:
         sys.exit(1)
@@ -447,7 +446,7 @@ def entities_cmd(args) -> None:
 def library_cmd(args) -> None:
     from . import library
 
-    db = args.db or library.DEFAULT_DB
+    db = args.db or library.default_db()
     if args.lib_cmd != "ingest" and not Path(db).exists():
         sys.exit(f"[library] no library at {db}; run sigma library ingest runs/<name> (or --all) first")
     if args.lib_cmd == "ingest":
@@ -513,8 +512,8 @@ def add_scan_args(f) -> None:
                         help="the weekly issue: the 7 days before today plus today, run kind weekly, named <Monday>-weekly")
     f.add_argument("--until", type=pacific_day, metavar="YYYY-MM-DD",
                    help="with --since: last Pacific day of the window, inclusive (default: today, up to now)")
-    f.add_argument("--sources", default=str(DATA / "sources.yaml"))
-    f.add_argument("--runs", default=str(DATA / "runs"))
+    f.add_argument("--sources", default=str(data_root() / "sources.yaml"))
+    f.add_argument("--runs", default=str(data_root() / "runs"))
     f.add_argument("--only", help="comma-separated source ids")
     f.add_argument("--per-source", type=int, default=6, help="episodes kept per source in the window; the rest are listed in manifest sources.<id>.capped")
     f.add_argument("--people", default=str(people_file()), help="people watchlist; empty string disables")
@@ -591,7 +590,7 @@ def _main(argv=None):
     fd.add_argument("--min-minutes", type=int, default=20, help="drop anything shorter (default 20)")
     fd.add_argument("--json", action="store_true", help="a list of candidates that `custom-run --picks` reads as is")
     fd.add_argument("--people", default=str(people_file()))
-    fd.add_argument("--runs", default=str(DATA / "runs"), help="run folders searched for transcripts already made")
+    fd.add_argument("--runs", default=str(data_root() / "runs"), help="run folders searched for transcripts already made")
     cr = sub.add_parser("custom-run", help="build a one-off run from an episode URL or chosen candidates; does not transcribe")
     cr.add_argument("name", help="run folder name under --runs")
     cr_input = cr.add_mutually_exclusive_group(required=True)
@@ -599,8 +598,8 @@ def _main(argv=None):
     cr_input.add_argument("--notes-only", metavar="URL", help="ingest a YouTube or Apple episode for private notes without marking it as a user pick")
     cr_input.add_argument("--picks", help="JSON list of candidates, as `find --json` prints them (filtered by the agent)")
     cr.add_argument("--note", help="why this run exists; stored in the manifest")
-    cr.add_argument("--runs", default=str(DATA / "runs"))
-    cr.add_argument("--sources", default=str(DATA / "sources.yaml"), help="gives a pick the tier of its show (empty string: tier 2)")
+    cr.add_argument("--runs", default=str(data_root() / "runs"))
+    cr.add_argument("--sources", default=str(data_root() / "sources.yaml"), help="gives a pick the tier of its show (empty string: tier 2)")
     lk = sub.add_parser("links", help="look up again the listen links of every episode of a run already in data/published/<run>/ and update it in place")
     lk.add_argument("run")
     lk.add_argument("--name", help="the folder under data/published/ (default: the run folder's name)")
@@ -625,19 +624,19 @@ def _main(argv=None):
     for q in (sp, sm):
         q.add_argument("run", nargs="?", help="run folder, e.g. data/runs/2026-10-26 (its claims come from data/published/<run>/)")
         q.add_argument("--x", metavar="DATE", help="label the scanned X posts of DATE instead of a run")
-        q.add_argument("--published", default=str(DATA / "published"))
+        q.add_argument("--published", default=str(data_root() / "published"))
     sp.add_argument("--batch", type=int, default=BATCH, help="most items per reader file")
     ai = sub.add_parser("signals-index", help="write data/published/signals/<date>.json and index.json: every Signals signal of the day (schema/signals-index.schema.json); never waits, names what is missing")
     ai.add_argument("date", nargs="?", help="the Pacific day, YYYY-MM-DD")
     ai.add_argument("--all", action="store_true", help="rebuild every day already in data/published/signals/ (after a prune of an earlier day)")
-    ai.add_argument("--published", default=str(DATA / "published"))
+    ai.add_argument("--published", default=str(data_root() / "published"))
     tr = sub.add_parser("tickers-refresh", help="rebuild us-tickers.json (NYSE, Nasdaq, NYSE American, Cboe) from the SEC's list")
     tr.add_argument("--contact", help="contact address for the SEC's User-Agent (env SIGMA_SEC_CONTACT); never committed")
     tr.add_argument("--out", default=str(ROOT / "us-tickers.json"))
     se = sub.add_parser("score-eval", help="grade the scoring rubric against the gold set (see skills/score-eval)")
     ssub = se.add_subparsers(dest="eval_cmd", required=True)
     sflow = argparse.ArgumentParser(add_help=False)
-    sflow.add_argument("--flow", default=str(DATA / "score-eval"), help="eval folder (gold.jsonl, pairs.jsonl, variants)")
+    sflow.add_argument("--flow", default=str(data_root() / "score-eval"), help="eval folder (gold.jsonl, pairs.jsonl, variants)")
     spo = ssub.add_parser("pool", parents=[sflow], help="library episodes with a stored score and a transcript: gold candidates")
     spo.add_argument("--db")
     spo.add_argument("--json", action="store_true")
@@ -653,8 +652,8 @@ def _main(argv=None):
     tc.add_argument("run")
     tc.add_argument("--top", type=int, default=15, help="evidence must come from the top N ranked episodes (the digest's --top)")
     sl = sub.add_parser("show-links", help="fill blank per-podcast links (site, YouTube, Apple, Spotify) in show_links.yaml")
-    sl.add_argument("--sources", default=str(DATA / "sources.yaml"))
-    sl.add_argument("--file", default=str(DATA / "show_links.yaml"))
+    sl.add_argument("--sources", default=str(data_root() / "sources.yaml"))
+    sl.add_argument("--file", default=str(data_root() / "show_links.yaml"))
     sl.add_argument("--only", help="comma-separated source ids")
     sl.add_argument("--ytsearch", action="store_true", help="also search YouTube (yt-dlp) for blank channels; Mac/residential IP only")
     sl.add_argument("--websearch", action="store_true",
@@ -666,7 +665,7 @@ def _main(argv=None):
     li = lsub.add_parser("ingest", parents=[ldb], help="add runs to the library (idempotent; replaces a run's rows)")
     li.add_argument("run", nargs="*", help="run folders, e.g. runs/2026-10-23")
     li.add_argument("--all", action="store_true", help="every folder under --runs")
-    li.add_argument("--runs", default=str(DATA / "runs"))
+    li.add_argument("--runs", default=str(data_root() / "runs"))
     li.add_argument("--no-transcripts", action="store_true", help="claims only; skip the transcript text index")
     lq = lsub.add_parser("query", parents=[ldb], help="find claims (or transcript passages with --transcripts)")
     lq.add_argument("--ticker")
@@ -709,22 +708,22 @@ def _main(argv=None):
     si = sub.add_parser("site", help="build the site from the configured data root",
                         description="Reads published output from SIGMA_DATA_ROOT (default: repo/data). Research posts are selected by research/index.json, which lists slugs for research/posts/<slug>.json. Posts must match schema/research-post.schema.json and pass privacy checks; an invalid post stops the build before output is replaced.")
     si.add_argument("--out", default="dist")
-    si.add_argument("--published", default=str(DATA / "published"))
+    si.add_argument("--published", default=str(data_root() / "published"))
     si.add_argument("--base-url", default=None, help="public origin for absolute URLs (env SIGMA_BASE_URL)")
     en = sub.add_parser("entities", help="entities.json (topics, companies, people, lenses): list what is missing, suggest companies for people")
     esub = en.add_subparsers(dest="ent_cmd", required=True)
     ecom = argparse.ArgumentParser(add_help=False)
     ecom.add_argument("--file", help="entities file (default entities.json)")
-    ecom.add_argument("--published", default=str(DATA / "published"))
+    ecom.add_argument("--published", default=str(data_root() / "published"))
     esub.add_parser("check", parents=[ecom], help="new companies and people with 3+ claims, shows with no topic; exit 1 on a broken reference")
     ebf = esub.add_parser("backfill", parents=[ecom], help="suggest a company for people without one, from the role their claims gave")
     ebf.add_argument("--write", action="store_true", help="add the suggestions to entities.json")
     so = sub.add_parser("source", help="sources.yaml: add a show from an Apple Podcasts, YouTube or feed url, or review tiers against scores")
     ssub = so.add_subparsers(dest="src_cmd", required=True)
     scom = argparse.ArgumentParser(add_help=False)
-    scom.add_argument("--sources", default=str(DATA / "sources.yaml"))
-    scom.add_argument("--links", default=str(DATA / "show_links.yaml"))
-    scom.add_argument("--entities", default=str(DATA / "entities.json"))
+    scom.add_argument("--sources", default=str(data_root() / "sources.yaml"))
+    scom.add_argument("--links", default=str(data_root() / "show_links.yaml"))
+    scom.add_argument("--entities", default=str(data_root() / "entities.json"))
     sad = ssub.add_parser("add", parents=[scom], help="add a show at tier 2 (or say it is already a source), fill its links and topics")
     sad.add_argument("url", help="Apple Podcasts show or episode url, a YouTube video or channel url, or a feed url")
     sad.add_argument("--tier", type=int, choices=[1, 2, 3], default=2, help="default 2: triage picks its best episodes; tier 1 transcribes all")
@@ -735,14 +734,14 @@ def _main(argv=None):
     sad.add_argument("--news", action="store_true", help="daily news or market-recap show: not whispered unless transcribe --news")
     sad.add_argument("--dry-run", action="store_true")
     srv = ssub.add_parser("review", parents=[scom], help="per source: scored episodes, mean score, and whether the tier fits")
-    srv.add_argument("--published", default=str(DATA / "published"))
+    srv.add_argument("--published", default=str(data_root() / "published"))
     from . import xdaily
 
     xd = sub.add_parser("x", help="daily X edition: status, scan-check, prep, check, publish, prune (see skills/x-daily)")
     xsub = xd.add_subparsers(dest="x_cmd", required=True)
     xcom = argparse.ArgumentParser(add_help=False)
     xcom.add_argument("date", nargs="?", default=xdaily.today(), help="YYYY-MM-DD (default today)")
-    xcom.add_argument("--published", default=str(DATA / "published"))
+    xcom.add_argument("--published", default=str(data_root() / "published"))
     xst = xsub.add_parser("status", parents=[xcom], help="where the day stands and the one next step")
     xst.add_argument("--json", action="store_true")
     xsub.add_parser("scan-check", parents=[xcom], help="validate <x dir>/scan/<date>/ against schema/x-scan.schema.json; the scanner runs it before delivering")

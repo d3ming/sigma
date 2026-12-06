@@ -43,9 +43,6 @@ STYLE = WEB / "site.css"
 ASSETS = ROOT / "site-assets"  # favicon.svg, favicon.ico, apple-touch-icon.png, icon-192.png: copied to the site root
 ICONS = ('<link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="icon" href="/favicon.ico" sizes="48x48">'
          '<link rel="apple-touch-icon" href="/apple-touch-icon.png"><meta name="theme-color" content="#080a11">')
-CREATORS_FILE = data_root() / "creators.json"
-SOURCES_FILE = data_root() / "sources.yaml"
-ENTITIES_FILE = data_root() / "entities.json"
 
 
 def script(name: str) -> str:
@@ -1937,7 +1934,7 @@ def build(published: Path, out: Path, base_url: str | None = None, entities_file
         stage = Path(tempfile.mkdtemp(prefix=f".{out.name}.", dir=out.parent))
         try:
             stage.chmod(0o755)
-            result = _build(published, stage, entities_file or ENTITIES_FILE, research_posts)
+            result = _build(published, stage, entities_file or data_root() / "entities.json", research_posts)
             if out.exists():
                 gone = stage.with_name(stage.name + ".old")
                 out.rename(gone)
@@ -1953,7 +1950,7 @@ def build(published: Path, out: Path, base_url: str | None = None, entities_file
         BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON = old
 
 
-def show_styles(path: Path = SOURCES_FILE) -> dict[str, str]:
+def show_styles(path: Path) -> dict[str, str]:
     """{show name or alias: its style in sources.yaml today}. A show's current style decides where all of its episodes appear,
     so changing it moves past episodes too. A show not listed keeps the kind it was scored as."""
     if not path.exists():
@@ -1986,7 +1983,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
                 episode.pop(field, None)
                 if field in pick:
                     episode[field] = pick[field]
-    style = show_styles()
+    style = show_styles(data_root() / "sources.yaml")
     moved = {k: reg.pop(k) for k in [k for k, e in reg.items() if style.get(norm_show(e.get("show"))) == "influencer" and not e.get("user_pick")]}  # a show now marked Social leaves Deep everywhere, back to its first episode; its Social score lists it. An episode the owner sent stays in Deep
     pub = collect_tickers(runs)[0]
     shows = collect_shows(reg)
@@ -2034,10 +2031,10 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     for e in allreg.values():
         e["_show_art_url"] = artwork.get(e.get("show_image_url"), "")
     try:
-        source_of = creators.source_names(SOURCES_FILE)
+        source_of = creators.source_names(data_root() / "sources.yaml")
     except OSError:
         source_of = {}
-    crs = creators.load(CREATORS_FILE)
+    crs = creators.load(data_root() / "creators.json")
     show_owner = {norm_show(n): c.id for c in crs for s in c.sources for n in source_of.get(s, [])}
     views = x_views(published)
     cpages = {}  # creator id -> (creator, videos, posts): a creator with nothing to list has no page

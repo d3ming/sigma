@@ -7,6 +7,8 @@ Imports inside functions count: a cycle hidden behind a lazy import is still a c
 - No module imports another module's underscore-private name, as `from .m import _x` or as `m._x`, except ALLOWED_PRIVATE.
 - No `except ImportError` (or ModuleNotFoundError) in sigma/: a dependency is declared, not guessed at.
 - Only sigma/clock.py builds the Pacific zone (ZoneInfo("America/Los_Angeles")), except the modules in PACIFIC_PENDING.
+- No module calls paths.data_root() at import time (module body, class body, default argument or decorator): a path captured
+  then ignores a later SIGMA_DATA_ROOT, as the publication freeze sets one in-process.
 Every allowlist entry must still be needed: one that no longer matches fails, so the lists only shrink.
 
     python3 scripts/check_imports.py [ROOT]
@@ -25,6 +27,7 @@ SITE_IMPORTERS = {"cli"}
 PACIFIC_OWNER = "clock"
 PACIFIC = re.compile(r"""ZoneInfo\(\s*["']America/Los_Angeles""")
 IMPORT_ERRORS = {"ImportError", "ModuleNotFoundError"}
+ROOT_OWNER, ROOT_RESOLVER = "paths", "data_root"
 
 
 def imports(tree: ast.Module, mods: set[str]):
@@ -51,6 +54,20 @@ def imports(tree: ast.Module, mods: set[str]):
                         found.append((node.lineno, a.name, []))
                         alias[a.asname or a.name] = a.name
     return found, alias
+
+
+def import_time(node: ast.AST):
+    """Every node Python evaluates when the module is imported: function and lambda bodies are skipped, their defaults and
+    decorators are not."""
+    yield node
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        children = [*node.decorator_list, *node.args.defaults, *[d for d in node.args.kw_defaults if d]]
+    elif isinstance(node, ast.Lambda):
+        children = [*node.args.defaults, *[d for d in node.args.kw_defaults if d]]
+    else:
+        children = list(ast.iter_child_nodes(node))
+    for child in children:
+        yield from import_time(child)
 
 
 def cycles(graph: dict[str, set[str]]) -> list[set[str]]:
@@ -114,6 +131,12 @@ def check(root: Path) -> list[str]:
                 caught = node.type.elts if isinstance(node.type, ast.Tuple) else [node.type]
                 if any(isinstance(t, ast.Name) and t.id in IMPORT_ERRORS for t in caught):
                     problems.append(f"{rel}:{node.lineno}: catches an import error; declare the dependency instead")
+        if mod != ROOT_OWNER:
+            for node in import_time(tree):
+                if isinstance(node, ast.Call) and (
+                        (isinstance(node.func, ast.Name) and node.func.id == ROOT_RESOLVER) or
+                        (isinstance(node.func, ast.Attribute) and node.func.attr == ROOT_RESOLVER)):
+                    problems.append(f"{rel}:{node.lineno}: calls {ROOT_RESOLVER}() at import time; call it where the path is used")
         if mod != PACIFIC_OWNER:
             for i, text in enumerate(source.splitlines(), 1):
                 if PACIFIC.search(text):

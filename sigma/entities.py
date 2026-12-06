@@ -16,8 +16,11 @@ from pathlib import Path
 
 from .paths import data_root
 
-ENTITIES_FILE = data_root() / "entities.json"
 NEW_NAME_MIN_CLAIMS = 3  # `sigma entities check` lists names with this many claims and no entry
+
+
+def entities_file() -> Path:
+    return data_root() / "entities.json"
 
 
 def slug(s: str) -> str:
@@ -39,7 +42,7 @@ class Entities:
 def load(path: Path | None = None) -> Entities:
     """Read entities.json. A missing or broken file gives an empty set, so the site still builds."""
     try:
-        d = json.loads(Path(path or ENTITIES_FILE).read_text(encoding="utf-8"))
+        d = json.loads(Path(path or entities_file()).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         d = {}
     names = d.get("topic_names") or {}
@@ -146,7 +149,7 @@ def problems(raw: dict) -> list[str]:
 
 def check_cmd(args) -> None:
     """List what entities.json is missing: names with 3+ claims and no entry, shows with no topic. Exit 1 on broken references, in entities.json or in creators.json (its sources and X handles)."""
-    path = Path(args.file or ENTITIES_FILE)
+    path = Path(args.file or entities_file())
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as e:
@@ -176,7 +179,7 @@ def check_cmd(args) -> None:
 def backfill_cmd(args) -> None:
     """Suggest a company for each person without one, from the role the claims gave ("Amazon CEO" -> Amazon, CEO). --write adds
     them to entities.json; a person who already has an entry is never touched."""
-    path = Path(args.file or ENTITIES_FILE)
+    path = Path(args.file or entities_file())
     raw = json.loads(path.read_text(encoding="utf-8"))
     ent = load(path)
     _, _, people = _published_claims(Path(args.published))

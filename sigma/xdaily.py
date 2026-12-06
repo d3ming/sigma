@@ -63,9 +63,6 @@ def read_jsonl(p: Path) -> list[dict]:
     return [json.loads(line) for line in p.read_text(encoding="utf-8").split("\n") if line.strip()] if p.exists() else []
 
 
-ACCOUNTS = data_root() / "x-accounts.json"
-
-
 ACCOUNT_TYPES = ("calls", "analysis", "data", "macro", "news")
 
 
@@ -88,7 +85,7 @@ def account_problems(rows: list[dict]) -> list[str]:
 
 def accounts(path: Path | None = None) -> list[dict]:
     """The account list. A list with an unknown or missing type raises ValueError naming the bad entries."""
-    p = path or ACCOUNTS
+    p = path or data_root() / "x-accounts.json"
     rows = json.loads(p.read_text(encoding="utf-8")).get("accounts", []) if p.exists() else []
     if bad := account_problems(rows):
         raise ValueError(f"{p.name}: " + "; ".join(bad[:10]) + (f"; and {len(bad) - 10} more" if len(bad) > 10 else ""))
@@ -658,7 +655,7 @@ def doctor_check() -> tuple[str, str]:
     n = len(rows)
     scans = sorted((x_dir() / "scan").glob("*/manifest.json")) if (x_dir() / "scan").is_dir() else []
     if not n:
-        return "warn", f"no accounts in {ACCOUNTS}"
+        return "warn", f"no accounts in {data_root() / 'x-accounts.json'}"
     if not scans:
         return "warn", f"{n} accounts; no scan yet in {x_dir() / 'scan'}"
     age = (datetime.now(timezone.utc).date() - date.fromisoformat(scans[-1].parent.name)).days

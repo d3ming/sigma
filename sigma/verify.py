@@ -10,6 +10,7 @@ import urllib.request
 from urllib.parse import quote, urldefrag, urljoin
 
 from . import events
+from .paths import data_root
 
 REFRESH = re.compile(r'<meta http-equiv="refresh" content="\d+; *url=([^"]+)"', re.I)  # site.redirect_page's stand-in for a moved page
 
@@ -47,7 +48,7 @@ def signals_problems(base: str, day: str, counts: dict) -> list[str]:
         if key == "signals":
             from . import signals_index
 
-            out += [f"{url}: {p}" for p in signals_index.check(doc, signals_index.PUBLISHED)]
+            out += [f"{url}: {p}" for p in signals_index.check(doc, data_root() / "published")]
             if doc.get("date") != day:
                 out.append(f"{url}: the file is for {doc.get('date')}")
         elif day not in {d.get("date") for d in doc.get("days") or []}:

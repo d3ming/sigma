@@ -15,7 +15,6 @@ from pathlib import Path
 
 from .paths import data_root
 
-DEFAULT_DB = data_root() / "library.sqlite"
 CHUNK_SECONDS = 60
 CHUNK_CHARS = 1200
 
@@ -59,10 +58,14 @@ class LibraryMissing(ValueError):
 BUSY_MS = 30000
 
 
+def default_db() -> Path:
+    return data_root() / "library.sqlite"
+
+
 def connect(db: str | Path | None = None, write: bool = False) -> sqlite3.Connection:
     """Read commands open the file read-only and never touch the schema, so they do not need the write lock an
     ingest holds. Only the ingest path (write=True) creates the file and the schema."""
-    path = Path(db or DEFAULT_DB)
+    path = Path(db or default_db())
     if write:
         path.parent.mkdir(parents=True, exist_ok=True)
         con = sqlite3.connect(path, timeout=BUSY_MS / 1000)
@@ -562,6 +565,6 @@ def stats(db=None) -> dict:
             "SELECT ticker, COUNT(*) n FROM claim_tickers GROUP BY ticker ORDER BY n DESC, ticker LIMIT 10")],
     }
     con.close()
-    p = Path(db or DEFAULT_DB)
+    p = Path(db or default_db())
     out["db_bytes"] = p.stat().st_size if p.exists() else 0
     return out

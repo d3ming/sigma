@@ -188,7 +188,6 @@ def test_an_episode_is_scored_once_and_a_blind_re_score_never_replaces_it(week, 
     scores-influencer.json, never in the ranking, even with a 10 that would put it first."""
     root, first = week, week / "runs" / RUN
     monkeypatch.delenv("SIGMA_NO_LIBRARY")
-    monkeypatch.setattr(library, "DEFAULT_DB", root / "lib.sqlite")
     k = Episode(id="rss:k", source_id="show-k", source_name="Show K", tier=2, style="influencer", title="Episode k", url=url("k"),
                 published_at=datetime(2026, 10, 18, tzinfo=timezone.utc))
     row = write_episode(first, k, spoken({300: "we like the chip maker here and would trim under the fifty day line"}, filler="kilo", every=10),
@@ -288,7 +287,6 @@ def test_a_reader_output_made_for_older_input_is_not_merged(week, monkeypatch):
 def test_publish_refuses_ungrounded_rankings(ranked_week, tmp_path, monkeypatch):
     """prompts/rank.md and AGENTS.md: a ranking that breaks a rule, or a claim the transcript does not support, publishes nothing."""
     run, root = ranked_week, ranked_week.parent.parent
-    monkeypatch.setattr(published, "ROOT", root / "data" / "published")
     monkeypatch.delenv("SIGMA_NO_PUBLISHED")
     ranked = (run / "ranked.json").read_text()
     manifest = (run / "manifest.json").read_text()
@@ -367,7 +365,6 @@ def test_failed_public_export_stops_before_persistent_library_ingest(tmp_path, m
 
 def test_failure_seen_published_themes_are_grounded_in_source(ranked_week, monkeypatch):
     run, root = ranked_week, ranked_week.parent.parent
-    monkeypatch.setattr(published, "ROOT", root / "data" / "published")
     monkeypatch.delenv("SIGMA_NO_PUBLISHED")
     data = themes_json()
     data["themes"][1]["evidence"][1] = {"episode_id": "rss:c", "claim_index": 4}

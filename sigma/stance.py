@@ -35,10 +35,8 @@ import shutil
 from pathlib import Path
 
 from . import clock, tickers
-from .paths import data_root
 
 ROOT = Path(__file__).resolve().parent.parent
-PUBLISHED = data_root() / "published"
 STANCE_DIR = "stance"
 BATCH = 40              # items per reader file
 STANCE_RANGE = (-2, 2)
@@ -328,7 +326,7 @@ def _target(run: str | None, x: str | None, published: Path) -> tuple[Path, Path
     return run_dir / STANCE_DIR, Path(published) / run_dir.name / "stances.jsonl", claim_items(read_jsonl(claims), us), run_dir.name
 
 
-def prep(run: str | None, x: str | None = None, published: Path = PUBLISHED, batch: int = BATCH) -> dict:
+def prep(run: str | None, x: str | None, published: Path, batch: int = BATCH) -> dict:
     """Write in-N.json for the items nothing has labelled yet and the labelled ones still owed a market read. Refuses
     while an out-N.json waits to be merged, because new batches are numbered from 1 again."""
     folder, _, items, label = _target(run, x, published)
@@ -396,7 +394,7 @@ def check_output(data, batch_items: dict, us: dict) -> tuple[list[dict], list[st
     return rows, problems
 
 
-def merge(run: str | None, x: str | None = None, published: Path = PUBLISHED) -> dict:
+def merge(run: str | None, x: str | None, published: Path) -> dict:
     """Check every out-N.json against its in-N.json and append the new rows to the stances file. A key some file already
     holds keeps its label, except that an item offered for market labels only (`market_only`) gets a second row with
     them. On any problem nothing is written. Merged batches move to stance/merged/."""

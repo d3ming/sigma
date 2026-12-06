@@ -113,9 +113,10 @@ def build(tmp_path, *extra):
 
 @pytest.fixture(autouse=True)
 def no_real_entities(tmp_path, monkeypatch):
-    """`sigma site` reads entities.json from the repo; point it at an empty file so the fixture shows stay untagged."""
+    """`sigma site` reads entities.json from the data root; point it at an empty file so the fixture shows stay untagged."""
     (tmp_path / "entities.json").write_text("{}")
-    monkeypatch.setattr(site, "ENTITIES_FILE", tmp_path / "entities.json")
+    (tmp_path / "site.json").write_text('{"base_url": "https://example.invalid"}\n')
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
 
 
 def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
@@ -244,7 +245,7 @@ def test_entities_filter_shows_companies_and_lenses(tmp_path):
     out = tmp_path / "dist"
     main(["site", "--out", str(out), "--published", str(pub)])
     assert 'id="chips"' not in (out / "shows/index.html").read_text() and "lensbar" not in (out / "index.html").read_text()  # no entities, no filters
-    site.ENTITIES_FILE.write_text(json.dumps(ENTITIES))
+    (tmp_path / "entities.json").write_text(json.dumps(ENTITIES))
     main(["site", "--out", str(out), "--published", str(pub)])
     index = (out / "shows/index.html").read_text()
     ai, chips, other = index.index('id="ai"'), index.index('id="chips"'), index.index('id="other"')
@@ -268,7 +269,7 @@ def test_entities_filter_shows_companies_and_lenses(tmp_path):
 
 def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate(tmp_path, monkeypatch):
     """Owner-stated rule: one newest-first podcast/video feed. Failure-seen: an editor-only interview advertised a missing expansion fragment; live cards fetched megabyte show originals; metadata-only publisher transcript links disappeared."""
-    site.ENTITIES_FILE.write_text(json.dumps(ENTITIES))
+    (tmp_path / "entities.json").write_text(json.dumps(ENTITIES))
     pub = tmp_path / "published"
     for make in (make_published, make_daily, make_people, make_speakers):
         make(pub)
@@ -461,8 +462,6 @@ def test_creator_page_lists_videos_and_x_posts_with_a_view_and_is_linked_from_bo
     """A creator page joins their YouTube videos and X posts; the home feed links to it and a post's handle links back."""
     (tmp_path / "sources.yaml").write_text("sources:\n  - {id: show-i, name: Show I, tier: 2, style: influencer, youtube: 'https://y.example/c'}\n")
     (tmp_path / "creators.json").write_text(json.dumps({"creators": [{"id": "show-i", "name": "Ivy Creator", "sources": ["show-i"], "x": ["Someone"]}]}))
-    monkeypatch.setattr(site, "SOURCES_FILE", tmp_path / "sources.yaml")
-    monkeypatch.setattr(site, "CREATORS_FILE", tmp_path / "creators.json")
     pub = tmp_path / "published"
     (pub / "x/stances").mkdir(parents=True)
     (pub / "x/editions").mkdir()

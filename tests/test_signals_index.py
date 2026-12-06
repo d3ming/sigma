@@ -120,7 +120,6 @@ def test_the_index_never_waits_names_what_is_missing_and_every_published_file_is
     standalone_file.write_text(json.dumps(standalone) + "\n")
     monkeypatch.setenv("SIGMA_DATA_ROOT", str(data))
     monkeypatch.setenv("SIGMA_X_DIR", str(data / "x"))
-    monkeypatch.setattr(signals_index, "DATA", data)
     now = datetime.fromisoformat("2026-10-27T06:00:00+00:00")
     doc = signals_index.build(day, score_four_pub, {"NVDA": "NVIDIA", "AMZN": "Amazon"}, now=now)
     signals = doc["signals"]

@@ -46,21 +46,7 @@ def sandbox(tmp_path, monkeypatch):
     (data / "people.yaml").write_text("people:\n  - {name: Jane Placeholder, role: CEO, priority: core}\n")
     (data / "show_links.yaml").write_text("{}\n")
     monkeypatch.setattr(cli, "ROOT", tmp_path)
-    monkeypatch.setattr(cli, "DATA", data)
     monkeypatch.setenv("SIGMA_DATA_ROOT", str(data))
-    from sigma import creators, entities, library, published, signals_index, stance
-
-    monkeypatch.setattr(creators, "DATA", data)
-    monkeypatch.setattr(creators, "CREATORS_FILE", data / "creators.json")
-    monkeypatch.setattr(creators, "SOURCES_FILE", data / "sources.yaml")
-    monkeypatch.setattr(creators, "X_ACCOUNTS_FILE", data / "x-accounts.json")
-    monkeypatch.setattr(entities, "ENTITIES_FILE", data / "entities.json")
-    monkeypatch.setattr(library, "DEFAULT_DB", data / "library.sqlite")
-    monkeypatch.setattr(published, "ROOT", data / "published")
-    monkeypatch.setattr(published, "DATA", data)
-    monkeypatch.setattr(stance, "PUBLISHED", data / "published")
-    monkeypatch.setattr(signals_index, "DATA", data)
-    monkeypatch.setattr(signals_index, "PUBLISHED", data / "published")
     return tmp_path
 
 
