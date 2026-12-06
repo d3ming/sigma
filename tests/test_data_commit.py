@@ -200,13 +200,6 @@ def test_private_data_refusals_leave_staged_files_and_remote_unchanged(private_s
     assert "pre-existing staged files" in result.stderr
     assert checkout_state(source) == before
     git("reset", "-q", "HEAD", "--", "research/staged.json", cwd=source)
-    (data / "site.json").unlink()
-    before = checkout_state(source)
-    deleted = invoke(source, data, code)
-    assert deleted.returncode == 1
-    assert "delete private data without a saved copy" in deleted.stderr
-    assert checkout_state(source) == before
-    (data / "site.json").write_text('{"version":1}\n')
     (data / "published").mkdir()
     (data / "published" / "signals.json").write_text('{"signals":1}\n')
     before = checkout_state(source)

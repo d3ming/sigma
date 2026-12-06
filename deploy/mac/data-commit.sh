@@ -117,8 +117,8 @@ while IFS= read -r -d '' owned_path; do
   fi
 done < <(tgit diff --cached --name-only -z "$BASE" -- "$REL")
 SNAPSHOT=$(tgit write-tree)
-DELETED=$(git diff --name-only --diff-filter=D "$BASE" "$SNAPSHOT" -- "$REL")
-[[ -z "$DELETED" ]] || { echo "[data] refusing to delete private data without a saved copy" >&2; exit 1; }
+DELETED=$(git -C "$DATA" diff --relative --name-only --diff-filter=D "$BASE" "$SNAPSHOT" -- . | paste -sd, -)
+[[ -z "$DELETED" ]] || echo "[data] to delete (saved in private main's history at ${BASE:0:12}): $DELETED"
 git -c core.quotepath=false diff --binary --full-index "$BASE" "$SNAPSHOT" -- "$REL" > "$PATCH"
 
 [[ ! -s "$PATCH" ]] || echo "[data] to save: $(git -C "$DATA" diff --relative --name-only "$BASE" "$SNAPSHOT" -- . | cut -d/ -f1-2 | sort -u | paste -sd, -)"
