@@ -109,3 +109,10 @@ def private_hits(*texts):
     """File:line style hits for any private word in the given texts, from the committed hash list; [] means clean."""
     salt, hashes = private_words.load()
     return [h for i, t in enumerate(texts) for h in private_words.scan_text(t, f"text-{i}", salt, hashes)]
+
+
+def run_manifest(published_run, kind, **fields):
+    """The source run's manifest beside a published run, which is where the site reads the run's kind."""
+    d = published_run.parent.parent / "runs" / published_run.name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "manifest.json").write_text(json.dumps({"kind": kind, "episodes": [], **fields}))

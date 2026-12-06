@@ -316,7 +316,7 @@ def test_status_keeps_deliberately_skipped_news_out_of_pending_work(tmp_path, mo
              "transcribe_skip": "triage cap: rank 31 (score 5) is below the top 30; rerun with a larger --top"},
             {**base, "episode_id": "rss:failed", "whisper_error": "download failed",
              "transcribe_skip": "whisper failed: download failed"}]
-    m = {"episodes": rows, "timing": {"transcribe": {"end": "2026-10-30T12:00:00+00:00"}}}
+    m = {"kind": "daily", "episodes": rows, "timing": {"transcribe": {"end": "2026-10-30T12:00:00+00:00"}}}
     (run / "manifest.json").write_text(json.dumps(m))
     d = status(root)
     assert d["transcribe"]["state"] == "finished"

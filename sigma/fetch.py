@@ -98,13 +98,6 @@ def write_episode(run_dir: Path, ep: Episode, segs, tsrc, min_chars: int = MIN_T
             "description": re.sub(r"<[^>]+>", " ", ep.description or "")[:1500]}
 
 
-def load_manifest(run_dir: Path, now: datetime, days) -> dict:
-    p = run_dir / "manifest.json"
-    if p.exists():
-        return json.loads(p.read_text())
-    return {"run_at": now.isoformat(timespec="seconds"), "days": days, "episodes": [], "skipped_seen": []}
-
-
 FAILED = "lookup-failed"
 YT_COOLDOWN = float(os.environ.get("SIGMA_YT_COOLDOWN", "1200"))  # seconds; a YouTube bot check has cleared within ~20 min
 
@@ -132,10 +125,12 @@ def fetch(args) -> Path:
         raise SystemExit(f"[fetch] {run_dir / 'transcribe.lock'} held by running transcribe pid {pid}; wait for it to finish, then rerun")
     path = run_dir / "manifest.json"
     prior = json.loads(path.read_text()) if path.exists() else None
+    if prior and prior.get("kind") != args.kind:
+        raise SystemExit(f"[fetch] {run_dir} is a {prior.get('kind') or 'kind-less'} run, not a {args.kind} run; pick another name")
     have = {e["episode_id"] for e in (prior or {}).get("episodes", [])}
     if prior:
         print(f"[run] {run_dir} exists ({len(have)} episodes); adding only new ones")
-    manifest = {"run_at": now.isoformat(timespec="seconds"), "days": args.days, "episodes": [], "skipped_seen": []}
+    manifest = {"run_at": now.isoformat(timespec="seconds"), "days": args.days, "kind": args.kind, "episodes": [], "skipped_seen": []}
     from .timing import apply as timing_apply
 
     timing_apply(manifest, "fetch", "start", now.isoformat(timespec="seconds"))
@@ -651,7 +646,7 @@ def queue_transcribe(run_dir: Path, minutes: float, db: str | None, python: str 
 
 
 def daily(args) -> Path:
-    args.days, args.people_first = args.hours / 24, True
+    args.days, args.people_first, args.kind = args.hours / 24, True, "daily"
     python = None if args.no_transcribe else whisper_python()  # fail fast, before the slow fetch
     run_dir = fetch(args)
     from .timing import errored_sources

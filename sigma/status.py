@@ -39,11 +39,10 @@ def _pid_alive(pid: str) -> bool:
     return True
 
 
-def is_weekly(run: Path, manifest: dict | None) -> bool:
-    if (run / "ranked.json").exists():
-        return True
-    return (bool(manifest) and (manifest.get("days") or 0) > 3 and not (run / "selected.json").exists()
-            and not (run / "scores.json").exists())
+def run_kind(run: Path, manifest: dict) -> str:
+    from .manifest import kind
+
+    return kind(manifest, run / "manifest.json")
 
 
 STARTING_LOG_SECONDS = 60
@@ -131,9 +130,10 @@ def inspect_run(run: str | Path, arg: str | None = None, weekly: bool | None = N
     arg = arg or str(run)
     env = os.environ if env is None else env
     manifest = _json(run / "manifest.json") if (run / "manifest.json").exists() else None
-    custom = bool(manifest) and manifest.get("kind") == "custom"
+    kind = run_kind(run, manifest) if manifest is not None else "weekly" if weekly else "daily"
+    custom = kind == "custom"
     picks = [row for row in manifest.get("episodes", []) if row.get("user_pick")] if custom else []
-    wk = False if custom else is_weekly(run, manifest) if weekly is None else weekly
+    wk = False if custom else kind == "weekly" if weekly is None else weekly
     out = {"run": arg, "name": run.name, "kind": "custom" if custom else "weekly" if wk else "daily", "exists": run.is_dir(),
            "stages": {}, "blockers": [], "notes": []}
     st = out["stages"]

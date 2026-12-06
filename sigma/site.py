@@ -17,6 +17,7 @@ from . import board, claimdedupe, creators, speakers as spk, stance
 from . import entities as ents
 from .creators import norm_show
 from .links import yt_id
+from .manifest import kind as run_kind
 from .tickers import normalize as norm_ticker
 from . import signals_sentiment
 from .publication_policy import MIN_SCORE
@@ -302,11 +303,11 @@ def human_date(iso: str, weekday: bool = False) -> str:
 
 
 def issue_title(r: dict) -> str:
-    if r["kind"] == "special":
+    if r["title"]:
         return r["title"]
     if r["kind"] == "weekly":
         return f"Week of {human_date(r['date'])}"
-    return human_date(r["date"], weekday=True)
+    return human_date(r["date"], weekday=r["kind"] == "daily")
 
 
 THEME_BOOT = "try{var t=localStorage.getItem('sigma-theme');if(t==='light'||t==='dark')document.documentElement.dataset.theme=t}catch(e){}"
@@ -476,8 +477,8 @@ def load_run(d: Path) -> dict | None:
     if not (ranked or report or claims or iep):
         return None
     title = (ranked or {}).get("title")  # a one-off issue: a chosen set of episodes, titled instead of dated
-    weekly = bool((ranked or {}).get("episodes"))
-    kind = "special" if title else "weekly" if weekly else "daily"
+    manifest_path = d.parent.parent / "runs" / name / "manifest.json"
+    kind = run_kind(json.loads(manifest_path.read_text(encoding="utf-8")), manifest_path)
     date_ = run_date(name, ranked, report)
     by_ep: dict[str, list[dict]] = {}
     for c in claims:
@@ -525,7 +526,7 @@ def load_run(d: Path) -> dict | None:
 
 
 def load_runs(published: Path) -> list[dict]:
-    runs = [r for d in sorted(published.iterdir()) if d.is_dir() and (r := load_run(d))] if published.is_dir() else []
+    runs = [r for d in sorted(published.iterdir()) if d.is_dir() and not d.name.startswith(".") and (r := load_run(d))] if published.is_dir() else []
     runs.sort(key=lambda r: (r["date"], r["name"]), reverse=True)
     return runs
 
@@ -954,11 +955,12 @@ def social_episodes(ireg: dict) -> list[dict]:
 
 
 def run_redirect(r: dict, home_days: set[str]) -> str:
-    """Where a daily issue's address sends a reader: its day on the home page (/#d-DATE), or "" when the home page has no row
+    """Where the address of a daily issue, or of an issue with no episode of its own to show, sends a reader: its day on the
+    home page (/#d-DATE), or "" when the home page has no row
     that day (nothing that came out that day met the feed rating floor; the picks may be from the day before). The issue then
     keeps its own page, so its address never lands on an anchor that is not there."""
     day = r["date"][:10]
-    return f"/#d-{day}" if r["kind"] == "daily" and day in home_days else ""
+    return f"/#d-{day}" if (r["kind"] == "daily" or not shown(r)) and day in home_days else ""
 
 
 def publication_sort_value(episode: dict) -> str:
@@ -1005,12 +1007,6 @@ def top_html(reg: dict, runs: list[dict] | None = None, ent: ents.Entities | Non
             f'<p class="meta" id="top-none" hidden>No items in this window.</p>{SORT_JS}{TOP_JS}{EPC_JS}')
 
 
-def latest_issue(runs: list[dict]) -> dict:
-    """The newest daily, or the newest issue when there is no daily."""
-    dated = [r for r in runs if r["kind"] == "daily"] or runs
-    return max(dated, key=lambda r: (r["date"], r["name"]))
-
-
 def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | None = None, md: str = "/index.md", side: str = "", ireg: dict | None = None) -> str:
     """`side` is the Signals panel: with it the page is two columns on a wide screen (podcasts, then the panel), stacked on a phone."""
     if not runs:
@@ -1021,15 +1017,15 @@ def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | N
     if tr := latest_themes(runs):
         rest += f'<div style="margin-top:{"3.2em" if body else "0"}">{themes_brief(tr)}</div>'
     anchor = " id=issues"
-    for kind, heading in (("weekly", "Weekly issues"), ("special", "Special issues")):  # a daily issue is its day in the Newest list above
-        if same := [x for x in runs if x["kind"] == kind]:
+    for kind, heading in (("weekly", "Weekly issues"), ("custom", "Special issues")):  # a daily issue is its day in the Newest list above
+        if same := [x for x in runs if x["kind"] == kind and shown(x)]:
             rest += f'<h2{anchor}>{heading}</h2>{run_list(same)}'
             anchor = ""
     main = body + rest
     if side:
         main = f'<div class="duo"><div class="duo-side">{side}</div><div class="duo-main">{main}</div></div>'
     return page(SITE, main, "podcasts", SUMMARY, md=md,
-                updated=latest_issue(runs)["date"])  # the newest daily, or the newest issue when there is no daily; a run holds a date, not a time
+                updated=runs[0]["date"])  # a run holds a date, not a time
 
 
 def social_page(ireg: dict, has_x: bool = True) -> str:

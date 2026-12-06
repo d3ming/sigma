@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from sigma import claimdedupe, library, published, site
+from tests.helpers import run_manifest
 
 EP = "rss:example-guest"
 G = "Guest Placeholder"
@@ -124,6 +125,7 @@ def test_an_episode_page_lists_a_point_once_even_when_two_runs_worded_it_differe
     for name, text in (("2026-10-27", RANKED), ("2026-10-28", REPORT)):
         d = root / name
         d.mkdir(parents=True)
+        run_manifest(d, "daily")
         (d / "episodes.json").write_text(json.dumps([{"episode_id": EP, "title": "A guest on the S-1", "source": "Show", "has_transcript": True}]))
         (d / "report.json").write_text(json.dumps({"date": name, "title": "t", "key_insights": ["x"], "episodes": [{"episode_id": EP, "headline": "h"}]}))
         row = claim(text, 185, title="A guest on the S-1", show="Show", published=name, run=name, url="https://example.com/e", link="https://example.com/e")

@@ -21,7 +21,7 @@ def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path,
            "source": "Example show", "tier": 2, "published": "2026-01-01", "url": "https://example.invalid/episode",
            "show_image_url": "https://example.invalid/show.jpg",
            "transcript_url": "https://example.invalid/publisher-transcript"}
-    (run / "manifest.json").write_text(json.dumps({"episodes": [row]}))
+    (run / "manifest.json").write_text(json.dumps({"kind": "custom", "episodes": [row]}))
     ranked = {"week_of": "2026-01-01", "run_dir": "runs/2026-01-01", "ranked_by": "Editor", "episodes": [
         {key: row[key] for key in ("episode_id", "title", "source", "tier", "published", "url")} | {
             "rank": 1, "score": 7, "reason": "Useful organizational detail.", "claims": []}]}

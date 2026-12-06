@@ -342,8 +342,8 @@ def rank_merge(args) -> None:
     from .rank import INFLUENCER_FILE, merge
 
     run = Path(args.run)
-    man = json.loads((run / "manifest.json").read_text()) if (run / "manifest.json").exists() else {}
-    target = args.out or ("ranked.json" if man.get("kind") == "custom" or status.is_weekly(run, man) else "scores.json")
+    man = json.loads((run / "manifest.json").read_text())
+    target = args.out or ("scores.json" if status.run_kind(run, man) == "daily" else "ranked.json")
     try:
         data = merge(run, args.ranked_by, args.week_of, ranking=target == "ranked.json")
         warnings = ranked.validate(data, ranking=target == "ranked.json", picks=ranked.owner_pick_ids(man))
@@ -737,9 +737,10 @@ def main(argv=None):
 def _main(argv=None):
     ap = argparse.ArgumentParser(prog="sigma")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    f = sub.add_parser("fetch", help="ingest episodes and write transcripts plus manifest.json to a run folder")
+    f = sub.add_parser("fetch", help="ingest a weekly run's episodes: transcripts plus manifest.json in a run folder")
     f.add_argument("--days", type=int, default=7)
     add_fetch_args(f)
+    f.set_defaults(kind="weekly")
     t = sub.add_parser("transcribe", help="whisper untranscribed episodes in a run folder; resumable, run it detached")
     t.add_argument("run")
     t.add_argument("--minutes", type=float, default=DEFAULT_AUDIO_MINUTES,

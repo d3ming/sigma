@@ -12,7 +12,7 @@ import yaml
 from sigma import links, published, ranked, report, showlinks, site
 from sigma.digest import render, show_line
 from sigma.ranked import RankedError
-from tests.helpers import REPORT
+from tests.helpers import REPORT, run_manifest
 
 APPLE = "https://podcasts.apple.com/us/podcast/plain-english/id1594471023"
 SHOW_APPLE = "https://podcasts.apple.com/us/podcast/the-a16z-show/id1594471024"
@@ -282,7 +282,7 @@ def make_run(tmp_path):
     run.mkdir(parents=True)
     (run / "a.md").write_text("## Transcript\n\n[0:01:01] Capacity demand is running ahead of current supply.\n")
     (run / "b.md").write_text("## Transcript\n\n[0:01:01] Capacity demand is running ahead of current supply.\n")
-    (run / "manifest.json").write_text(json.dumps({"episodes": [
+    (run / "manifest.json").write_text(json.dumps({"kind": "weekly", "episodes": [
         {"episode_id": "rss:a", "title": "A", "source": "Show A", "published": "2026-10-20", "tier": 1, "file": "a.md",
          "has_transcript": True, "description": "private show notes", "audio_url": "https://x/a.mp3", "youtube_id": "abcdefghijk"},
         {"episode_id": "rss:b", "title": "B", "source": "Show B", "published": "2026-10-21", "tier": 1,
@@ -309,6 +309,7 @@ def names(h):
 def build_site(tmp_path, meta):
     d = tmp_path / "published" / "2026-10-17-weekly"
     d.mkdir(parents=True)
+    run_manifest(d, "weekly")
     ep = {"episode_id": "rss:a", "title": "Jassy on AWS", "source": "Show A", "tier": 1, "published": "2026-10-20", "score": 8,
           "url": "https://example.com/e", "rank": 1, "claims": [{"claim": "Capacity is sold out", "speaker": "Andy Jassy (Amazon CEO)",
                                                                   "timestamp": 90, "ticker": ["AMZN"]}]}

@@ -5,7 +5,7 @@ import re
 
 import pytest
 
-from tests.helpers import private_hits
+from tests.helpers import private_hits, run_manifest
 from sigma import research, site
 from sigma.cli import main
 
@@ -25,6 +25,7 @@ def make_published(root):
     """A weekly whose agent-written text is full of markup and a javascript: link."""
     d = root / "2026-01-05-weekly"
     d.mkdir(parents=True)
+    run_manifest(d, "weekly")
     claim = {"ticker": ["NVDA", "private:Acme"], "claim": "Chips <b>sold</b> out", "speaker": "Jane <i>Doe</i>",
              "timestamp": 3725, "novelty": 2, "verifiable": 1}
     ranked = {"week_of": "2026-01-05", "notes": "2 fetched", "episodes": [
@@ -48,6 +49,7 @@ def make_published(root):
 def make_daily(root):
     d = root / "2026-01-09-daily"
     d.mkdir(parents=True)
+    run_manifest(d, "daily")
     (d / "selected.json").write_text(json.dumps({"episodes": [{"episode_id": "rss:ddd"}]}))
     (d / "report.json").write_text(json.dumps({"date": "2026-01-09", "title": "Daily agent run", "key_insights": ["x"],
                                                "episodes": [{"episode_id": "rss:ddd", "headline": "Chips are tight"}]}))
@@ -70,6 +72,7 @@ def make_daily(root):
 def make_people(root):
     d = root / "2026-01-12-daily"
     d.mkdir(parents=True)
+    run_manifest(d, "daily")
     (d / "report.json").write_text(json.dumps({"date": "2026-01-12", "episodes": [{"episode_id": "rss:eee", "headline": "AWS"}]}))
     base = {"episode_id": "rss:eee", "title": "Jassy on AWS", "show": "Show E", "published": "2026-01-11", "date": "2026-01-11",
             "run": d.name, "url": "https://example.com/e", "youtube_url": "https://www.youtube.com/watch?v=abc",
@@ -84,6 +87,7 @@ def make_speakers(root):
     """One episode whose claims are attributed in every shape the agents write; only named people get a page."""
     d = root / "2026-01-13-daily"
     d.mkdir(parents=True)
+    run_manifest(d, "daily")
     (d / "report.json").write_text(json.dumps({"date": "2026-01-13", "episodes": [{"episode_id": "rss:fff", "headline": "Panel"}]}))
     who = ["Sam Altman", "host (Andrew Ross Sorkin)", "guest (Intel CTO Pushkar Ranade)", "host", "unknown (panelist)", "CNBC anchor",
            "analyst (New Street Research)", "SemiAnalysis analyst (Howie or Sherry Zhang)", None]
@@ -234,6 +238,7 @@ def test_entities_filter_shows_companies_and_lenses(tmp_path):
     make_people(pub)
     one = pub / "2026-01-20-collection"
     one.mkdir()
+    run_manifest(one, "custom")
     ranked = json.loads((pub / "2026-01-05-weekly" / "ranked.json").read_text())
     (one / "ranked.json").write_text(json.dumps({**ranked, "week_of": "2026-01-20", "title": "A chosen set"}))
     out = tmp_path / "dist"
@@ -326,6 +331,7 @@ def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate
     episodes_path.write_text(json.dumps(episodes))
     earnings = pub / "2026-01-09-earnings"
     earnings.mkdir()
+    run_manifest(earnings, "custom")
     (earnings / "scores.json").write_text(json.dumps({"week_of": "2026-01-09", "rubric": 2, "episodes": []}))
     (earnings / "scores-influencer.json").write_text(json.dumps({"week_of": "2026-01-09", "rubric": 1, "episodes": [
         {"episode_id": "yt:amazon", "title": "Amazon earnings", "source": "Show I", "published": "2026-01-09T21:00:00+00:00",
@@ -526,6 +532,8 @@ def test_every_run_the_site_builds_passes_verify_and_no_issue_address_dangles(tm
     special, day = pub / "2026-01-07-latent-space", pub / "2026-01-14"
     special.mkdir(parents=True)
     day.mkdir()
+    run_manifest(special, "custom")
+    run_manifest(day, "daily")
     (special / "ranked.json").write_text(json.dumps({"title": "Latent Space picks", "week_of": "2026-01-07", "episodes": [
         {"episode_id": "rss:sss", "title": "Agents", "source": "Show S", "published": "2026-01-03", "score": 7}]}))
     (day / "report.json").write_text(json.dumps({"date": "2026-01-14", "episodes": [{"episode_id": "rss:ggg", "headline": "Orders"}]}))
@@ -536,6 +544,7 @@ def test_every_run_the_site_builds_passes_verify_and_no_issue_address_dangles(tm
         "speaker": "Kim", "timestamp": 5, "text": "Orders doubled", "tickers": [], "url": "https://example.com/g"}) + "\n")
     creator = pub / "2026-01-14-extra"
     creator.mkdir()
+    run_manifest(creator, "custom")
     (creator / "ranked.json").write_text(json.dumps({"week_of": "2026-01-12", "episodes": []}))
     (creator / "scores-influencer.json").write_text(json.dumps({"episodes": [
         {"episode_id": "yt:creator", "title": "Creator picks", "source": "Creator", "published": "2026-01-14", "score": 7}]}))
@@ -549,7 +558,7 @@ def test_every_run_the_site_builds_passes_verify_and_no_issue_address_dangles(tm
     runs = [r["run"] for r in json.loads((out / "runs.json").read_text())["runs"]]
     assert {"2026-01-05-weekly", "2026-01-07-latent-space", "2026-01-14", "2026-01-09-daily", "2026-01-12-daily"} <= set(runs)
     creator_run = next(r for r in json.loads((out / "runs.json").read_text())["runs"] if r["run"] == creator.name)
-    assert (creator_run["kind"], creator_run["date"]) == ("daily", "2026-01-14")
+    assert (creator_run["kind"], creator_run["date"]) == ("custom", "2026-01-14")
     for run in runs:
         main(["verify", "https://w.test/", "--run", run])  # exits on any problem
     assert 'url=/#d-2026-01-14"' in (out / "runs/2026-01-14/index.html").read_text()
@@ -765,6 +774,7 @@ def test_a_social_video_that_arrived_by_feed_and_by_youtube_is_listed_once(tmp_p
     and rss:f59b78c6004968f6; the merge ran on the Deep issues only, so the Social list kept both."""
     d = tmp_path / "published" / "2026-10-30"
     d.mkdir(parents=True)
+    run_manifest(d, "daily")
     video = "https://www.youtube.com/watch?v=oDMzv7MN-Ks"
     when = "2026-10-30T15:02:13+00:00"
     def scored(eid, score, n):

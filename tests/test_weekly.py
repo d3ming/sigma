@@ -124,7 +124,7 @@ def week(tmp_path, monkeypatch):
                  published_at=datetime(2026, 10, 18, tzinfo=timezone.utc))
     rows.append(write_episode(run, ep, None, None))
     rows[1]["title"] = "Episode a (second feed)"
-    (run / "manifest.json").write_text(json.dumps({"days": 7, "episodes": rows}))
+    (run / "manifest.json").write_text(json.dumps({"days": 7, "kind": "weekly", "episodes": rows}))
     return root
 
 

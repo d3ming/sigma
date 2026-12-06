@@ -24,3 +24,14 @@ def update(path, fn, default=None) -> dict:
         tmp.write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
         tmp.replace(path)
         return manifest
+
+
+KINDS = ("daily", "weekly", "custom")
+
+
+def kind(manifest: dict, path) -> str:
+    """The run kind its creator recorded: `sigma daily` writes daily, `sigma fetch` weekly, `sigma custom-run` custom."""
+    value = manifest.get("kind")
+    if value not in KINDS:
+        raise ValueError(f"{path}: kind is {value!r}, expected one of {', '.join(KINDS)}")
+    return value
