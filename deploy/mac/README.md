@@ -8,7 +8,7 @@ site is built separately from the configured private data root.
 | Cadence | launchd job | Scheduled agent |
 |---|---|---|
 | X edition, on weekdays (paused 2026-12-05) | (none) | `skills/x-daily`: prepare the X edition and save private data |
-| Weekly digest, once a week | `run-weekly.sh`: fetch 7 days, transcribe | after the job finishes: `prompts/weekly.md` |
+| Weekly digest, once a week | `run-weekly.sh`: `sigma scan --weekly`, transcribe | after the job finishes: `prompts/weekly.md` |
 
 The operator sets every time: the launchd jobs in `StartCalendarInterval` (the shipped plists use 14:30 as an example) and
 each agent routine in the scheduler that runs it. Nothing in the code assumes a clock time, except that an edition's

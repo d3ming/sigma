@@ -44,7 +44,7 @@ def check_ytdlp():
 
     if find_spec("yt_dlp"):
         return "ok", "yt-dlp importable as a module"
-    return "warn", "yt-dlp not found (only the YouTube fallback and links --ytsearch need it)"
+    return "warn", "yt-dlp not found (only the YouTube fallback and show-links --ytsearch need it)"
 
 
 def _get(url: str, timeout: float = 5.0) -> int:

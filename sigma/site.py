@@ -1999,7 +1999,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         print(f"[site] warning: {len(unscored)} episodes of shows now marked Social have no Social score and are listed nowhere: "
               + "; ".join(unscored[:5]))
     if nolink := [e["title"][:60] for e in ireg.values() if not e.get("youtube_url")]:  # Social is the YouTube side: every video links to YouTube
-        print(f"[site] warning: {len(nolink)} Social episodes have no YouTube link (run `sigma links --ytsearch` on a Mac, or `sigma show-links --ytsearch`): "
+        print(f"[site] warning: {len(nolink)} Social episodes have no YouTube link (run `sigma show-links --ytsearch` on a Mac): "
               + "; ".join(nolink[:5]))
     for e in ireg.values():
         e.update(influencer=True, topics=[], edges={}, lenses=[], people=[], _marks=social_mark(), _show_path="")
