@@ -233,6 +233,11 @@ def drive(work, feature):
                         page.wait_for_function('document.querySelector("#f-count")?.textContent === "1 episode"')
                         action(f'{width}: homepage picks chip opens Find with one picked result')
                         assert page.get_by_label('Picks', exact=True).input_value() == '1'
+                        filters = page.locator('#f-filters')
+                        if width <= 760:
+                            assert filters.get_attribute('open') is None
+                            filters.get_by_text('Filters', exact=True).press('Enter')
+                            action(f'{width}: open the collapsed Filters control with the keyboard')
                         page.get_by_label('Topic', exact=True).select_option('verification')
                         page.wait_for_function('document.querySelector("#f-count")?.textContent === "1 episode"')
                         page.get_by_label('Search titles, guests and summaries', exact=True).fill('interface')

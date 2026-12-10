@@ -13,7 +13,7 @@ Readers intersect search and filters, then open an episode. A user pick is prove
 ## How to get to it (user POV)
 
 - Choose the configured picks chip beside Podcasts & video on `/`.
-- Open `/find/` directly; there is no Find link in the main navigation.
+- Use Find in the main navigation or submit a search from the homepage.
 - Choose the picks badge on an episode page.
 
 ## Driving it with the Sigma verification driver
@@ -22,7 +22,7 @@ Preconditions: launch and doctor passed; the fixture’s label is `User picks` a
 
 - Run `"$SIGMA_PYTHON" "$DRIVER" drive --work "$VERIFY_WORK" --feature picks`.
 - Choose `User picks` in `.top-head`. Require `/find/?picks=1`, select `Picks` value `1`, and `#f-count` of `1 episode`.
-- Select `Topic=verification` (label `Verification`) and search `interface`: require one result even though that
+- On mobile, open Filters with the keyboard. Select `Topic=verification` (label `Verification`) and search `interface`: require one result even though that
   word appears only in the detailed editorial. This proves episode tagging and summary retrieval.
 - Fill `Search titles, guests and summaries` with `no-such-verification-episode`: require zero results. Replace it
   with `Verification`: require one result. Open its title in `#f-out h3` and require the full reading.

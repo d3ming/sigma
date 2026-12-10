@@ -102,7 +102,7 @@ SENTIMENT_NAME, SENTIMENT_PATH = "Sentiment", "/sentiment/"  # the ticker board
 TICKERS_NAME = "Tickers"  # the list of every ticker with a page, a section of the Tags page; each ticker keeps /tickers/<SYM>.html
 TAGS_NAME, TAGS_PATH = "Tags", "/tags/"
 OLD_BOARD_PATHS = ("/board/", "/tickers/")  # the board's earlier routes: now redirects (noindex) to SENTIMENT_PATH
-NAV_PRIMARY = (("/", "Podcasts & video", "podcasts"), ("/x/", X_NAME, "social"), (SENTIMENT_PATH, SENTIMENT_NAME, "sentiment"), ("/research/", "Research", "research"))
+NAV_PRIMARY = (("/", "Podcasts & video", "podcasts"), ("/x/", X_NAME, "social"), (SENTIMENT_PATH, SENTIMENT_NAME, "sentiment"), ("/research/", "Research", "research"), ("/find/", "Find", "find"))
 
 SITE_YEAR = 0  # the year of the newest data; set by build(). A date in that year is shown without it.
 
@@ -392,6 +392,7 @@ def sort_bar(list_id: str, default: str, key: str = "") -> str:
 
 WINDOWS = (("7", "Week"), ("30", "Month"), ("90", "3 months"), ("0", "All"))
 TOP_JS = script("top.js")
+FEED_COLUMNS = '<div class="feed-columns" aria-hidden="true"><span>Date</span><span>Episode</span><span>Rating</span></div>'
 
 
 # The newest day's rows (at most eight) are fetched one at a time when the browser is idle, any other row when a
@@ -410,7 +411,7 @@ def rating_bar(e: dict, hint: str = "") -> str:
     if not isinstance(e.get("score"), int):
         return ""
     h = esc(hint or rating_hint(e["score"]))
-    return f'<span class="meter" style="--n:{int(e["score"])}" role="img" tabindex="0" aria-label="{h}" data-tip="{h}"></span>'
+    return f'<span class="meter" style="--n:{int(e["score"])}" role="img" tabindex="0" aria-label="{h}" data-tip="{h}"><b>{e["score"]}</b><span>/10</span></span>'
 
 
 def top_episodes(reg: dict) -> list[dict]:
@@ -452,14 +453,15 @@ def editor_stamp(e: dict, item: dict) -> str:
     return f'<a class="ts" href="{esc(url)}" rel="noopener noreferrer">{esc(label)}</a>' if url else esc(label)
 
 
-def key_insights_html(e: dict) -> str:
+def key_insights_html(e: dict, anchor: bool = False) -> str:
     items = []
     for insight in e.get("key_insights") or []:
         why = f'<p>{esc(insight["why_it_matters"])}</p>' if insight.get("why_it_matters") else ""
         inference = f'<p><b>Editorial inference:</b> {esc(insight["inference"])}</p>' if insight.get("inference") else ""
         items.append(f'<li><h3>{esc(insight["title"])}</h3><p>{esc(insight["text"])}</p>{why}{inference}'
                      f'<div class="meta">{esc(insight["speaker"])} · {editor_stamp(e, insight)}</div></li>')
-    return '<section class="key-insights"><h2>Key insights</h2><ul class="claims">' + "".join(items) + '</ul></section>'
+    section_id = ' id="key-insights"' if anchor else ""
+    return f'<section class="key-insights"{section_id}><h2>Key insights</h2><ul class="claims">' + "".join(items) + '</ul></section>'
 
 
 def dense_summary_html(e: dict) -> str:
@@ -467,7 +469,7 @@ def dense_summary_html(e: dict) -> str:
     for i, section in enumerate(e.get("dense_summary") or []):
         paragraphs = "".join(f'<p>{esc(text)}</p>' for text in section["text"].split("\n\n") if text.strip())
         sections.append(f'<section id="summary-{i + 1}"><h3>{editor_stamp(e, section)} {esc(section["title"])}</h3>{paragraphs}</section>')
-    return '<section class="dense-summary"><h2>Dense summary</h2>' + "".join(sections) + '</section>'
+    return '<section class="dense-summary" id="dense-summary"><h2>Dense summary</h2>' + "".join(sections) + '</section>'
 
 
 REFERENCE_LABELS = {"related": "Related reading", "inferred": "Identification inferred"}
@@ -485,7 +487,7 @@ def references_html(e: dict) -> str:
         details = " · ".join(filter(None, meta))
         foot = f'<div class="meta">{details}</div>' if details else ""
         items.append(f'<li><h3>{title}</h3><p>{esc(reference["context"])}</p>{foot}</li>')
-    return '<section class="episode-references"><h2>References</h2><ul class="claims">' + "".join(items) + '</ul></section>' if items else ""
+    return '<section class="episode-references" id="episode-references"><h2>References</h2><ul class="claims">' + "".join(items) + '</ul></section>' if items else ""
 
 
 def claims_fragment(e: dict) -> str:
@@ -506,7 +508,13 @@ def top_entry(e: dict, newest_day: str = "", why: str = "", anchor: str = "", ex
     title = e.get("title") or e["id"]
     t = f'<a href="{esc(e["page"])}">{esc(title)}</a>' if e.get("page") else (ext_link(e.get("url"), title) or esc(title))
     fold = bool(expand)
-    meta = " · ".join(x for x in [show_name(e), esc(human_date(clock.publication_day(e["published"]))) if e.get("published") else "", esc(why)] if x) + listen_icons(e)
+    day = clock.publication_day(e["published"]) if e.get("published") else ""
+    when = esc(human_date(day)) if day else ""
+    meta = " · ".join(x for x in [show_name(e), "" if fold else when, esc(why)] if x) + listen_icons(e)
+    if fold and not e.get("_show_art_url") and not any(e.get(field) for field, *_ in LISTEN):
+        source = episode_source_link(e)
+        if source:
+            meta += f" {source}"
     take = f'<p class="take">{esc(e["reason"])}</p>' if e.get("reason") and not e.get("key_insights") else ""
     rated = rating_bar(e, influencer_hint(e["score"]) if e.get("influencer") and isinstance(e.get("score"), int) else "")
     picks = f'<ul class="claims influencer">{"".join(claim_li(c) for c in e["claims"][:5])}</ul>' if e.get("influencer") and e["claims"] else ""
@@ -517,7 +525,7 @@ def top_entry(e: dict, newest_day: str = "", why: str = "", anchor: str = "", ex
     li = f'<li class="entry{" fold" if fold else ""}" data-d="{esc(e["date"])}" data-published="{published}" data-l="{esc(" ".join(e.get("lenses") or []))}" data-s="{score}"{fresh}{anchor_attr}>'
     panel_id = f'epb-{quote(str(e["id"]), safe="")}'
     toggle = f'<button type="button" class="epc-t" aria-label="Toggle details for {esc(title)}" aria-controls="{panel_id}" aria-expanded="false"></button>' if fold else ""
-    heading = f'<h3>{t}{toggle}</h3><div class="meta">{rated}{e.get("_marks", "")}{meta} {pick_badge(e)}</div>'
+    heading = f'<h3>{t}{toggle}</h3><div class="meta">{"" if fold else rated}{e.get("_marks", "")}{meta} {pick_badge(e)}</div>'
     image = episode_image(e)
     identity = " show-identity"
     head = (f'<div class="episode-head{identity}">{image}<div>{heading}</div></div>' if image else heading) + ("" if fold else take + picks)
@@ -530,7 +538,9 @@ def top_entry(e: dict, newest_day: str = "", why: str = "", anchor: str = "", ex
     else:
         details = ""
     body = details
-    return f'{li}<div>{head}{body}</div></li>'
+    date = f'<time class="entry-date" datetime="{esc(day)}">{when}</time>' if fold and when else ""
+    rating = f'<div class="entry-rating">{rated}</div>' if fold and rated else ""
+    return f'{li}{date}<div class="entry-content">{head}{body}</div>{rating}</li>'
 
 
 SOCIAL_MAX = 100  # newest influencer videos listed on /social/; the list grows every day
@@ -581,8 +591,16 @@ def feed_rows(reg: dict, ireg: dict | None = None) -> list[dict]:
 def top_html(reg: dict, runs: list[dict] | None = None, ent: ents.Entities | None = None, ireg: dict | None = None) -> str:
     rows = feed_rows(reg, ireg)
     picks = f'<a class="chip" href="/find/?picks=1">{esc(PICKS_LABEL)}</a>' if any(e.get("user_pick") for e in [*reg.values(), *(ireg or {}).values()]) else ""
+    search_label = "Search titles, guests and summaries"
+    browse = (f'<div class="top-head"><h1>{FEED_NAME}</h1><div class="browse-shelf">'
+              f'<form class="browse-search" action="/find/" role="search">'
+              f'<input type="search" name="q" aria-label="{search_label}" placeholder="{search_label}">'
+              '<button type="submit">Find</button></form>'
+              f'<div class="browse-links">{picks}<nav aria-label="Episode directories">'
+              '<a href="/shows/">Shows</a><a href="/tags/#people">People</a><a href="/tags/#companies">Companies</a>'
+              '</nav></div></div></div>')
     if not rows:
-        return picks
+        return f'<section class="browse-feed">{browse}</section>'
     tabs = "".join(f'<button type="button" data-w="{w}" aria-pressed="false">{n}</button>' for w, n in WINDOWS)
     newest_day = max((e["date"][:10] for e in rows), default="")
     seen = set()
@@ -593,9 +611,10 @@ def top_html(reg: dict, runs: list[dict] | None = None, ent: ents.Entities | Non
         if day:
             seen.add(day)
         items.append(top_entry(episode, newest_day, anchor=anchor, expand=True))
-    return (f'<div class="top-head"><div class="top-title"><h2>{FEED_NAME}</h2>{picks}</div><div class="windows" role="group" aria-label="Time window">{tabs}</div></div>'
-            f'{sort_bar("top", "newest", key="podcasts-youtube-v1")}<ol class="top" id="top">{"".join(items)}</ol>'
-            f'<p class="meta" id="top-none" hidden>No items in this window.</p>{SORT_JS}{TOP_JS}{EPC_JS}')
+    return (f'<section class="browse-feed">{browse}<div class="feed-controls">'
+            f'<div class="windows" role="group" aria-label="Time window">{tabs}</div>{sort_bar("top", "newest", key="podcasts-youtube-v1")}</div>'
+            f'{FEED_COLUMNS}<ol class="top" id="top">{"".join(items)}</ol>'
+            f'<p class="meta" id="top-none" hidden>No items in this window.</p></section>{SORT_JS}{TOP_JS}{EPC_JS}')
 
 
 def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | None = None, md: str = "/index.md", side: str = "", ireg: dict | None = None) -> str:
@@ -1144,18 +1163,26 @@ def notice_md() -> str:
 
 
 def find_page(ent: ents.Entities, updated: str = "") -> str:
-    sel = lambda id, label, opts="": f'<select id="{id}" aria-label="{label}"><option value="">{opts or label}</option></select>'
-    body = ('<h1>Find</h1><h2>Episodes</h2><div class="facets"><input id="f-q" type="search" placeholder="Search titles, guests and summaries" '
-            'aria-label="Search titles, guests and summaries" autocomplete="off"></div>' + lens_bar(ent) +
-            '<div class="facets">' + sel("f-topic", "Topic", "Any topic") + sel("f-company", "Company", "Any company")
-            + sel("f-person", "Person", "Any person") + sel("f-show", "Show", "Any show")
-            + f'<select id="f-picks" aria-label="Picks"><option value="">All episodes</option><option value="1">{esc(PICKS_LABEL)}</option></select>'
-            + '<select id="f-days" aria-label="Time window"><option value="0">All time</option><option value="7">Past week</option>'
-              '<option value="30">Past month</option><option value="90">Past 3 months</option></select>'
-              f'<select id="f-min" aria-label="Rating"><option value="0">Any rating</option><option value="{MIN_SCORE}">Rated {MIN_SCORE}+</option>'
-              '<option value="8">Rated 8+</option></select></div>'
-            '<p class="meta" id="f-count" aria-live="polite"></p><ol class="top" id="f-out" style="margin-top:.6em"></ol>'
-            '<button type="button" class="more-btn" id="f-more" hidden>Show more</button>'
+    def select(id: str, label: str, options: str) -> str:
+        return f'<div class="find-field"><label for="{id}">{label}</label><select id="{id}">{options}</select></div>'
+
+    def single(id: str, label: str, empty: str) -> str:
+        return select(id, label, f'<option value="">{empty}</option>')
+
+    picks = select("f-picks", "Picks", f'<option value="">All episodes</option><option value="1">{esc(PICKS_LABEL)}</option>')
+    filters = (single("f-topic", "Topic", "Any topic") + single("f-company", "Company", "Any company")
+               + single("f-person", "Person", "Any person") + single("f-show", "Show", "Any show")
+               + select("f-days", "Time window", '<option value="0">All time</option><option value="7">Past week</option>'
+                        '<option value="30">Past month</option><option value="90">Past 3 months</option>')
+               + select("f-min", "Rating", f'<option value="0">Any rating</option><option value="{MIN_SCORE}">Rated {MIN_SCORE}+</option>'
+                        '<option value="8">Rated 8+</option>'))
+    body = ('<section class="episode-finder"><h1>Find episodes</h1><div class="facets">'
+            '<input id="f-q" type="search" placeholder="Search titles, guests and summaries" '
+            'aria-label="Search titles, guests and summaries" autocomplete="off"></div>'
+            f'<div class="finder-layout"><div class="finder-filters">{picks}'
+            f'<details id="f-filters" open><summary>Filters</summary><div class="finder-fields">{filters}</div>{lens_bar(ent)}</details></div>'
+            f'<div class="finder-results"><p class="meta" id="f-count" aria-live="polite"></p>{FEED_COLUMNS}<ol class="top" id="f-out"></ol>'
+            '<button type="button" class="more-btn" id="f-more" hidden>Show more</button></div></div></section>'
             '<noscript><p>Search needs JavaScript. Browse <a href="/shows/">shows</a>, <a href="/tags/#companies">companies</a> or '
             '<a href="/tags/#people">people</a> instead.</p></noscript>' + FIND_JS)
     return page(f"Find · {SITE}", body, "find", "Search every episode by topic, company, person, show and lens.", md="/find.md", updated=updated)
@@ -1218,8 +1245,21 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
     context = f'<p data-episode-context>{esc(e["context"])}</p>' if e.get("context") else ""
     source = episode_source_link(e)
     source_action = f'<p class="meta">{source}</p>' if source else ""
-    content = (key_insights_html(e) + dense_summary_html(e)) if e.get("key_insights") else f'<ul class="claims{" influencer" if e.get("influencer") else ""}" style="margin-top:1.6em">{"".join(claim_li(c) for c in e["claims"])}</ul>'
-    return page(f"{title} · {SITE}", f'{episode_image(e, large=True)}<h1>{t}</h1><div class="meta">{meta} {pick_badge(e)}</div>{source_action}{kind}{speakers_html(e, people)}{take}{about}{episode_copy_control(e)}{context}{content}{references_html(e)}',
+    content = (key_insights_html(e, anchor=True) + dense_summary_html(e)) if e.get("key_insights") else f'<ul class="claims{" influencer" if e.get("influencer") else ""}" style="margin-top:1.6em">{"".join(claim_li(c) for c in e["claims"])}</ul>'
+    header = (f'<div class="episode-lead"><div><h1>{t}</h1><div class="meta">{meta} {pick_badge(e)}</div>'
+              f'{source_action}{kind}{speakers_html(e, people)}{take}{about}{episode_copy_control(e)}</div>'
+              f'{episode_image(e, large=True)}</div>')
+    references = references_html(e)
+    jumps = []
+    if e.get("key_insights"):
+        jumps.append('<a href="#key-insights">Key insights</a>')
+    if e.get("key_insights") and e.get("dense_summary"):
+        jumps.append('<a href="#dense-summary">Dense summary</a>')
+    if references:
+        jumps.append('<a href="#episode-references">References</a>')
+    toc = f'<nav class="episode-jumps" aria-label="On this episode page">{"".join(jumps)}</nav>' if jumps else ""
+    reading = f'<div class="episode-reading">{toc}<div class="episode-prose">{context}{content}{references}</div></div>'
+    return page(f"{title} · {SITE}", f'<article class="episode-detail">{header}{reading}</article>',
                 "podcasts", md=md_of(e["page"]), updated=e["date"])
 
 

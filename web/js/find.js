@@ -7,16 +7,82 @@ fill('f-topic',Object.entries(D.topics));fill('f-company',byName(D.companies));f
 fill('f-show',[...new Set(E.map(e=>e.s).filter(Boolean))].sort((a,b)=>a.localeCompare(b)).map(s=>[s,s]));
 const F={q:'f-q',topic:'f-topic',company:'f-company',person:'f-person',show:'f-show',days:'f-days',min:'f-min',picks:'f-picks'};
 for(const[k,id]of Object.entries(F))if(P.has(k))$(id).value=P.get(k);
+const narrow = matchMedia('(max-width: 760px)');
+const showFilters = () => {
+  const active = ['topic', 'company', 'person', 'show', 'days', 'min'].some(key => {
+    const value = $(F[key]).value;
+    return value && value !== '0';
+  });
+  $('f-filters').open = !narrow.matches || Boolean(L()) || active;
+};
+showFilters();
+narrow.addEventListener('change', showFilters);
 const STEP=50;let hits=[],n=0;
-function row(e){const li=document.createElement('li'),d=document.createElement('div'),h=document.createElement('h3'),a=document.createElement('a'),m=document.createElement('div');
-li.className='entry';a.href=e.i;a.textContent=e.t;h.append(a);m.className='meta';
-e.l.forEach(l=>{const k=document.createElement('span');k.className='mark '+l;k.textContent=(D.lenses[l]||{}).mark||l;const L=D.lenses[l]||{},t=(L.name||l)+': '+(L.about||'');k.dataset.tip=t;k.setAttribute('aria-label',t);k.setAttribute('role','img');k.tabIndex=0;m.append(k)});
-if(e.user_pick){const b=document.createElement('a');b.className='chip';b.href='/find/?picks=1';b.textContent=D.picks_label;m.append(b,' ')}
-m.append([e.s,e.d&&(MO[+e.d.slice(5,7)-1]+' '+(+e.d.slice(8))+', '+e.d.slice(0,4))].filter(Boolean).join(' · '));
-if(e.r){const b=document.createElement('span');b.className='meter';b.style.setProperty('--n',e.r);b.setAttribute('role','img');const h='Rated '+e.r+' out of 10.';b.dataset.tip=h;b.tabIndex=0;b.setAttribute('aria-label',h);m.prepend(b)}
-d.append(h,m);
-if(e.c.length){const w=document.createElement('div');w.className='meta';e.c.slice(0,6).forEach(c=>{const x=document.createElement('a');x.className='chip';x.href='/companies/'+encodeURIComponent(c);x.textContent=D.companies[c]||c;w.append(x,' ')});d.append(w)}
-li.append(d);return li}
+function row(e) {
+  const li = document.createElement('li');
+  li.className = 'entry';
+  if (e.d) {
+    const time = document.createElement('time');
+    time.className = 'entry-date';
+    time.dateTime = e.d;
+    time.textContent = MO[+e.d.slice(5, 7) - 1] + ' ' + (+e.d.slice(8)) + ', ' + e.d.slice(0, 4);
+    li.append(time);
+  }
+  const body = document.createElement('div');
+  body.className = 'entry-content';
+  const heading = document.createElement('h3');
+  const title = document.createElement('a');
+  title.href = e.i;
+  title.textContent = e.t;
+  heading.append(title);
+  body.append(heading);
+  const meta = document.createElement('div');
+  meta.className = 'meta';
+  for (const lens of e.l) {
+    const mark = document.createElement('span');
+    const info = D.lenses[lens] || {};
+    mark.className = 'mark ' + lens;
+    mark.textContent = info.mark || lens;
+    mark.dataset.tip = (info.name || lens) + ': ' + (info.about || '');
+    mark.setAttribute('aria-label', mark.dataset.tip);
+    mark.setAttribute('role', 'img');
+    mark.tabIndex = 0;
+    meta.append(mark);
+  }
+  if (e.s) meta.append(e.s, ' ');
+  if (e.user_pick) {
+    const pick = document.createElement('a');
+    pick.className = 'chip';
+    pick.href = '/find/?picks=1';
+    pick.textContent = D.picks_label;
+    meta.append(pick, ' ');
+  }
+  for (const company of e.c.slice(0, 6)) {
+    const link = document.createElement('a');
+    link.className = 'chip';
+    link.href = '/companies/' + encodeURIComponent(company);
+    link.textContent = D.companies[company] || company;
+    meta.append(link, ' ');
+  }
+  body.append(meta);
+  li.append(body);
+  if (e.r) {
+    const rating = document.createElement('div');
+    rating.className = 'entry-rating';
+    const meter = document.createElement('span');
+    meter.className = 'meter';
+    meter.setAttribute('role', 'img');
+    meter.dataset.tip = 'Rated ' + e.r + ' out of 10.';
+    meter.tabIndex = 0;
+    meter.setAttribute('aria-label', meter.dataset.tip);
+    const value = document.createElement('b');
+    value.textContent = e.r;
+    meter.append(value, '/10');
+    rating.append(meter);
+    li.append(rating);
+  }
+  return li;
+}
 function more(){const out=$('f-out');hits.slice(n,n+STEP).forEach(e=>out.append(row(e)));n=Math.min(n+STEP,hits.length);$('f-more').hidden=n>=hits.length}
 function run(){const v=k=>$(F[k]).value,q=v('q').trim().toLowerCase().split(/\s+/).filter(Boolean),l=L(),
 cut=+v('days')?new Date(Date.now()-v('days')*864e5).toISOString().slice(0,10):'',min=+v('min');

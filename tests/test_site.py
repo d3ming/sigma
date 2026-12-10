@@ -135,7 +135,7 @@ def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
     dmd = (out / "runs/2026-01-09-daily.md").read_text()
     assert "Friday, Jan 9, 2026" in dmd and "Capacity is tight" in dmd and "0:01:01" not in dmd and "1:01" in dmd
     home, md = (out / "index.html").read_text(), (out / "index.md").read_text()
-    assert "<h2>Podcasts & YouTube</h2>" in home
+    assert "<h1>Podcasts & YouTube</h1>" in home
     assert "## Podcasts & YouTube" in md and "/runs/2026-01-12-daily.md" in md
     assert (out / "runs/2026-01-12-daily.md").exists()
     assert "/runs/2026-01-12-daily/claims.jsonl" in (out / "runs.json").read_text()
@@ -363,7 +363,7 @@ def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate
                         for row in cards)
     google_row = next(row for row in cards if "Google earnings" in row)
     assert 'data-d="2026-01-09"' in google_row
-    assert "Show I · Jan 9, 2026" in google_row
+    assert '<time class="entry-date" datetime="2026-01-09">Jan 9, 2026</time>' in google_row and "Show I" in google_row
     assert f'data-src="{site.claims_path("yt:google")}"' in google_row and 'class="claims influencer"' not in google_row
     creator_without_claims = next(row for row in cards if "Creator four" in row)
     assert "No transcript claims are available." in creator_without_claims and 'aria-expanded="false"' in creator_without_claims
@@ -587,7 +587,7 @@ def test_signals_sits_beside_the_podcast_home_with_at_least_three_picks_and_agen
     pub, out = tmp_path / "published", tmp_path / "dist"
     make_published(pub)
     site.build(pub, out)
-    assert "<h2>Podcasts & YouTube</h2>" in (out / "index.html").read_text() and (out / "signals/index.html").exists() and "No signals are published yet" in (out / "signals/index.html").read_text() and "signals-panel" not in (out / "index.html").read_text()
+    assert "<h1>Podcasts & YouTube</h1>" in (out / "index.html").read_text() and (out / "signals/index.html").exists() and "No signals are published yet" in (out / "signals/index.html").read_text() and "signals-panel" not in (out / "index.html").read_text()
     visible_routes = [path for path, _, _ in site.NAV_PRIMARY]
     visible_routes.extend(("/signals/",))
     assert all((out / markup.file_of(path)).exists() for path in visible_routes)
@@ -612,7 +612,7 @@ def test_signals_sits_beside_the_podcast_home_with_at_least_three_picks_and_agen
         assert xh.count('class="card') >= 3 and xh.index('class="card') < xh.index("<h2>A day</h2>")
     assert "Daily picks" in (out / "x.md").read_text() and "\n## A day" in (out / "x.md").read_text()
     home = (out / "index.html").read_text()
-    assert "<h2>Podcasts & YouTube</h2>" in home and '<details class="signals-panel" id="signals-panel" open>' in home and "All of today" in home
+    assert "<h1>Podcasts & YouTube</h1>" in home and '<details class="signals-panel" id="signals-panel" open>' in home and "All of today" in home
     # the panel and its tape hold X signals only, say so with the X mark, and link each ticker to its signal on the day page
     assert 'aria-label="X signals"' in home and 'class="tape"' in home and 'href="/signals/2026-01-09/#s-AAA"' in home
     assert "ZZZ" not in home[home.index('<details class="signals-panel"'):] .split("</details>")[0] and "ZZZ" in (out / "signals" / "index.html").read_text()
