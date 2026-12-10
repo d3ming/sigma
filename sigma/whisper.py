@@ -26,10 +26,8 @@ class Budget:
         self.used += seconds
 
 
-# Measured on an M4 Max: MLX on the GPU with large-v3-turbo runs 53-58x real time; faster-whisper on the CPU (int8, 4 threads)
-# with base.en 38x.
-DEFAULT_MODELS = {"mlx": "mlx-community/whisper-large-v3-turbo", "faster": "base.en"}
-MODULES = {"mlx": "mlx_whisper", "faster": "faster_whisper"}
+DEFAULT_MODELS = {"mlx": "CohereLabs/cohere-transcribe-2.0", "faster": "base.en"}
+MODULES = {"mlx": "mlx_audio", "faster": "faster_whisper"}
 ALIASES = {"faster-whisper": "faster", "faster_whisper": "faster", "mlx-whisper": "mlx"}
 BACKEND_CHOICES = ["auto", "mlx", "faster-whisper", "faster"]
 PREFETCH = os.environ.get("SIGMA_PREFETCH", "1") != "0"  # download the next episode while the current one transcribes
@@ -42,7 +40,7 @@ def has_module(name: str) -> bool:
 
 
 def backend() -> str:
-    """SIGMA_WHISPER_BACKEND=mlx|faster|auto. Auto: MLX on Apple silicon when mlx_whisper imports, else faster-whisper."""
+    """SIGMA_WHISPER_BACKEND=mlx|faster|auto. Auto: MLX on Apple silicon when mlx_audio imports, else faster-whisper."""
     choice = os.environ.get("SIGMA_WHISPER_BACKEND", "auto").strip().lower()
     choice = ALIASES.get(choice, choice)
     if choice in MODULES:
@@ -70,7 +68,7 @@ def language() -> str:
 
 
 def short_model(name: str | None = None) -> str:
-    """'mlx-community/whisper-large-v3-turbo' -> 'large-v3-turbo'; 'base.en' stays."""
+    """'mlx-community/whisper-large-v3-turbo' -> 'large-v3-turbo'; 'cohere-transcribe-2.0' and 'base.en' stay."""
     base = (name or model_name()).rstrip("/").rsplit("/", 1)[-1]
     return base.removeprefix("whisper-")
 
@@ -78,7 +76,9 @@ def short_model(name: str | None = None) -> str:
 def label(used: float, extra: str = "") -> str:
     """transcript_source label: backend model and audio minutes, so the source is auditable."""
     locale = f", {language()}" if language() != "en" else ""
-    return f"whisper {short_model()} ({round(used / 60)} min{extra}{locale})"
+    name = short_model()
+    family = "" if name.startswith("cohere") else "whisper "
+    return f"{family}{name} ({round(used / 60)} min{extra}{locale})"
 
 
 def threads() -> int:
@@ -109,7 +109,7 @@ def segments_until(segs, limit: float) -> list[dict]:
     for s in segs:
         if s.start >= limit:
             break
-        out.append({"start": s.start, "speaker": None, "text": s.text.strip()})
+        out.append({"start": s.start, "speaker": getattr(s, "speaker", None), "text": s.text.strip()})
     return out
 
 
@@ -134,20 +134,28 @@ def trim_audio(path: str, limit: float) -> str | None:
 
 
 def run_mlx(path: str, limit: float | None = None, *, task: str = "transcribe") -> tuple[list, float]:
-    """mlx-whisper on the Apple GPU. Returns (segments with .start/.text, audio seconds)."""
+    """Cohere with speaker labels, or an mlx-whisper model, on the Apple GPU. Returns (segments, audio seconds)."""
     from types import SimpleNamespace
 
     if sys.platform == "darwin" and "/opt/homebrew/bin" not in os.environ.get("PATH", ""):
         os.environ["PATH"] += os.pathsep + "/opt/homebrew/bin"  # ffmpeg/ffprobe for a daemonized run with a bare PATH
-    import mlx_whisper
-
+    name = model_name("mlx")
+    use_cohere = "cohere" in name.lower() and task == "transcribe"
     duration = audio_seconds(path)
     src, trimmed = path, None
-    if limit is not None and duration and limit < duration:
-        trimmed = trim_audio(path, limit)  # mlx transcribes the whole file; cut first so the budget bounds GPU time
+    cut = limit is not None and duration and limit < duration
+    if cut or use_cohere:
+        trimmed = trim_audio(path, limit if cut else duration or 86400)  # MLX reads the whole file; cut first so the budget bounds GPU time
         src = trimmed or path
     try:
-        res = mlx_whisper.transcribe(src, path_or_hf_repo=model_name("mlx"), language=language(), task=task,
+        if use_cohere:
+            from . import cohere
+
+            segs = cohere.transcribe(src, name, language())
+            return segs, duration or (segs[-1].end if segs else 0.0)
+        import mlx_whisper
+
+        res = mlx_whisper.transcribe(src, path_or_hf_repo=name, language=language(), task=task,
                                      condition_on_previous_text=False)  # no carry-over: stops hallucination loops on long audio
     finally:
         if trimmed:
@@ -182,7 +190,7 @@ def translate_file(path: str) -> tuple[list[dict], float]:
     from . import heavy
 
     name = short_model()
-    if "turbo" in name or name.endswith(".en"):
+    if "turbo" in name or "cohere" in name or name.endswith(".en"):
         raise ValueError("English translation requires a multilingual non-turbo Whisper model")
     with heavy.held("sigma whisper English translation"):
         segs, duration = run_mlx(path, task="translate") if backend() == "mlx" else run_faster(path, task="translate")

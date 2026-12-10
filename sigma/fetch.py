@@ -339,7 +339,7 @@ def transcribe_run(args) -> Path:
     kind = json.loads(path.read_text()).get("kind") if path.exists() else None
     custom, scan = kind == "custom", kind == "scan"  # a custom run wants every pick, no triage; a scan wants every episode, triage only orders and sets clips aside
     if not whisper.available():
-        raise SystemExit(f"[transcribe] neither mlx_whisper nor faster_whisper is importable from {sys.executable}; "
+        raise SystemExit(f"[transcribe] neither mlx_audio nor faster_whisper is importable from {sys.executable}; "
                          "run with the venv that has one (.venv/bin/sigma) or set SIGMA_PYTHON")
     try:
         model = whisper.model_name()
@@ -661,7 +661,7 @@ def whisper_python() -> str:
     for c in dict.fromkeys(x for x in cands if x):
         if (c == sys.executable or Path(c).exists()) and has_whisper(c):
             return c
-    raise SystemExit("[scan] no interpreter with mlx_whisper or faster_whisper (tried " + ", ".join(x for x in cands if x) +
+    raise SystemExit("[scan] no interpreter with mlx_audio or faster_whisper (tried " + ", ".join(x for x in cands if x) +
                      "). Install with `pip install -e '.[whisper]'` (Mac: `'.[whisper,mac]'`) or set SIGMA_PYTHON; rerun with --no-transcribe to skip.")
 
 

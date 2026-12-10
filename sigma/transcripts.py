@@ -15,7 +15,7 @@ MATERIAL_SHARE = 0.05
 LOW_COVERAGE = 0.9
 LEGACY = "legacy archive, not a source"
 STAMP = re.compile(r"^\[(\d+(?::\d\d){1,2})\]", re.M)
-WHISPER_MINUTES = re.compile(r"^whisper .*\((\d+) min")
+WHISPER_MINUTES = re.compile(r"^(?:whisper |cohere-).*\((\d+) min")
 
 TRACKER = re.compile(r"^(dts\.podtrac\.com/redirect\.mp3/|www\.podtrac\.com/pts/redirect\.mp3/|chtbl\.com/track/[^/]+/|"
                      r"pdst\.fm/e/|prfx\.byspotify\.com/e/|tracking\.swap\.fm/track/[^/]+/|claritaspod\.com/measure/|"

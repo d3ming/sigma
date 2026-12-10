@@ -12,20 +12,21 @@ def force_platform(monkeypatch, system, machine, modules):
 
 def test_auto_picks_mlx_only_on_apple_silicon_with_mlx(monkeypatch):
     monkeypatch.setenv("SIGMA_WHISPER_BACKEND", "auto")
-    force_platform(monkeypatch, "darwin", "arm64", {"mlx_whisper", "faster_whisper"})
+    force_platform(monkeypatch, "darwin", "arm64", {"mlx_audio", "faster_whisper"})
     assert whisper.backend() == "mlx" and whisper.available()
     force_platform(monkeypatch, "darwin", "arm64", {"faster_whisper"})
     assert whisper.backend() == "faster" and whisper.available()
-    force_platform(monkeypatch, "linux", "x86_64", {"mlx_whisper", "faster_whisper"})
+    force_platform(monkeypatch, "linux", "x86_64", {"mlx_audio", "faster_whisper"})
     assert whisper.backend() == "faster"
-    force_platform(monkeypatch, "darwin", "x86_64", {"mlx_whisper"})
+    force_platform(monkeypatch, "darwin", "x86_64", {"mlx_audio"})
     assert whisper.backend() == "faster" and not whisper.available()  # Intel Mac: no MLX, and faster is missing
-    force_platform(monkeypatch, "darwin", "arm64", {"mlx_whisper"})
+    force_platform(monkeypatch, "darwin", "arm64", {"mlx_audio"})
     assert whisper.available()  # mlx alone is enough
 
 
 def _mlx_fakes(monkeypatch, duration, segs=None):
     monkeypatch.setenv("SIGMA_WHISPER_BACKEND", "mlx")
+    monkeypatch.setenv("SIGMA_WHISPER_MODEL", "mlx-community/whisper-large-v3-turbo")
     seen = {"paths": [], "trim": []}
     segs = segs or [{"start": 0.0, "end": 5.0, "text": "hi"}]
 

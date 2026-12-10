@@ -5,6 +5,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from .transcribe import numbered
+
 PARAPHRASE_WORDS = 12  # a run this long copied verbatim from the transcript is a quote, not a paraphrase
 TS_SLACK = 30  # seconds a timestamp may run past the last transcript line
 NUM_TOKEN = re.compile(r"\d+(?:,\d{3})*(?:\.\d+)?|[a-z]+|%")
@@ -26,7 +28,7 @@ def load_transcript(run_dir: Path, row: dict) -> tuple[float | None, set[tuple[s
     segs = segments_from_md(md.read_text()) if md and md.exists() else []
     if not segs:
         return None, set(), []
-    said = words(" ".join(re.sub(r"^(?:speaker\s*\d+:)\s*", "", s["text"], flags=re.I) for s in segs))
+    said = words(" ".join(s["text"].partition(":")[2] if explicit_speaker(s["text"]) else s["text"] for s in segs))
     n = PARAPHRASE_WORDS
     grams = {tuple(said[i:i + n]) for i in range(len(said) - n + 1)}
     return max(s["start"] for s in segs), grams, [(s["start"], explicit_speaker(s["text"])) for s in segs]
@@ -58,7 +60,7 @@ def speaker_error(name: str | None, timestamp: int | None, labels: list[tuple[fl
         return None
     nearest = max(starts)
     current = [label for ts, label in labels if ts == nearest]
-    if any(label is None for label in current):
+    if any(label is None for label in current) or (not numbered(name) and all(map(numbered, current))):
         return None
     at_time = current
     if not at_time or any(speaker_keys(name) & speaker_keys(label) for label in at_time):

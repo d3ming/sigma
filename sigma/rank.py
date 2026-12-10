@@ -50,7 +50,7 @@ def condense(md: str, step: int = ANCHOR_SECONDS) -> str:
     seconds or at each labeled speaker. Cuts reader input roughly in half without losing the timestamps claims must cite."""
     from .grounding import explicit_speaker
 
-    out, buf, last, in_body = [], [], -10**9, False
+    out, buf, last, in_body, speaking = [], [], -10**9, False, None
     for line in md.splitlines():
         m = re.match(r"\[(\d+:\d+(?::\d+)?)\]\s?(.*)", line.strip())
         if not m:
@@ -59,13 +59,17 @@ def condense(md: str, step: int = ANCHOR_SECONDS) -> str:
             continue
         in_body = True
         t = _seconds(m.group(1))
-        if t - last >= step or (buf and explicit_speaker(m.group(2))):
+        text, who = m.group(2), explicit_speaker(m.group(2))
+        if t - last >= step or (buf and who and who != speaking):
             if buf:
                 out.append(" ".join(buf))
                 buf = []
             buf.append(f"[{m.group(1)}]")
             last = t
-        buf.append(m.group(2))
+        elif who and who == speaking:
+            text = text.partition(":")[2].lstrip()
+        speaking = who
+        buf.append(text)
     if buf:
         out.append(" ".join(buf))
     return "\n".join(out)

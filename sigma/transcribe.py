@@ -7,6 +7,13 @@ import threading
 
 TS = re.compile(r"^(?:(\d+):)?(\d{1,2}):(\d{2})(?:[.,](\d+))?")
 SPEAKER = re.compile(r"^([A-Z][\w .'-]{0,40}):\s+(.*)$")
+VOICE = re.compile(r"<v(?:\.[^\s>]+)*\s+([^>]+)>")
+VOICE_ROLES = {"host", "guest", "interviewer", "moderator", "analyst", "ceo", "cfo"}
+
+
+def numbered(name: str) -> bool:
+    """A diarizer's "Speaker 2" marks a turn and names nobody."""
+    return bool(re.fullmatch(r"speaker\s*\d+(?:\s*\([^)]*\))?", name.strip(), re.I))
 
 
 def to_seconds(stamp: str) -> float:
@@ -26,16 +33,18 @@ def _seg(start, text, speaker=None):
     m = SPEAKER.match(text)
     if m and speaker is None:
         speaker, text = m.group(1), m.group(2)
+    if numbered := re.fullmatch(r"SPEAKER_(\d+)", speaker or ""):
+        speaker = f"Speaker {int(numbered.group(1)) + 1}"
     return {"start": start, "speaker": speaker, "text": text.strip()}
 
 
 def parse_cues(raw: str) -> list[dict]:
     """VTT, SRT, or plain text where a timestamp line precedes each block."""
-    segs, start, buf = [], None, []
+    segs, start, buf, voices = [], None, [], set()
 
     def flush():
         if start is not None and buf:
-            segs.append(_seg(start, " ".join(buf)))
+            segs.append(_seg(start, " ".join(buf), voices.pop() if len(voices) == 1 else None))
 
     for line in raw.splitlines():
         line = line.strip()
@@ -43,8 +52,9 @@ def parse_cues(raw: str) -> list[dict]:
             continue
         if TS.match(line):
             flush()
-            start, buf = to_seconds(line.split("-->")[0]), []
+            start, buf, voices = to_seconds(line.split("-->")[0]), [], set()
         elif start is not None:
+            voices.update(name.strip() for name in VOICE.findall(line) if name.strip().lower() not in VOICE_ROLES)
             buf.append(re.sub(r"<[^>]+>", "", line))
     flush()
     return [s for s in segs if s["text"]]

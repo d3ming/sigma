@@ -104,7 +104,9 @@ Claims that fail these checks are rejected after you hand them in, so check them
 
 - No 12 or more words in a row copied from the transcript.
 - Every number in it is spoken within 120 s of its `timestamp`; otherwise fix the number or move the timestamp.
-- Where the transcript labels a line "Speaker N", the `speaker` is that label, or the role (host, guest). Never a name you guessed.
+- "Speaker N" labels come from automatic speaker detection: they mark turns and name nobody, and one person can hold two
+  numbers. Never write one as the `speaker`. Give a name only when the texts make clear who holds that number (a
+  self-introduction, or being addressed by name just before replying), else the role (host, guest). Never a name you guessed.
 - A speaker name (in `speaker` or `speakers`) only if the title, description or transcript writes the full name.
 
 Then run `sigma rank-check rank/influencer-N-out.json` (your output file, from the run folder). It prints each failing claim and

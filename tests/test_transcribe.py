@@ -19,12 +19,12 @@ def test_the_python_with_whisper_is_chosen_and_a_run_needs_one(monkeypatch, tmp_
     monkeypatch.setattr(fetch_mod.Path, "exists", lambda self: True)
     assert fetch_mod.whisper_python() == str(tmp_path / ".venv" / "bin" / "python")
     monkeypatch.setattr(fetch_mod, "has_whisper", lambda p: False)
-    with pytest.raises(SystemExit, match="no interpreter with mlx_whisper or faster_whisper"):
+    with pytest.raises(SystemExit, match="no interpreter with mlx_audio or faster_whisper"):
         fetch_mod.whisper_python()
     monkeypatch.undo()
     run = make_run(tmp_path / "r", [])
     monkeypatch.setattr(whisper, "available", lambda: False)
-    with pytest.raises(SystemExit, match="neither mlx_whisper nor faster_whisper is importable"):
+    with pytest.raises(SystemExit, match="neither mlx_audio nor faster_whisper is importable"):
         fetch_mod.transcribe_run(targs(run))
     monkeypatch.setattr(whisper, "available", lambda: True)
     (run / "transcribe.lock").write_text("999999999")

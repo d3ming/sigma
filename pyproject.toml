@@ -16,7 +16,7 @@ Documentation = "https://github.com/d3ming/sigma/blob/develop/docs/architecture.
 
 [project.optional-dependencies]
 whisper = ["faster-whisper>=1.2", "av<16"]
-mac = ["mlx-whisper"]
+mac = ["mlx-audio>=0.6.10", "mlx-whisper"]
 dev = ["pytest", "pytest-xdist"]
 verify = ["playwright>=1.49"]
 

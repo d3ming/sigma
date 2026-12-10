@@ -13,6 +13,8 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .transcribe import numbered
+
 KINDS = ("operator", "fund manager", "analyst", "researcher", "commentator", "host")
 STOP = {"a", "an", "and", "at", "for", "in", "of", "the", "to", "with"}
 
@@ -75,7 +77,7 @@ def speakers_of(raw, people, title, description, transcript: str, source: str) -
         if not isinstance(g, dict) or not isinstance(g.get("name"), str) or not isinstance(g.get("role") or "", str):
             raise ValueError(f"{source}: a speaker is a name or {{name, role}} with text values, not {g!r}")
         name, role = " ".join(g["name"].split()), " ".join((g.get("role") or "").split())
-        if len(norm(name).split()) < 2:
+        if len(norm(name).split()) < 2 or numbered(name):
             raise ValueError(f"{source}: speaker {name!r} needs a full name")
         if f" {norm(name)} " not in text:
             raise ValueError(f"{source}: speaker {name!r} is not in the title, description or transcript")

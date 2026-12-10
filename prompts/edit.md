@@ -56,7 +56,7 @@ account or an unlabeled implication. State a material qualification where it cha
 item with a generic warning that the interview is not independent proof. Attribution and specific uncertainty
 must remain wherever a reader could otherwise mistake a prediction, personal impression or anecdote for fact.
 Keep titles as precise as their supporting text; a qualified possibility in the body must not become an observed
-event in its title. In an unlabelled multi-speaker transcript, use shared or unnamed attribution unless the text
+event in its title. In a multi-speaker transcript with no names on its lines ("Speaker N" labels mark turns and name nobody), use shared or unnamed attribution unless the text
 identifies the speaker of that specific reply through self-identification or an explicit named handoff. A nearby
 named question, a familiar viewpoint or biographical fit does not establish later turns. Keep useful substance
 without guessing who said it; state an uncertainty once where the reader needs it.

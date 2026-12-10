@@ -12,7 +12,7 @@ Deployment builds on the operator's machine, then uploads the prebuilt output. C
 
 The initial review is `seed` into `develop`. Reviewing source and cutting over a production instance are separate decisions. Changing a domain or an account needs the owner's explicit authorization.
 
-Explicit transcript speaker labels are checked at the cited segment. Unlabelled transcripts, including ordinary Whisper output, still need editorial attribution review; Sigma does not infer diarization.
+Speaker labels that name someone are checked at the cited segment. "Speaker 1" labels, from the Mac transcriber's diarization or a publisher's voice tags, mark turns and name nobody, so attribution from them still needs editorial review.
 
 ## Podcast and YouTube discovery
 
