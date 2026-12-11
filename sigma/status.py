@@ -245,13 +245,16 @@ def _owner_picks(run, arg, out, finish, ids):
             or _json(exported / rank.INFLUENCER_FILE) != social
             or _json(exported / editor.FILE) != _json(run / editor.FILE)
             or not ids <= {row["episode_id"] for row in rows if row.get("user_pick")}):
-        return finish("export", "agent", "Independently review the edit against its source, repair material findings, "
-                      "then export the checked Picks entry.", f"sigma export {arg}",
-                      "skills/ingest-request/SKILL.md")
+        return _review_export(finish, "export", f"sigma export {arg}")
     out["stages"]["export"] = "done"
     return finish("publish", "agent", "Verify the live episode and its Picks listing. If this export is not live, "
                   "run make publish, then verify both before closing the request.", "make publish",
                   "skills/ingest-request/SKILL.md")
+
+
+def _review_export(finish, stage, command):
+    return finish(stage, "agent", "Independently review each new or changed write-up against the full source, "
+                  "repair material findings, then export.", command, "prompts/review-edit.md")
 
 
 def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
@@ -365,8 +368,10 @@ def _ranked(run, arg, manifest, out, finish, kind):
     st["edit"] = "done"
     exported = data_root() / "published" / run.name
     if _json(exported / "ranked.json") != _json(ranked_p) or _json(exported / editor.FILE) != _json(run / editor.FILE):
-        return finish("publish", "command", "Render the digest and export into data/published/.",
-                      f"sigma export {arg} --top 15")
+        command = f"sigma export {q} --top 15"
+        if (run / editor.FILE).exists():
+            return _review_export(finish, "publish", command)
+        return finish("publish", "command", "Render the digest and export into data/published/.", command)
     st["publish"] = "done"
     return finish("done", "done", f"Finished. Exported to {exported}")
 

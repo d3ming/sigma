@@ -48,10 +48,8 @@ Follow [source-reading](../source-reading/SKILL.md) for each source: speaker or 
 URL, locator, what the source says, what corroborates it, and your inference, kept apart. Save them in the data root's
 private notes beside the request.
 
-For a Picks editorial, have the existing independent reviewer check what the edit leaves out. For market-relevant episodes, use the [source-first review](../../prompts/edit.md#source-first-review-before-publication)
-before comparing the draft with the source. For other episodes, compare the source's strongest conclusion, concrete
-evidence and material caveat with the homepage insights and chronology. Restore important omissions at their
-source timestamps and rerun editor validation. Keep the review with the private request.
+For every new or changed episode write-up, complete the [independent source review](../../prompts/review-edit.md)
+before export. Keep the findings and repairs with the request.
 
 For a requested episode deep dive, add researched references to the public episode's editor entry. Link each original
 work, name its author or publisher when helpful, and explain what it adds to the write-up. Set each relationship to
