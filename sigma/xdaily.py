@@ -543,7 +543,10 @@ def public_edition(d: str, ed: dict) -> dict:
     listed = {p["id"] for p in ed["posts"]}
     card = lambda p: {"id": p["id"], "handle": p["handle"], "date": p["created_at"][:10], "cashtags": p.get("cashtags") or []}
     prep = day_dir(d) / "prep.json"
-    excluded = json.loads(prep.read_text()).get("excluded_handles", []) if prep.is_file() else []
+    excluded = json.loads(prep.read_text()).get("excluded_handles") if prep.is_file() else None
+    if excluded is None:
+        handles = account_handles()
+        excluded = sorted({p["handle"].lower() for p in posts.values() if handles and p["handle"].lower() not in handles})
     ranked = ranked_day(d, PREP_KEEP, excluded)["signals"]
     more = [card(p) for p in ranked if p["id"] not in listed][:MORE]
     return {"date": d, "window": [man["window_start"], man["window_end"]], "accounts": man["accounts_ok"],

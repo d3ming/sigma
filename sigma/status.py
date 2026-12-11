@@ -278,7 +278,7 @@ def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
                       "Prepare fresh reader batches for the owner picks." if rescore else
                       "Condense the transcripts the library has not scored and split them into reader batches.",
                       prep_cmd)
-    from .rank import unprepped
+    from .rank import reader_problem, unprepped
 
     if late := unprepped(run, _json(run / "manifest.json") or {"episodes": []}):
         st["rank_prep"] = "pending"
@@ -289,10 +289,18 @@ def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
                       "prepare reader batches for them, then give each batch to a reader.",
                       prep_cmd)
     st["rank_prep"] = "done"
-    outs = {p.name.replace("-out.json", "") for p in rank.glob("*-out.json")}
-    todo = [p for p in ins + iins + ([rank / "eval-in.json"] if (rank / "eval-in.json").exists() else [])
-            if p.name.replace("-in.json", "") not in outs]
     target_p = run / target
+    todo = []
+    for p in ins + iins + ([rank / "eval-in.json"] if (rank / "eval-in.json").exists() else []):
+        result = p.with_name(p.name.replace("-in.json", "-out.json"))
+        if not result.exists():
+            todo.append(p)
+        elif not target_p.exists() or _mtime(result) > _mtime(target_p):
+            batch = _json(p) or []
+            if any(not r.get("source_sha256") for r in batch):
+                return finish("rank_prep", "command", "Rebuild reader inputs with transcript fingerprints.", prep_cmd)
+            if reader_problem(batch, _json(result) or []):
+                todo.append(p)
     out["readers"] = {"batches": len(ins), "done": len(ins) - len([p for p in todo if p.name.startswith("batch-")]),
                       "eval": (rank / "eval-in.json").exists()}
     inf_todo = [p for p in todo if p.name.startswith("influencer-")]
@@ -302,7 +310,7 @@ def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
         names = ", ".join(p.name for p in todo)
         extra = (" eval-in.json is a blind re-score of already-scored episodes: score it the same way and save "
                  "rank/eval-out.json; it measures drift and never changes a stored score." if any(p.name == "eval-in.json" for p in todo) else "")
-        return finish("readers", "agent", f"{len(todo)} reader file(s) have no output. Give each to a reader (one per file): "
+        return finish("readers", "agent", f"{len(todo)} reader file(s) need fresh output. Give each to a reader (one per file): "
                       f"{names}; save as rank/<name>-out.json.{extra}"
                       + (f" The influencer-N-in.json files ({len(inf_todo)}) follow prompts/rank-influencer.md, not rank.md." if inf_todo else ""),
                       prompt="prompts/rank.md")

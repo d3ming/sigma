@@ -7,11 +7,13 @@ it and later runs reuse it. So score against the absolute anchors below; never a
 
 You are one reader. Input: `rank/batch-N-in.json` (or `rank/eval-in.json`, a blind re-score of already-scored episodes
 that measures drift), written by `sigma rank-prep` (episodes with real transcripts, condensed to a `[timestamp]` every
-30 s). Output: the same name ending `-out.json`, a JSON list of `{episode_id, title, url, source,
+30 s). Output: the same name ending `-out.json`, a JSON list of `{episode_id, source_sha256, title, url, source,
 tier, published, score, reason, claims, speakers}`, one entry per input episode. Cite timestamps from the condensed text.
 `rank-merge` combines the batches into `ranked.json` (`schema/ranked.schema.json`) and rejects ids it does not know;
 `sigma export` rejects timestamps or numbers the transcripts do not support. Merge does not rescale scores, so score against
 the absolute anchors below, not against the other episodes in your batch.
+
+Copy each `source_sha256` from the input you read. If the input changes, reread and rescore the episode.
 
 ## 1. Read and extract claims
 

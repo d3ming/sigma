@@ -222,6 +222,16 @@ def apply_tier3(ranked: list[dict], picks: set[str]) -> tuple[list[dict], list[s
     return out, cut + moved
 
 
+def reader_problem(batch: list[dict], rows: list[dict]) -> str | None:
+    expected = {r["episode_id"]: r.get("source_sha256") for r in batch}
+    if len(rows) != len(expected) or {r["episode_id"] for r in rows} != expected.keys():
+        return "reader output does not cover exactly the assigned episodes"
+    for r in rows:
+        if not expected[r["episode_id"]] or expected[r["episode_id"]] != r.get("source_sha256") or "scored_in" in r:
+            return f"{r['episode_id']}: stale or missing reader fingerprint"
+    return None
+
+
 def check_reader(out: Path) -> list[str]:
     """Every problem `sigma export` and `rank-merge` would find in one reader output (rank/<name>-out.json), before the merge:
     copied runs, timestamps, speaker labels, numbers and speaker names. The run is the folder holding rank/."""
@@ -229,6 +239,11 @@ def check_reader(out: Path) -> list[str]:
 
     run_dir = out.resolve().parent.parent
     rows = json.loads(out.read_text())
+    source = out.with_name(out.name.replace("-out.json", "-in.json"))
+    if not source.exists() or source == out:
+        return ["missing reader input, rerun rank-prep"]
+    if problem := reader_problem(json.loads(source.read_text()), rows):
+        return [f"{problem}, rerun rank-prep and score again"]
     man = {e["episode_id"]: e for e in json.loads((run_dir / "manifest.json").read_text())["episodes"]}
     errors, warnings = report.ranked_check({"episodes": [{**r, "claims": r.get("claims") or []} for r in rows]}, run_dir)
     problems = [msg for _, _, msg in errors] + warnings
@@ -252,25 +267,21 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
     episodes; the interview merge refuses them, so neither list can carry the other's episodes."""
     man = json.loads((run_dir / "manifest.json").read_text())
     by_id = {e["episode_id"]: e for e in man["episodes"]}
-    rows, dropped, unknown = [], [], []
-    files = sorted((run_dir / RANK_DIR).glob("influencer-*-out.json" if influencer else "batch-*-out.json"))
-    stored_p = run_dir / RANK_DIR / ("influencer-stored.json" if influencer else "stored.json")
-    if stored_p.exists():
-        files.append(stored_p)
+    rows, dropped = [], []
     prefix = "influencer" if influencer else "batch"
-    prepared = {}
+    stored_p = run_dir / RANK_DIR / ("influencer-stored.json" if influencer else "stored.json")
     for f_in in sorted((run_dir / RANK_DIR).glob(f"{prefix}-*-in.json")):
         batch = json.loads(f_in.read_text())
-        want = {e["episode_id"] for e in batch}
-        prepared.update((e["episode_id"], e.get("source_sha256")) for e in batch)
         f_out = f_in.with_name(f_in.name.replace("-in.json", "-out.json"))
-        got = {r["episode_id"] for r in json.loads(f_out.read_text())} if f_out.exists() else set()
-        if want - got:
-            raise ValueError(f"{f_out.name} {'is missing' if not f_out.exists() else 'does not cover'} "
-                             f"{', '.join(sorted(want - got)[:5])}: run rank-prep again and have a reader score {f_in.name}")
-    for f in files:
-        for r in json.loads(f.read_text()):
-            (rows if r["episode_id"] in by_id else unknown).append(r)
+        if not f_out.exists():
+            raise ValueError(f"{f_out.name} is missing: have a reader score {f_in.name}")
+        result = json.loads(f_out.read_text())
+        if problem := reader_problem(batch, result):
+            raise ValueError(f"{f_out.name}: {problem}, rerun rank-prep and score again")
+        rows.extend(result)
+    if stored_p.exists():
+        rows.extend(json.loads(stored_p.read_text()))
+    unknown = [r for r in rows if r["episode_id"] not in by_id]
     if unknown:
         raise ValueError("readers returned ids not in the manifest: " + ", ".join(r["episode_id"] for r in unknown[:5]))
     wrong = [r["episode_id"] for r in rows if is_influencer(by_id[r["episode_id"]]) != influencer]
@@ -296,7 +307,7 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
     for r in ranked:
         if not r.get("scored_in"):
             rec = transcript_record(run_dir, by_id[r["episode_id"]])
-            if not rec or prepared.get(r["episode_id"]) != rec["sha256"]:
+            if not rec or r.get("source_sha256") != rec["sha256"]:
                 raise ValueError(f"{r['episode_id']}: transcript changed or missing reader fingerprint; rerun rank-prep and score again")
             r["transcript"] = rec
     eps = [{**{k: r[k] for k in ("episode_id", "title", "url", "source", "tier", "published", "score", "reason", "claims")},

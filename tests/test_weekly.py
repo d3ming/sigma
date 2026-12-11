@@ -142,7 +142,7 @@ def read_batches(run):
         for item in json.loads(f.read_text()):
             i = item["episode_id"].split(":")[1]
             _, _, score, _, _, claims = EPISODES[i]
-            out.append({**{k: item[k] for k in ("episode_id", "title", "url", "source", "tier", "published")}, "score": score, "reason": "why",
+            out.append({**{k: item[k] for k in ("episode_id", "source_sha256", "title", "url", "source", "tier", "published")}, "score": score, "reason": "why",
                         "claims": [{"ticker": [t] if t else [], "claim": c, "speaker": sp, "timestamp": 300 + 10 * n, "novelty": 1, "verifiable": 1}
                                    for n, (t, c, sp) in enumerate(claims)]})
         f.with_name(f.name.replace("-in", "-out")).write_text(json.dumps(out))
@@ -203,7 +203,8 @@ def test_an_episode_is_scored_once_and_a_blind_re_score_never_replaces_it(week, 
     assert [e["episode_id"] for e in json.loads(influencer_in.read_text())] == ["rss:k"]
     kay = {"ticker": ["NVDA"], "claim": "Would trim the chip maker on a close under the fifty day line", "speaker": "Kay Host",
            "timestamp": 300, "novelty": 1, "verifiable": 3}
-    influencer_row = {"episode_id": "rss:k", "title": "Episode k", "url": url("k"), "source": "Show K", "tier": 2, "published": "2026-10-18",
+    influencer_row = {"source_sha256": json.loads(influencer_in.read_text())[0]["source_sha256"],
+                      "episode_id": "rss:k", "title": "Episode k", "url": url("k"), "source": "Show K", "tier": 2, "published": "2026-10-18",
                       "score": 10, "reason": "why", "claims": [kay]}
     (first / "rank" / "influencer-1-out.json").write_text(json.dumps([influencer_row]))
     batch_out = first / "rank" / "batch-1-out.json"

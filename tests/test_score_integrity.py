@@ -84,7 +84,8 @@ def test_a_budget_cut_transcript_is_never_complete_or_reused_and_the_fullest_sam
 
 def score_out(d, score):
     r = next(iter(rows(d).values()))
-    (d / "rank" / "batch-1-out.json").write_text(json.dumps([{**{k: r[k] for k in ("episode_id", "title", "url", "source", "tier", "published")},
+    fingerprint = json.loads((d / "rank" / "batch-1-in.json").read_text())[0]["source_sha256"]
+    (d / "rank" / "batch-1-out.json").write_text(json.dumps([{"source_sha256": fingerprint, **{k: r[k] for k in ("episode_id", "title", "url", "source", "tier", "published")},
                                                              "score": score, "reason": "r", "claims": []}]))
 
 
@@ -137,9 +138,14 @@ def test_changed_transcript_cannot_inherit_a_reader_result(tmp_path):
     d = run(tmp_path, "2026-10-27", (episode(), segs(3600), "podcast:transcript"))
     rank.prep(d, rescore=True)
     score_out(d, 5)
+    result = d / "rank" / "batch-1-out.json"
+    late = result.read_bytes()
     source = d / rows(d)["rss:sosin"]["file"]
     source.write_text(source.read_text().replace("word ", "mint "))
     with pytest.raises(ValueError, match="rank-prep"):
         rank.merge(d, "test")
     rank.prep(d, rescore=True)
-    assert not (d / "rank" / "batch-1-out.json").exists()
+    assert not result.exists()
+    result.write_bytes(late)
+    with pytest.raises(ValueError, match="fingerprint"):
+        rank.merge(d, "test")

@@ -10,8 +10,10 @@ the episode, and is its record: score against the anchors below, never against t
 
 You are one reader. Input: `rank/influencer-N-in.json`, written by `sigma rank-prep` (episodes from sources marked
 `style: influencer`, condensed to a `[timestamp]` every 30 s). Output: `rank/influencer-N-out.json`, a JSON list of
-`{episode_id, title, url, source, tier, published, score, reason, claims, speakers}`, one entry per input episode, in the same
+`{episode_id, source_sha256, title, url, source, tier, published, score, reason, claims, speakers}`, one entry per input episode, in the same
 shape as `rank/batch-N-out.json` (`schema/ranked.schema.json`). Cite timestamps from the condensed text.
+
+Copy each `source_sha256` from the input you read. If the input changes, reread and rescore the episode.
 
 ## 1. Extract the picks
 

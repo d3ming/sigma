@@ -252,7 +252,8 @@ def test_url_pick_reuses_canonical_identity_and_routes_to_fresh_scoring(tmp_path
     assert stats["stored"] == stats["influencer_stored"] == 0
     assert stats["to_score"] + stats["influencer_to_score"] == 1
     out = run / "rank" / f"{prefix}-1-out.json"
-    out.write_text(json.dumps([score]))
+    source = json.loads((run / "rank" / f"{prefix}-1-in.json").read_text())[0]
+    out.write_text(json.dumps([{**score, "source_sha256": source["source_sha256"]}]))
     main(["rank-merge", str(run)])
     assert status.inspect_run(run)["stage"] == "edit"
     assert [e["episode_id"] for e in editor.unedited(run, ranked.load(run / "ranked.json"), min_score=1)] == [ep.id]
