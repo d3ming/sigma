@@ -1,6 +1,6 @@
 # Architecture
 
-An agent makes editorial judgments. Deterministic code collects sources, transcribes, validates the agent's files, stores evidence and builds the site. The pipeline makes no model calls except `sigma edit`, which starts the configured editor agent once per episode: prompts and schemas make each handoff inspectable.
+An agent makes editorial judgments. Deterministic code collects sources, transcribes, validates the agent's files, stores evidence and builds the site. The editor and speaker reader run the configured agent. Prompts and schemas make each handoff inspectable.
 
 The data root is the only owner of deployment-specific inputs and output. Code resources stay with the package; private follows, runs, caches, transcripts and publication records stay with the operator. This prevents a clone from silently reading another checkout's state.
 

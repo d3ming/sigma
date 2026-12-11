@@ -21,6 +21,7 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e '.[dev]'
       - run: python3 scripts/check_agent_docs.py
+      - run: python3 scripts/check_imports.py
       - run: pytest -q --durations=10
 
   # Fails if a tracked file, a commit message in the PR, or the PR's title, body or branch names a private word.
@@ -51,7 +52,7 @@ jobs:
           PR_BRANCH: ${{ github.head_ref }}
 
   rubric-version:
-    if: github.event_name == 'pull_request' && github.base_ref == 'develop'
+    if: github.base_ref == 'develop' || (github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -62,8 +63,8 @@ jobs:
           python-version: "3.12"
       - run: python3 scripts/check_rubric_bump.py "$BASE_SHA" "$HEAD_SHA"
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
 
   # Secret scan over the full history. Known fake fixtures are listed by fingerprint in .gitleaksignore.
   gitleaks:

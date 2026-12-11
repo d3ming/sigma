@@ -49,6 +49,12 @@ def dangling_symlink(root: Path):
     (root / ".claude" / "skills" / "demo").symlink_to("../../skills/gone")
 
 
+def misdirected_codex_link(root: Path):
+    folder = root / ".agents" / "skills"
+    folder.mkdir(parents=True)
+    (folder / "verify").symlink_to("../../skills/demo")
+
+
 def second_home(root: Path):
     (root / ".claude" / "skills" / "demo").unlink()
     (root / ".claude" / "skills" / "demo").mkdir()
@@ -72,13 +78,14 @@ def test_a_healthy_tree_passes_and_agents_md_may_be_exactly_8000_chars(tmp_path,
         (oversized_skill, "skills/demo/SKILL.md"),
         (dangling_symlink, ".claude/skills/demo"),
         (second_home, ".claude/skills/demo"),
+        (misdirected_codex_link, ".agents/skills/verify"),
     ],
     ids=["agents-too-long", "dead-link", "name-not-folder", "no-description", "skill-too-long", "dangling-symlink",
-         "second-copy"],
+         "second-copy", "wrong-codex-target"],
 )
 def test_each_rule_breaks_the_check_and_names_the_file_to_fix(tmp_path, capsys, break_it, names):
     """Rules: AGENTS.md at most 8k, map links exist, skill name matches its folder and has a description, a skill
-    is at most 12k, .claude/skills holds only symlinks that resolve."""
+    is at most 12k, host links resolve to the named skill."""
     root = build(tmp_path)
     break_it(root)
     code, err = run(root, capsys)

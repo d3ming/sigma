@@ -30,7 +30,7 @@ No source list, schedule or publication directory may change. Save those observa
 
 ## Gotchas
 
-- This command does not transcribe or publish. URL acceptance cannot prove a finished episode page.
+- This cached case needs no transcription. A fresh URL can queue transcription. Neither case publishes a page.
 - An unknown URL can perform network metadata lookup. This offline recipe relies on an exact known ID;
   do not replace it with a real URL unless source acquisition is part of the authorized task.
 - New-source ASR, assessment, editing and release require their existing workflows and separate evidence.

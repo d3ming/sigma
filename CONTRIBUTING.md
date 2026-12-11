@@ -15,7 +15,7 @@ in the commit message.
 
 ## Ground rules
 
-- **Code stays deterministic.** No LLM calls and no paid APIs. Judgment belongs in `prompts/`, and every output an
+- **Keep checks deterministic.** The editor and speaker reader launch the configured agent. Do not add paid APIs. Judgment belongs in `prompts/`, and every output an
   agent writes gets a schema in `schema/` and a check in code.
 - **Tests stay offline and isolated.** Use fixtures and fakes for network calls. `conftest.py` keeps tests out of
   `data/` and `published/`; do not work around it.

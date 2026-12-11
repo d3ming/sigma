@@ -4,7 +4,7 @@
 An agent loads AGENTS.md whole, and a loader truncates a file that is too long, so the rules at its end go unread:
 AGENTS.md stays within AGENTS_MAX characters and each SKILL.md within SKILL_MAX.
 Every relative link in AGENTS.md must exist. Each skills/<name>/SKILL.md names itself <name> and has a description.
-Every .claude/skills/<name> is a symlink to a skills/ folder that holds a SKILL.md, so a skill has one home.
+Host skill links point to their namesake in skills/, so every skill has one home.
 
     python3 scripts/check_agent_docs.py [ROOT]
 
@@ -61,11 +61,11 @@ def problems(root: Path) -> list[str]:
             found.append(f"AGENTS.md: link to {path} points at nothing")
     for folder in sorted((root / "skills").glob("*/")):
         found += skill_problems(folder)
-    for link in sorted((root / ".claude" / "skills").glob("*")):
-        rel = f".claude/skills/{link.name}"
-        target = link.resolve()
-        if target.parent != (root / "skills").resolve() or not (target / "SKILL.md").is_file():
-            found.append(f"{rel}: must be a symlink to a skills/ folder holding SKILL.md")
+    for host in (".agents", ".claude", ".agent"):
+        for link in sorted((root / host / "skills").glob("*")):
+            target = root / "skills" / link.name
+            if not link.is_symlink() or not (link / "SKILL.md").is_file() or link.resolve() != target.resolve():
+                found.append(f"{link.relative_to(root)}: must link to skills/{link.name} holding SKILL.md")
     return found
 
 

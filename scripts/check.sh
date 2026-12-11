@@ -2,10 +2,8 @@
 #   scripts/check.sh           the private-word guard, the agent-doc check, the import check, the rubric-version check and the full suite
 #   scripts/check.sh --tests   the suite alone
 #   scripts/check.sh --fast    the suite without the `slow` tests, stopping at the first failure
-#   scripts/check.sh --hook    same as scripts/setup.sh: run it before every `git push` from this clone
 set -eu
 cd "$(dirname "$0")/.."
-[ "${1:-}" = "--hook" ] && exec scripts/setup.sh  # old name for scripts/setup.sh
 py=python3
 main="$(cd "$(git rev-parse --git-common-dir)/.." && pwd)"
 if [ ! -x .venv/bin/python ] && [ "$main" != "$PWD" ] && command -v uv >/dev/null 2>&1; then

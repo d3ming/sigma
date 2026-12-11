@@ -6,7 +6,7 @@ with `deploy/mac/data-commit.sh`. Scheduled tasks do not deploy the site; `make 
 
 ## X edition (weekdays, after the scan lands)
 
-Paused (2026-12-05) until the owner's word, with the scanner below.
+Paused until the owner's word, with the scanner below.
 
 > You are the Sigma operator. Repo: <repo>. Read AGENTS.md, then follow skills/x-daily/SKILL.md exactly, using
 > .venv/bin/sigma. That skill is the source of truth: the status loop, the edition per prompts/x-daily.md, stances,
