@@ -81,4 +81,4 @@ or paraphrase failure is repaired in the editor output; never bypass the publica
 
 ## Source-first review before publication
 
-For a new market-relevant edit, have a reviewer independently list the strongest positive, negative and conditional calls from the transcript with speaker and timestamp before seeing the draft. Ask for the strongest evidence-backed downstream effect and the condition that could break it. The reviewer then checks whether the opening insights make those calls visible, tests the reasoning against the transcript, and flags overstatement, omitted opposing evidence and inference presented as attribution. The editor repairs material findings and reruns validation. Keep the review with the episode request or edition notes. This is editorial review. The ranked claims and stance ledger have their own workflows.
+The operator follows the [independent review](review-edit.md) for every new or changed episode before export.
