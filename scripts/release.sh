@@ -173,23 +173,25 @@ def build(head, url):
 
 
 def live_matches(url, artifact):
-    want = (artifact / "static" / "episodes.json").read_bytes()
+    static = artifact / "static"
+    checks = {"/": (static / "index.html").read_bytes(), "/episodes.json": (static / "episodes.json").read_bytes(),
+              "/style.css": (static / "style.css").read_bytes()}
     deadline = time.monotonic() + LIVE_WAIT_SECONDS
     while True:
-        seen = []
-        for path, expected in (("/", None), ("/episodes.json", want)):
+        seen = {}
+        for path, expected in checks.items():
             try:
                 request = urllib.request.Request(f"{url}{path}", headers={"User-Agent": "sigma-publish", "Cache-Control": "no-cache"})
                 with urllib.request.urlopen(request, timeout=20) as response:
                     body = response.read()
-                    seen.append(response.status == 200 and (expected is None or body == expected))
+                    seen[path] = response.status == 200 and body == expected
             except (urllib.error.URLError, OSError):
-                seen.append(False)
-        if all(seen):
-            print(f"[publish] live: {url}/ answers 200 and {url}/episodes.json matches the build byte for byte")
+                seen[path] = False
+        if all(seen.values()):
+            print(f"[publish] live: {url} home, style.css and episodes.json match the build byte for byte")
             return
         if time.monotonic() > deadline:
-            refuse(f"after {LIVE_WAIT_SECONDS} s the live site does not serve this build (home ok, episodes.json ok: {seen})")
+            refuse(f"after {LIVE_WAIT_SECONDS} s live files differ from the build: {seen}")
         time.sleep(5)
 
 

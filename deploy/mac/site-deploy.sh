@@ -212,8 +212,14 @@ PY
     )
     [[ $STAGED_HASH == "$HASH" ]] || { echo "[site] refused: saved publication content does not match its hash" >&2; exit 1; }
   else
-    mkdir -p "$STAGED/.vercel"
-    cp -R "$OUTPUT" "$STAGED/.vercel/output"
+    mkdir -p "$STATE/publication"
+    PENDING=$(mktemp -d "$STATE/publication/.pending.XXXXXX")
+    trap 'rm -rf "$PENDING"' EXIT
+    mkdir "$PENDING/.vercel"
+    cp -R "$OUTPUT" "$PENDING/.vercel/output"
+    [[ ! -f "$STATE/project.json" ]] || cp "$STATE/project.json" "$PENDING/.vercel/project.json"
+    "$PYTHON" -c 'import os,sys; os.rename(*sys.argv[1:])' "$PENDING" "$STAGED"
+    trap - EXIT
   fi
   if [[ -f "$STATE/project.json" ]]; then
     if [[ -f "$STAGED/.vercel/project.json" ]]; then
