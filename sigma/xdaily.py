@@ -406,13 +406,13 @@ def prep_cmd(args) -> None:
     handles = account_handles()
     # a list change must never break a scan: posts from handles no longer listed (an old or extended scan) are skipped
     unlisted = [p for p in posts if handles and p["handle"].lower() not in handles]
-    kept = ranked_day(args.date, args.keep)
+    excluded = sorted({p["handle"].lower() for p in unlisted})
+    kept = ranked_day(args.date, args.keep, excluded)
     dd.mkdir(parents=True, exist_ok=True)
     (dd / "prep.md").write_text(prep_md(args.date, kept, quoted, len(posts), type_by_handle()), encoding="utf-8")
-    (dd / "prep.json").write_text(json.dumps({"date": args.date, "window_end": window_end, "posts": len(posts)}) + "\n", encoding="utf-8")
+    (dd / "prep.json").write_text(json.dumps({"date": args.date, "window_end": window_end, "posts": len(posts), "excluded_handles": excluded}) + "\n", encoding="utf-8")
     if unlisted:
-        who = sorted({p["handle"].lower() for p in unlisted})
-        print(f"[x] skipped {len(unlisted)} posts by {len(who)} accounts no longer in x-accounts.json: {', '.join('@' + h for h in who)}")
+        print(f"[x] skipped {len(unlisted)} posts by {len(excluded)} accounts no longer in x-accounts.json: {', '.join('@' + h for h in excluded)}")
     print(f"[x] {len(kept['signals'])} Signals posts of {len(posts)} -> {dd / 'prep.md'}. Next: write {dd / 'edition.json'} per prompts/x-daily.md")
 
 
@@ -527,12 +527,11 @@ def check_cmd(args) -> None:
 
 # ---------------------------------------------------------------- publish
 
-def ranked_day(d: str, keep: int = PREP_KEEP) -> dict[str, list[dict]]:
+def ranked_day(d: str, keep: int, excluded: list[str]) -> dict[str, list[dict]]:
     """The day's Signals posts, ranked for the editor."""
     sd = scan_dir(d)
     end = json.loads((sd / "manifest.json").read_text(encoding="utf-8"))["window_end"]
-    handles = account_handles()
-    live = [p for p in read_jsonl(sd / "posts.jsonl") if not is_noise(p) and (not handles or p["handle"].lower() in handles)]
+    live = [p for p in read_jsonl(sd / "posts.jsonl") if not is_noise(p) and p["handle"].lower() not in excluded]
     return {"signals": rank_posts(live, keep, SIGNALS_FOCUS, _ts(end))}
 
 
@@ -543,7 +542,10 @@ def public_edition(d: str, ed: dict) -> dict:
     posts = {p["id"]: p for p in read_jsonl(sd / "posts.jsonl")}
     listed = {p["id"] for p in ed["posts"]}
     card = lambda p: {"id": p["id"], "handle": p["handle"], "date": p["created_at"][:10], "cashtags": p.get("cashtags") or []}
-    more = [card(p) for p in ranked_day(d)["signals"] if p["id"] not in listed][:MORE]
+    prep = day_dir(d) / "prep.json"
+    excluded = json.loads(prep.read_text()).get("excluded_handles", []) if prep.is_file() else []
+    ranked = ranked_day(d, PREP_KEEP, excluded)["signals"]
+    more = [card(p) for p in ranked if p["id"] not in listed][:MORE]
     return {"date": d, "window": [man["window_start"], man["window_end"]], "accounts": man["accounts_ok"],
             "posts_read": len(posts), "headline": ed.get("headline") or "",
             "signals": ed["signals"],
@@ -573,14 +575,14 @@ def publish_cmd(args) -> None:
 # ---------------------------------------------------------------- status
 
 def _pushed(path: Path) -> bool:
-    """True when path is committed, unchanged, and on origin/develop, so a second run stops instead of redoing the day."""
+    """True when path is committed, unchanged, and on origin/main, so a second run stops instead of redoing the day."""
     import subprocess
 
     def git(*a):
         return subprocess.run(["git", *a], cwd=path.parent, capture_output=True, text=True)
     try:
         return (git("status", "--porcelain", "--", path.name).stdout == "" and git("ls-files", "--error-unmatch", path.name).returncode == 0
-                and git("diff", "--quiet", "origin/develop", "--", path.name).returncode == 0)
+                and git("diff", "--quiet", "origin/main", "--", path.name).returncode == 0)
     except OSError:
         return False
 

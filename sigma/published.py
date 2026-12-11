@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from .paths import data_root
+from .publication_policy import EDITOR_FIELDS, publication_writer
 
 FILES = ("selected.json", "report.json", "report.md", "ranked.json", "scores.json", "scores-influencer.json", "editor.json")
 STANCES = "stances.jsonl"
@@ -266,7 +267,7 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
     claim_files = ("ranked.json", "scores.json", "scores-influencer.json", "report.json")
     from . import editor
 
-    public_fields = set(EPISODE_KEYS) | set(LINK_KEYS) | set(editor.FIELDS)
+    public_fields = set(EPISODE_KEYS) | set(LINK_KEYS) | set(EDITOR_FIELDS)
     for public_run in sorted(p for p in published_root.iterdir() if p.is_dir()):
         source_run = runs_root / public_run.name
         if not (public_run / "claims.jsonl").is_file() and not any((public_run / f).is_file() for f in claim_files) and \
@@ -370,6 +371,11 @@ def _copy_x_day(source: Path, target: Path, day: str, edition: bool) -> None:
             raise ValueError(f"[published] X edition source missing for {day}")
         (target / "days" / day).mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, target / "days" / day / path.name)
+        prep = path.with_name("prep.json")
+        if prep.is_symlink():
+            raise ValueError(f"[published] invalid X prep for {day}")
+        if prep.is_file():
+            shutil.copy2(prep, target / "days" / day / prep.name)
 
 
 def _publication_day(value: str) -> bool:
@@ -680,42 +686,42 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
     rows = _export_claims(run_dir, dest.name, found)
     if problems := restated_problems(rows, f"published/{dest.name}"):  # the publish gate: ingest merges these, so this means a bug
         raise ValueError("[published] the same point is listed twice:\n" + "\n".join(problems[:10]))
-    stances = dest / STANCES  # labels (stance.py) are made after the export and outlive it: a re-export keeps them
-    kept = stances.read_bytes() if stances.is_file() else None
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    for left in dest.parent.glob(f".{dest.name}.*"):
-        if left.is_dir() and not left.is_symlink():
-            shutil.rmtree(left)
-    stage = Path(tempfile.mkdtemp(prefix=f".{dest.name}.", dir=dest.parent))
-    try:
-        if kept is not None:
-            (stage / STANCES).write_bytes(kept)
-        written, skipped = [], []
-        for p in srcs:
-            if p.stat().st_size > MAX_BYTES:
-                skipped.append(p.name)
-                continue
-            shutil.copy2(p, stage / p.name)
-            written.append(p.name)
-        if man.exists():
-            (stage / "episodes.json").write_text(json.dumps(episodes(manifest, found, edits), indent=1, ensure_ascii=False) + "\n")
-            written.append("episodes.json")
-        (stage / "claims.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
-        written.append("claims.jsonl")
-        if resolved_themes:
-            (stage / themes.FILE).write_text(json.dumps(resolved_themes, indent=1, ensure_ascii=False) + "\n")
-            written.append(themes.FILE)
-        for p in stage.iterdir():
-            if p.is_file() and p.suffix in (".md", ".json", ".jsonl"):
-                if hits := private_hits_file(p):
-                    raise ValueError(f"[published] {p.name} looks private ({hits}); fix it before export")
-        if dest.exists():
-            _swap(stage, dest)
-        else:
-            os.rename(stage, dest)
-    finally:
-        if stage.exists():
-            shutil.rmtree(stage)
+    with publication_writer(dest.parent):
+        stances = dest / STANCES  # labels (stance.py) are made after the export and outlive it: a re-export keeps them
+        kept = stances.read_bytes() if stances.is_file() else None
+        for left in dest.parent.glob(f".{dest.name}.*"):
+            if left.is_dir() and not left.is_symlink():
+                shutil.rmtree(left)
+        stage = Path(tempfile.mkdtemp(prefix=f".{dest.name}.", dir=dest.parent))
+        try:
+            if kept is not None:
+                (stage / STANCES).write_bytes(kept)
+            written, skipped = [], []
+            for p in srcs:
+                if p.stat().st_size > MAX_BYTES:
+                    skipped.append(p.name)
+                    continue
+                shutil.copy2(p, stage / p.name)
+                written.append(p.name)
+            if man.exists():
+                (stage / "episodes.json").write_text(json.dumps(episodes(manifest, found, edits), indent=1, ensure_ascii=False) + "\n")
+                written.append("episodes.json")
+            (stage / "claims.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
+            written.append("claims.jsonl")
+            if resolved_themes:
+                (stage / themes.FILE).write_text(json.dumps(resolved_themes, indent=1, ensure_ascii=False) + "\n")
+                written.append(themes.FILE)
+            for p in stage.iterdir():
+                if p.is_file() and p.suffix in (".md", ".json", ".jsonl"):
+                    if hits := private_hits_file(p):
+                        raise ValueError(f"[published] {p.name} looks private ({hits}); fix it before export")
+            if dest.exists():
+                _swap(stage, dest)
+            else:
+                os.rename(stage, dest)
+        finally:
+            if stage.exists():
+                shutil.rmtree(stage)
     for s in skipped:
         print(f"[published] skipped {s}: over {MAX_BYTES // 1000} KB")
     return dest, written

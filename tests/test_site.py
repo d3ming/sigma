@@ -819,3 +819,19 @@ def test_a_social_video_that_arrived_by_feed_and_by_youtube_is_listed_once(tmp_p
     assert [(e["episode_id"], e["score"], e["claims"], bool(e["apple_url"])) for e in doc["episodes"]] == [("yt:oDMzv7MN-Ks", 6, 4, True)]
     assert doc["merged"] == {"rss:f59b": "yt:oDMzv7MN-Ks"}
     assert "yt_oDMzv7MN-Ks" in (out / "episodes/rss_f59b.html").read_text()
+
+
+@pytest.mark.parametrize("other", ["rss:chosen", "yt:Abcdefgh123"])
+def test_duplicate_pick_keeps_the_chosen_writeup_and_its_clock(other):
+    """Failure seen: the Pick badge survived but the ordinary copy supplied the text and timestamp."""
+    def issue(name, eid, picked, start):
+        meta = {"source": "Example", "published": "2026-12-05", "youtube_url": "https://youtu.be/Abcdefgh123",
+                "user_pick": picked, "_transcript_id": eid, "key_insights": [{"title": name, "start": start}]}
+        claims = [] if picked else [{"episode_id": eid, "text": "Ordinary claim", "timestamp": 2}]
+        return {"name": name, "meta": {eid: meta}, "claims": claims, "scored": [], "rubric": 1}
+
+    runs = [issue("ordinary", other, False, 15), issue("chosen", "rss:chosen", True, 95)]
+    catalog.merge_same_episodes(runs)
+    episode, = catalog.build_episodes(runs).values()
+    assert episode["user_pick"] and episode["key_insights"] == [{"title": "chosen", "start": 95}]
+    assert episode["_hosted_source"] == ("chosen", "rss:chosen")

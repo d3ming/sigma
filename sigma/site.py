@@ -2011,7 +2011,8 @@ def show_styles(path: Path) -> dict[str, str]:
 
 def _build(published: Path, out: Path, entities_file: Path, research_posts: list[dict] | None = None) -> dict:
     global SITE_YEAR
-    from . import editor, transcript_publication
+    from . import transcript_publication
+    from .catalog import replace_editorial
     trading_catalog = trading.load(published)
     runs = load_runs(published)
     merged = merge_same_episodes(runs)
@@ -2028,10 +2029,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         episode = reg[eid]
         episode.update(user_pick=True, page=pick["page"], runs=list(dict.fromkeys(episode["runs"] + pick["runs"])))
         if pick.get("key_insights"):
-            for field in (*editor.FIELDS, "_editor_youtube_url", "_hosted_source"):
-                episode.pop(field, None)
-                if field in pick:
-                    episode[field] = pick[field]
+            replace_editorial(episode, pick)
     style = show_styles(data_root() / "sources.yaml")
     moved = {k: reg.pop(k) for k in [k for k, e in reg.items() if style.get(norm_show(e.get("show"))) == "influencer" and not e.get("user_pick")]}  # a show now marked Social leaves Deep everywhere, back to its first episode; its Social score lists it. An episode the owner sent stays in Deep
     pub = collect_tickers(runs)[0]

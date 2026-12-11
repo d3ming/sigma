@@ -398,6 +398,13 @@ def merge(run: str | None, x: str | None, published: Path) -> dict:
     """Check every out-N.json against its in-N.json and append the new rows to the stances file. A key some file already
     holds keeps its label, except that an item offered for market labels only (`market_only`) gets a second row with
     them. On any problem nothing is written. Merged batches move to stance/merged/."""
+    from .publication_policy import publication_writer
+
+    with publication_writer(published):
+        return _merge(run, x, published)
+
+
+def _merge(run: str | None, x: str | None, published: Path) -> dict:
     from .ranked import private_hits
 
     folder, dest, items, label = _target(run, x, published)

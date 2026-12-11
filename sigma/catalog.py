@@ -17,7 +17,7 @@ from .library import run_date
 from .links import yt_id
 from .manifest import kind as run_kind
 from .markup import safe_url
-from .publication_policy import MIN_SCORE
+from .publication_policy import EDITOR_FIELDS, MIN_SCORE
 from .transcripts import WHISPER_MINUTES
 
 
@@ -300,7 +300,7 @@ def enrich(runs: list[dict], base_url: str) -> dict:
     return people
 
 
-EDITOR_FIELDS = ("key_insights", "dense_summary", "context", "overview", "editor_source", "references")
+EDITOR_PROJECTION = (*EDITOR_FIELDS, "_editor_youtube_url", "_hosted_source")
 CLAIM_IDENTITY = ("title", "show", "published", "url", "youtube_url", "transcript_url")
 
 
@@ -322,7 +322,7 @@ def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
     copies of one video (a show's full recording and its cut) pair the same way. Pairs do not chain: an id that would pair with two
     others pairs with neither.
     The kept copy has the most claims, then the larger editor write-up, then the feed id, then the longer whisper transcript. It
-    takes the other's links and issues; a field the kept copy has (title, url, claims, score, write-up) is never taken from the other, which fills only what is missing.
+    takes the other's links and issues. A Pick keeps its own editorial and source regardless of which ID owns the claims.
     The other's claims still reach the people and ticker pages, but the episode lists only the kept copy's (_restated): the two
     copies word the same moments differently, and a write-up's timestamps belong to one transcript."""
     info: dict[str, dict] = {}
@@ -384,7 +384,9 @@ def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
                 c["episode_id"] = keep
         for eid in [k for k in r["meta"] if k in alias]:
             m, keep = r["meta"].pop(eid), alias[eid]
-            own = info[keep]["fields"] | (set(EDITOR_FIELDS) if info[keep]["insights"] else set())
+            if m.get("user_pick") and m.get("key_insights"):
+                r.setdefault("_pick_edits", {})[keep] = m
+            own = info[keep]["fields"] | (set(EDITOR_PROJECTION) if info[keep]["insights"] else set())
             transcript_id = m.get("_transcript_id")
             m = {k: v for k, v in m.items() if k not in own and not (k == "source" and "show" in own)}
             dest = r["meta"].setdefault(keep, {})
@@ -424,9 +426,17 @@ def episode_scores(runs: list[dict]) -> dict[str, tuple[dict, int]]:
     return kept
 
 
+def replace_editorial(episode: dict, edit: dict) -> None:
+    for field in EDITOR_PROJECTION:
+        episode.pop(field, None)
+        if field in edit:
+            episode[field] = edit[field]
+
+
 def build_episodes(runs: list[dict]) -> dict:
     """episode_id -> info merged across issues (newest issue wins), including episodes with no claims."""
     reg: dict[str, dict] = {}
+    picked_edits = set()
 
     def entry(eid):
         return reg.setdefault(eid, {"id": eid, "title": None, "show": None, "published": None, "url": None,
@@ -465,13 +475,16 @@ def build_episodes(runs: list[dict]) -> dict:
                 if "topics" in m and "topics" not in entry(eid):
                     entry(eid)["topics"] = m["topics"]
                 episode = entry(eid)
-                source_id = m.get("_transcript_id")
+                edit = r.get("_pick_edits", {}).get(eid, m)
+                source_id = edit.get("_transcript_id")
                 transcript_source = (r["name"], source_id) if source_id else None
-                if m.get("key_insights") and not episode.get("key_insights"):
-                    episode["_editor_youtube_url"] = safe_url(m.get("youtube_url"))
+                if edit.get("key_insights") and (not episode.get("key_insights") or
+                                                (edit.get("user_pick") and eid not in picked_edits)):
+                    replace_editorial(episode, edit)
+                    episode["_editor_youtube_url"] = safe_url(edit.get("youtube_url"))
                     episode["_hosted_source"] = transcript_source
-                    if m.get("references"):
-                        episode["references"] = m["references"]
+                    if edit.get("user_pick"):
+                        picked_edits.add(eid)
                 elif transcript_source and not episode.get("key_insights"):
                     episode.setdefault("_hosted_source", transcript_source)
                 fill(entry(eid), title=m.get("title"), show=m.get("show") or m.get("source"), published=m.get("published"),
@@ -479,8 +492,7 @@ def build_episodes(runs: list[dict]) -> dict:
                      spotify_url=safe_url(m.get("spotify_url")), spotify_kind=m.get("spotify_kind"),
                      image_url=safe_url(m.get("image_url")), show_image_url=safe_url(m.get("show_image_url")),
                      transcript_url=safe_url(m.get("transcript_url")),
-                     speakers=m.get("speakers"), transcript_source=m.get("transcript_source"), key_insights=m.get("key_insights"),
-                     dense_summary=m.get("dense_summary"), context=m.get("context"), overview=m.get("overview"), editor_source=m.get("editor_source"))
+                     speakers=m.get("speakers"), transcript_source=m.get("transcript_source"))
     for r in reversed(runs):
         for x in r["scored"]:
             fill(entry(x["episode_id"]), title=x.get("title"), show=x.get("source"), published=x.get("published"),

@@ -100,6 +100,12 @@ def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path,
         published.export(run, tmp_path / "published", resolver=lambda rows: {})
     assert (pub / "episodes.json").read_bytes() == prior
     edit["topics"] = []
+    edit["key_insights"][0]["title"] = "Demand rose by 90%"
+    path.write_text(json.dumps({"version": 1, "episodes": [edit]}))
+    with pytest.raises(ValueError, match="number 90"):
+        published.export(run, tmp_path / "published", resolver=lambda rows: {})
+    assert (pub / "episodes.json").read_bytes() == prior
+    edit["key_insights"][0]["title"] = "Reward correction"
     edit["dense_summary"][0]["text"] = "The guest says demand increased 90%."
     path.write_text(json.dumps({"version": 1, "episodes": [edit]}))
     with pytest.raises(ValueError, match="number 90"):

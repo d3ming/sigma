@@ -9,12 +9,12 @@ import jsonschema
 
 from . import entities, grounding, report
 from .fetch import segments_from_md
+from .publication_policy import EDITOR_FIELDS
 from .ranked import owner_pick_ids, private_hits
 
 FILE = "editor.json"
 MIN_SCORE = 7
 PROMPT_VERSION = "edit-2026-11-30"
-FIELDS = ("key_insights", "dense_summary", "context", "overview", "editor_source", "topics", "references")
 
 
 def _check_reference_url(url: str, where: str) -> None:
@@ -82,7 +82,7 @@ def validate(run_dir: Path, data: dict) -> dict[str, dict]:
                     previous = start
                 if field == "key_insights" and (actual := grounding.speaker_error(item["speaker"], start, labels)):
                     raise ValueError(f"{where}: speaker does not match transcript label {actual!r}")
-                text = " ".join(item.get(k) or "" for k in ("text", "why_it_matters"))
+                text = " ".join(item.get(k) or "" for k in ("title", "text", "why_it_matters"))
                 prose = " ".join(item.get(k) or "" for k in ("title", "text", "why_it_matters", "inference"))
                 if copied := grounding.longest_copy(prose, grams):
                     raise ValueError(f"{where}: {len(copied)} consecutive source words copied")
@@ -99,7 +99,7 @@ def validate(run_dir: Path, data: dict) -> dict[str, dict]:
             _check_reference_url(reference["url"], where)
             for link in reference.get("supporting_urls", []):
                 _check_reference_url(link["url"], where)
-        out[eid] = {field: episode[field] for field in FIELDS if field in episode}
+        out[eid] = {field: episode[field] for field in EDITOR_FIELDS if field in episode}
         out[eid]["editor_source"] = row.get("transcript_source") or ""
     return out
 
