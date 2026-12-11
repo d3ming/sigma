@@ -110,9 +110,11 @@ def unprepped(run_dir: Path, manifest: dict) -> list[dict]:
 
 
 def _item(run_dir: Path, out: Path, e: dict) -> dict:
-    (out / "cond" / e["file"]).write_text(condense((run_dir / e["file"]).read_text()))
+    source = (run_dir / e["file"]).read_bytes()
+    (out / "cond" / e["file"]).write_text(condense(source.decode()))
     return {"episode_id": e["episode_id"], "file": f"{RANK_DIR}/cond/{e['file']}", "title": e["title"],
             "source": e["source"], "tier": e["tier"], "style": e.get("style") or "interview", "published": e["published"], "url": e["url"],
+            "source_sha256": hashlib.sha256(source).hexdigest(),
             "minutes": e.get("transcript_minutes"), "transcript_source": e.get("transcript_source")}
 
 
@@ -256,8 +258,11 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
     if stored_p.exists():
         files.append(stored_p)
     prefix = "influencer" if influencer else "batch"
+    prepared = {}
     for f_in in sorted((run_dir / RANK_DIR).glob(f"{prefix}-*-in.json")):
-        want = {e["episode_id"] for e in json.loads(f_in.read_text())}
+        batch = json.loads(f_in.read_text())
+        want = {e["episode_id"] for e in batch}
+        prepared.update((e["episode_id"], e.get("source_sha256")) for e in batch)
         f_out = f_in.with_name(f_in.name.replace("-in.json", "-out.json"))
         got = {r["episode_id"] for r in json.loads(f_out.read_text())} if f_out.exists() else set()
         if want - got:
@@ -289,7 +294,10 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
                                                   r["episode_id"]))
     ranked, cut = apply_tier3(ranked, ranking_rules.owner_pick_ids(man)) if ranking and not influencer else (ranked, [])
     for r in ranked:
-        if not r.get("scored_in") and (rec := transcript_record(run_dir, by_id[r["episode_id"]])):
+        if not r.get("scored_in"):
+            rec = transcript_record(run_dir, by_id[r["episode_id"]])
+            if not rec or prepared.get(r["episode_id"]) != rec["sha256"]:
+                raise ValueError(f"{r['episode_id']}: transcript changed or missing reader fingerprint; rerun rank-prep and score again")
             r["transcript"] = rec
     eps = [{**{k: r[k] for k in ("episode_id", "title", "url", "source", "tier", "published", "score", "reason", "claims")},
             **{k: r[k] for k in ("scored_in", "transcript", "score_check") if r.get(k)}, "rank": i} for i, r in enumerate(ranked, 1)]

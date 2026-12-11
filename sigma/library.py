@@ -287,7 +287,7 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
                           t.get("sha256"), t.get("end_seconds"), t.get("media_seconds")) for eid, (sc, why, t) in own.items()]
                         + [(eid, run, filed, sc, why, first.get(eid, now), influencer.get("rubric", 1), "influencer",
                             t.get("sha256"), t.get("end_seconds"), t.get("media_seconds")) for eid, (sc, why, t) in own_influencer.items()])
-        _canonical(con, list(eps))
+        _canonical(con, list(eps.keys() | first.keys()))
         for eid, source, text, speaker, ts, tickers, nov, ver, score in claims:
             d = eps.get(eid, {})
             cur = con.execute("INSERT INTO claims(episode_id, run, run_date, date, source, text, speaker, timestamp, novelty, "
@@ -315,13 +315,13 @@ def _merge_restated(claims: list[tuple]) -> list[tuple]:
 def _canonical(con, ids: list[str]) -> None:
     """An episode's score is the one from the first run that scored it under the newest rubric version that has scored
     it. Later scores under the same version are evals: they measure drift and never replace it."""
-    first = ("(SELECT {} FROM scores s WHERE s.episode_id=episodes.episode_id AND s.kind='primary' "
-             "AND COALESCE(s.style, 'interview')='interview' "
-             "ORDER BY COALESCE(s.rubric, 1) DESC, s.scored_at, s.run LIMIT 1)")
-    con.executemany(f"UPDATE episodes SET score=COALESCE({first.format('score')}, score), "
-                    f"reason=COALESCE({first.format('reason')}, reason), scored_run=COALESCE({first.format('run')}, scored_run), "
-                    f"scored_rubric=COALESCE({first.format('COALESCE(s.rubric, 1)')}, scored_rubric) "
-                    "WHERE episode_id=?", [(i,) for i in ids])
+    con.executemany(
+        "UPDATE episodes SET (score, reason, scored_run, scored_rubric) = "
+        "(SELECT score, reason, run, COALESCE(rubric, 1) FROM scores s "
+        "WHERE s.episode_id=episodes.episode_id AND s.kind='primary' AND COALESCE(s.style, 'interview')='interview' "
+        "ORDER BY COALESCE(s.rubric, 1) DESC, s.scored_at, s.run LIMIT 1) WHERE episode_id=?",
+        [(i,) for i in ids],
+    )
 
 
 def record_eval(rows: list[dict], run: str, db: str | Path | None = None) -> dict:

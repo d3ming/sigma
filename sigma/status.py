@@ -81,7 +81,7 @@ def transcribe_state(run: Path, manifest: dict) -> dict:
     running = pid is not None
     if running:
         state = "running"
-    elif not t.get("end") and _starting(run):
+    elif (todo or not t.get("end")) and _starting(run):
         state = "starting"  # queued child alive but has not taken the lock yet
     elif t.get("end"):
         state = "finished"
@@ -241,15 +241,23 @@ def _owner_picks(run, arg, out, finish, ids):
     out["stages"]["edit"] = "done"
     exported = data_root() / "published" / run.name
     rows = _json(exported / "episodes.json") or []
-    if (_json(exported / "ranked.json") != ranked
-            or _json(exported / rank.INFLUENCER_FILE) != social
-            or _json(exported / editor.FILE) != _json(run / editor.FILE)
+    if (not _export_matches(run, exported)
             or not ids <= {row["episode_id"] for row in rows if row.get("user_pick")}):
         return _review_export(finish, "export", f"sigma export {arg}")
     out["stages"]["export"] = "done"
     return finish("publish", "agent", "Verify the live episode and its Picks listing. If this export is not live, "
                   "run make publish, then verify both before closing the request.", "make publish",
                   "skills/ingest-request/SKILL.md")
+
+
+def _export_matches(run, exported):
+    from . import editor, rank
+
+    for name in ("ranked.json", rank.INFLUENCER_FILE, editor.FILE):
+        src, dest = run / name, exported / name
+        if src.is_file() != dest.is_file() or (src.is_file() and src.read_bytes() != dest.read_bytes()):
+            return False
+    return True
 
 
 def _review_export(finish, stage, command):
@@ -367,7 +375,7 @@ def _ranked(run, arg, manifest, out, finish, kind):
                       f"sigma edit {arg}", "prompts/edit.md")
     st["edit"] = "done"
     exported = data_root() / "published" / run.name
-    if _json(exported / "ranked.json") != _json(ranked_p) or _json(exported / editor.FILE) != _json(run / editor.FILE):
+    if not _export_matches(run, exported):
         command = f"sigma export {q} --top 15"
         if (run / editor.FILE).exists():
             return _review_export(finish, "publish", command)

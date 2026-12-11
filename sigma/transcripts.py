@@ -170,16 +170,15 @@ def choose(copies: list[Copy], target: dict | None = None) -> tuple[Copy | None,
     return best, skipped
 
 
-def rows_of(runs: Path, episode_id: str) -> list[tuple[Path, dict]]:
-    """Every manifest row of the episode under a runs folder, oldest run first."""
-    out = []
+def manifest_rows(runs: Path):
     for mp in sorted(runs.glob("*/manifest.json")):
         try:
             rows = json.loads(mp.read_text()).get("episodes", [])
         except (OSError, ValueError):
             continue
-        out += [(mp.parent, r) for r in rows if r.get("episode_id") == episode_id]
-    return out
+        for row in rows:
+            if row.get("episode_id"):
+                yield mp.parent, row
 
 
 def runs_copies(rows: list[tuple[Path, dict]], legacy: bool = False) -> list[Copy]:
@@ -203,8 +202,11 @@ def locate(root: Path, episode_id: str) -> dict:
     """`sigma transcript`: the fullest complete copy under <data root>/runs of the media the newest run lists, and every
     other copy with why it was not chosen."""
     root = root.resolve()
-    rows = rows_of(root / "runs", episode_id)
-    copies = runs_copies(rows)
+    all_rows = list(manifest_rows(root / "runs"))
+    rows = [(d, r) for d, r in all_rows if r["episode_id"] == episode_id]
+    target = rows[-1][1] if rows else None
+    copies = runs_copies([(d, r) for d, r in all_rows if r["episode_id"] == episode_id or
+                          (target and r.get("has_transcript") and same_media(target, r))])
     available = {c.path for c in copies}
     unavailable = []
     for directory, row in rows:
@@ -216,9 +218,10 @@ def locate(root: Path, episode_id: str) -> dict:
             unavailable.append({"path": str(path) if path else None, "run": directory.name,
                                 "minutes": None, "media_minutes": minutes(media_seconds(row)),
                                 "transcript_source": row.get("transcript_source"), "reason": reason})
-    best, skipped = choose(copies, rows[-1][1] if rows else None)
+    best, skipped = choose(copies, target)
     for legacy in legacy_roots(root):
-        skipped += [(c, LEGACY) for c in runs_copies(rows_of(legacy, episode_id), legacy=True)]
+        archived = [(d, r) for d, r in manifest_rows(legacy) if r["episode_id"] == episode_id]
+        skipped += [(c, LEGACY) for c in runs_copies(archived, legacy=True)]
     title = rows[-1][1].get("title") if rows else None
     if best:
         title = best.row.get("title")

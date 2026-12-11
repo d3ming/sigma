@@ -239,6 +239,7 @@ def scan(args) -> Path:
         gone = {x["episode_id"] for x in m.setdefault("excluded", [])}
         m["excluded"] += [x for x in new["excluded"] if x["episode_id"] not in gone and x["episode_id"] not in ids]
         m["whisper_minutes"] = round(m.get("whisper_minutes", 0) + budget.used / 60, 1)
+        m["window"]["end"] = max(m["window"].get("end", ""), new["window"]["end"])
         m["sources"] = new["sources"]
         if "people" in new:
             m["people"] = new["people"]
@@ -349,6 +350,7 @@ def transcribe_run(args) -> Path:
     # A free transcript is still kept, and a custom run's picks and every scan episode are always wanted.
     skip_news = not (custom or scan) and not getattr(args, "news", False)
     lock = take_run(run_dir)
+    (run_dir / "transcribe.queued").unlink(missing_ok=True)
     reuse = ReuseIndex(run_dir.parent, exclude=run_dir)
     from .timing import apply as timing_apply, restore as timing_restore
 

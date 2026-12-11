@@ -3,6 +3,8 @@ score is checked against the transcript it was made on."""
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from sigma import fetch as fetch_mod, library, rank, ranked, scoreaudit, status, transcripts, whisper
 from sigma.ingest import Episode
 from tests.helpers import targs
@@ -128,3 +130,16 @@ def test_a_reused_score_is_checked_against_the_transcript_it_was_made_on_and_nev
         ("2026-10-27", "rss:sosin", ["coverage 80%", "fuller copy of the same media in 2026-11-02-weekly (62.5 vs 48.8 min)"]),
         ("2026-11-02-weekly", "rss:sosin", ["record mismatch (scored on 48.8 min, now 62.5 min)"])]
     assert (report["scores"], report["unverifiable_legacy"]) == (4, 2)
+
+
+def test_changed_transcript_cannot_inherit_a_reader_result(tmp_path):
+    """Failure seen: re-prep retained an old judgment and merge stamped it with the replacement source hash."""
+    d = run(tmp_path, "2026-10-27", (episode(), segs(3600), "podcast:transcript"))
+    rank.prep(d, rescore=True)
+    score_out(d, 5)
+    source = d / rows(d)["rss:sosin"]["file"]
+    source.write_text(source.read_text().replace("word ", "mint "))
+    with pytest.raises(ValueError, match="rank-prep"):
+        rank.merge(d, "test")
+    rank.prep(d, rescore=True)
+    assert not (d / "rank" / "batch-1-out.json").exists()
