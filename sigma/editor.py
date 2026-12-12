@@ -14,7 +14,7 @@ from .ranked import owner_pick_ids, private_hits
 
 FILE = "editor.json"
 MIN_SCORE = 7
-PROMPT_VERSION = "edit-2026-11-30"
+PROMPT_VERSION = "edit-2026-12-11"
 
 
 def _check_reference_url(url: str, where: str) -> None:

@@ -452,7 +452,7 @@ def editor_timestamp_url(e: dict, start: int) -> str:
 def editor_stamp(e: dict, item: dict) -> str:
     label = f'{fmt_ts(item["start"])}–{fmt_ts(item["end"])}'
     url = editor_timestamp_url(e, item["start"])
-    return f'<a class="ts" href="{esc(url)}" rel="noopener noreferrer">{esc(label)}</a>' if url else esc(label)
+    return f'<a class="ts" href="{esc(url)}" rel="noopener noreferrer">{esc(label)}</a>' if url else f'<span class="ts">{esc(label)}</span>'
 
 
 def key_insights_html(e: dict, anchor: bool = False) -> str:

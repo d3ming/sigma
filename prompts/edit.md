@@ -32,13 +32,14 @@ Lead `key_insights` with the strongest signals the transcript supports. Use titl
 
 Map the whole conversation into topic beats. Then write two separate fields:
 
-- `key_insights`: importance ordered, with a useful title, a substantial paraphrase, why it matters, the speaker and
-  source interval. Preserve the mechanism, unusual example and qualification that make each idea worth reading.
-  Include company names only when relevant. Put an editorial inference in its separate field; never present it as
-  the speaker's statement. These render as bullets when a homepage episode expands.
+- `key_insights`: rank by importance. Readers see only the titles until they expand a point. Read those titles
+  together as a short list. Each should give a distinct answer in one short line, including any condition that
+  changes the claim. Prefer “Higher rents could erase the savings” to “The rent question” when supported.
+  On expansion, use one or two sentences to show the mechanism, concrete evidence or counterexample behind
+  the title. Keep the speaker and source interval. Separate editorial inference. Avoid repeating the title.
 - `dense_summary`: chronological timestamped sections covering the substantive beginning, middle and end. Explain
   the conversation's reasoning and development in connected prose. Preserve concrete examples, disagreements and
-  caveats. These render on the episode page, separately from key insights.
+  caveats. Show how the discussion unfolded, including turns the shortlist leaves out. Avoid replaying the list.
 
 Use enough detail to recover the conversation's substance. For an hour-long interview, a starting point is 7–10
 insights and 12–18 narrative sections; the evidence decides the length. Avoid padding, repeated explanations and
