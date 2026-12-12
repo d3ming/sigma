@@ -9,28 +9,28 @@
 
 :root {
   /* Surfaces: page, then three steps up. surface-2 is the chip and control fill. */
-  --base: light-dark(#f3f5fa, #080a11);
-  --surface-1: light-dark(#eef1f8, #0d1220);
-  --surface-2: light-dark(#e8ecf6, #141c2e);
-  --surface-3: light-dark(#dde3f1, #1b2540);
+  --base: light-dark(#faf9f5, #121b1a);
+  --surface-1: light-dark(#ffffff, #182422);
+  --surface-2: light-dark(#efeee7, #21302e);
+  --surface-3: light-dark(#e3e7df, #2c3f3c);
 
   /* Lines: hairline dividers and control borders. */
-  --border: light-dark(#d8deea, #263045);
-  --border-strong: light-dark(#b9c2d6, #3a4660);
+  --border: light-dark(#d8dbd2, #344542);
+  --border-strong: light-dark(#838c83, #647c75);
 
   /* Text. */
-  --text: light-dark(#0c1222, #e7ebf5);
-  --text-secondary: light-dark(#3c465c, #b3bccf);
-  --text-muted: light-dark(#586279, #8e98ad);
-  --text-on-accent: light-dark(#ffffff, #080a11);
+  --text: light-dark(#162522, #f3f2e9);
+  --text-secondary: light-dark(#354942, #ced8d3);
+  --text-muted: light-dark(#52625c, #a7bab3);
+  --text-on-accent: light-dark(#ffffff, #121b1a);
 
   /* Accent: the one electric color. Links on hover, active states, focus, marks. */
-  --accent: light-dark(#2a45f0, #7f9bff);
+  --accent: light-dark(#006657, #79debf);
   --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
 
   /* Gradient and glow behind the top of a page: a dot grid and a soft light. */
-  --grid: light-dark(rgba(42, 69, 240, .22), rgba(140, 166, 255, .42));
-  --glow: light-dark(rgba(42, 69, 240, .13), rgba(127, 155, 255, .26));
+  --grid: light-dark(rgba(0, 102, 87, .22), rgba(121, 222, 191, .42));
+  --glow: light-dark(rgba(0, 102, 87, .13), rgba(121, 222, 191, .26));
 
   /* Meaning only, always paired with a label or an icon. */
   --positive: light-dark(#0f7535, #3ddc84);
@@ -52,11 +52,11 @@
   --shadow-2: 0 8px 24px light-dark(rgb(12 18 34 / 14%), rgb(0 0 0 / 40%));
   --shadow-3: 0 24px 56px light-dark(rgb(12 18 34 / 22%), rgb(0 0 0 / 55%));
 
-  /* Fonts. A site that loads the faces through its own font loader sets --font-geist-sans, --font-geist-mono
-     and --font-unbounded to the loaded family names; otherwise the plain names are used. */
+  /* Fonts. A site that loads the faces through its own font loader sets --font-geist-sans and --font-geist-mono
+     to the loaded family names; otherwise the plain names are used. */
   --font-sans: var(--font-geist-sans, "Geist"), system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: var(--font-geist-mono, "Geist Mono"), ui-monospace, SFMono-Regular, "SF Mono", Menlo, Monaco, Consolas, monospace;
-  --font-display: var(--font-unbounded, "Unbounded"), var(--font-sans);
+  --font-display: Georgia, "Times New Roman", serif;
 
   /* Type scale. Body is 1rem. */
   --text-title: 1.9rem;       /* page title of a reading page */
@@ -98,19 +98,19 @@
    Keep in step with the light-dark() values above. */
 @supports not (color: light-dark(#000, #fff)) {
   :root {
-    --base: #f3f5fa;
-    --surface-1: #eef1f8;
-    --surface-2: #e8ecf6;
-    --surface-3: #dde3f1;
-    --border: #d8deea;
-    --border-strong: #b9c2d6;
-    --text: #0c1222;
-    --text-secondary: #3c465c;
-    --text-muted: #586279;
+    --base: #faf9f5;
+    --surface-1: #ffffff;
+    --surface-2: #efeee7;
+    --surface-3: #e3e7df;
+    --border: #d8dbd2;
+    --border-strong: #838c83;
+    --text: #162522;
+    --text-secondary: #354942;
+    --text-muted: #52625c;
     --text-on-accent: #ffffff;
-    --accent: #2a45f0;
-    --grid: rgba(42, 69, 240, .22);
-    --glow: rgba(42, 69, 240, .13);
+    --accent: #006657;
+    --grid: rgba(0, 102, 87, .22);
+    --glow: rgba(0, 102, 87, .13);
     --positive: #0f7535;
     --positive-muted: #bfe3cc;
     --negative: #c4122b;
@@ -125,19 +125,19 @@
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme="light"]) {
-      --base: #080a11;
-      --surface-1: #0d1220;
-      --surface-2: #141c2e;
-      --surface-3: #1b2540;
-      --border: #263045;
-      --border-strong: #3a4660;
-      --text: #e7ebf5;
-      --text-secondary: #b3bccf;
-      --text-muted: #8e98ad;
-      --text-on-accent: #080a11;
-      --accent: #7f9bff;
-      --grid: rgba(140, 166, 255, .42);
-      --glow: rgba(127, 155, 255, .26);
+      --base: #121b1a;
+      --surface-1: #182422;
+      --surface-2: #21302e;
+      --surface-3: #2c3f3c;
+      --border: #344542;
+      --border-strong: #647c75;
+      --text: #f3f2e9;
+      --text-secondary: #ced8d3;
+      --text-muted: #a7bab3;
+      --text-on-accent: #121b1a;
+      --accent: #79debf;
+      --grid: rgba(121, 222, 191, .42);
+      --glow: rgba(121, 222, 191, .26);
       --positive: #3ddc84;
       --positive-muted: #1c5a3a;
       --negative: #ff6b7d;
@@ -152,19 +152,19 @@
     }
   }
   :root[data-theme="dark"] {
-    --base: #080a11;
-    --surface-1: #0d1220;
-    --surface-2: #141c2e;
-    --surface-3: #1b2540;
-    --border: #263045;
-    --border-strong: #3a4660;
-    --text: #e7ebf5;
-    --text-secondary: #b3bccf;
-    --text-muted: #8e98ad;
-    --text-on-accent: #080a11;
-    --accent: #7f9bff;
-    --grid: rgba(140, 166, 255, .42);
-    --glow: rgba(127, 155, 255, .26);
+    --base: #121b1a;
+    --surface-1: #182422;
+    --surface-2: #21302e;
+    --surface-3: #2c3f3c;
+    --border: #344542;
+    --border-strong: #647c75;
+    --text: #f3f2e9;
+    --text-secondary: #ced8d3;
+    --text-muted: #a7bab3;
+    --text-on-accent: #121b1a;
+    --accent: #79debf;
+    --grid: rgba(121, 222, 191, .42);
+    --glow: rgba(121, 222, 191, .26);
     --positive: #3ddc84;
     --positive-muted: #1c5a3a;
     --negative: #ff6b7d;

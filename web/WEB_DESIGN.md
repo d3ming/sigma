@@ -23,7 +23,7 @@ Every color is a `light-dark(light, dark)` pair, so one rule covers both themes.
 ## Type
 
 Fonts: `--font-sans` (Geist) for text, `--font-mono` (Geist Mono) for every reading, number and label,
-`--font-display` (Unbounded) for the wordmark and page titles. Body is 1rem on a 1.6 line height.
+`--font-display` (Georgia) for the wordmark, page titles and episode headlines. Body is 1rem on a 1.6 line height.
 
 | Token | Size | Use |
 |---|---|---|
@@ -57,6 +57,4 @@ Fonts: `--font-sans` (Geist) for text, `--font-mono` (Geist Mono) for every read
   and tables stay flat.
 - Sentence case for headings, buttons and navigation. Small uppercase mono with letter spacing (0.06 to 0.14em) is only for
   table column headers and micro labels.
-  Sigma's own site predates this rule: its nav and section headings are still uppercase mono.
-- Fonts load through the site's own font loader. A site that uses a loader sets `--font-geist-sans`, `--font-geist-mono`
-  and `--font-unbounded` to the family names it loaded; otherwise the plain names in `tokens.css` apply.
+- Fonts load through the site's own font loader. A site that uses a loader sets `--font-geist-sans` and `--font-geist-mono` to the family names it loaded; otherwise the plain names in `tokens.css` apply.

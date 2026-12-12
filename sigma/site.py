@@ -51,7 +51,7 @@ def script(name: str) -> str:
 
 
 FONTS = ("https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500;600"
-         "&family=Unbounded:wght@500;600&display=swap")
+         "&display=swap")
 
 
 def ext_link(u, text: str, cls: str = "") -> str:
@@ -160,8 +160,9 @@ def page(title: str, body: str, depth_nav: str = "", desc: str = "", md: str = "
             f'<link rel="preconnect" href="https://fonts.googleapis.com">'
             f'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
             f'{ICONS}<script>{THEME_BOOT}</script>{analytics}<link rel="stylesheet" href="{FONTS}"><link rel="stylesheet" href="/style.css"></head><body>'
+            '<a class="skip" href="#main">Skip to content</a>'
             f'<header class="site"><div class="wrap"><div class="id"><a class="brand" href="/">{esc(SITE)}</a>{maker}</div><div class="bar"><nav aria-label="Main">{links}</nav>{MODE_BUTTON}</div></div></header>'
-            f'<main><div class="wrap">{body}</div></main>'
+            f'<main id="main"><div class="wrap">{body}</div></main>'
             f'<footer><div class="wrap">{upd}'
             f'<span>{operated}{x_link}<a href="{NOTICE_PATH}">Notice</a> · <a href="/llms.txt">llms.txt</a></span></div></footer></body></html>\n')
 
@@ -437,7 +438,8 @@ def episode_image(e: dict, large: bool = False) -> str:
     source = source or "/podcast-placeholder.svg"
     alt = "Show artwork unavailable" if placeholder else e.get("show") or e.get("title") or "Episode"
     width = 160 if large else 90
-    image = f'<img class="episode-image" src="{esc(source)}" alt="{esc(alt)}" loading="lazy" decoding="async" width="{width}" height="90">'
+    hide_unavailable = ' onerror="this.hidden=true"' if large else ""
+    image = f'<img class="episode-image" src="{esc(source)}" alt="{esc(alt)}" loading="lazy" decoding="async" width="{width}" height="90"{hide_unavailable}>'
     return f'<a class="episode-image-link{" hero" if large else ""}" href="{esc(target)}" rel="noopener noreferrer">{image}</a>' if target else image
 
 
@@ -593,13 +595,13 @@ def top_html(reg: dict, runs: list[dict] | None = None, ent: ents.Entities | Non
     rows = feed_rows(reg, ireg)
     picks = f'<a class="chip" href="/find/?picks=1">{esc(PICKS_LABEL)}</a>' if any(e.get("user_pick") for e in [*reg.values(), *(ireg or {}).values()]) else ""
     search_label = "Search titles, guests and summaries"
-    browse = (f'<div class="top-head"><h1>{FEED_NAME}</h1><div class="browse-shelf">'
+    browse = (f'<div class="top-head"><h1>{FEED_NAME}</h1>'
               f'<form class="browse-search" action="/find/" role="search">'
-              f'<input type="search" name="q" aria-label="{search_label}" placeholder="{search_label}">'
+              f'<input type="search" name="q" aria-label="{search_label}" placeholder="Search episodes">'
               '<button type="submit">Find</button></form>'
               f'<div class="browse-links">{picks}<nav aria-label="Episode directories">'
               '<a href="/shows/">Shows</a><a href="/tags/#people">People</a><a href="/tags/#companies">Companies</a>'
-              '</nav></div></div></div>')
+              '</nav></div></div>')
     if not rows:
         return f'<section class="browse-feed">{browse}</section>'
     tabs = "".join(f'<button type="button" data-w="{w}" aria-pressed="false">{n}</button>' for w, n in WINDOWS)
@@ -1178,11 +1180,12 @@ def find_page(ent: ents.Entities, updated: str = "") -> str:
                + select("f-min", "Rating", f'<option value="0">Any rating</option><option value="{MIN_SCORE}">Rated {MIN_SCORE}+</option>'
                         '<option value="8">Rated 8+</option>'))
     body = ('<section class="episode-finder"><h1>Find episodes</h1><div class="facets">'
-            '<input id="f-q" type="search" placeholder="Search titles, guests and summaries" '
+            '<input id="f-q" type="search" placeholder="Titles, guests or summaries" '
             'aria-label="Search titles, guests and summaries" autocomplete="off"></div>'
             f'<div class="finder-layout"><div class="finder-filters">{picks}'
             f'<details id="f-filters" open><summary>Filters</summary><div class="finder-fields">{filters}</div>{lens_bar(ent)}</details></div>'
             f'<div class="finder-results"><p class="meta" id="f-count" aria-live="polite"></p>{FEED_COLUMNS}<ol class="top" id="f-out"></ol>'
+            '<p id="f-empty" hidden>Try a shorter search or remove a filter.</p>'
             '<button type="button" class="more-btn" id="f-more" hidden>Show more</button></div></div></section>'
             '<noscript><p>Search needs JavaScript. Browse <a href="/shows/">shows</a>, <a href="/tags/#companies">companies</a> or '
             '<a href="/tags/#people">people</a> instead.</p></noscript>' + FIND_JS)
@@ -1245,10 +1248,10 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
     about = f'<div class="meta">{" ".join(chips)}</div>' if chips else ""
     context = f'<p data-episode-context>{esc(e["context"])}</p>' if e.get("context") else ""
     source = episode_source_link(e)
-    source_action = f'<p class="meta">{source}</p>' if source else ""
     content = (key_insights_html(e, anchor=True) + dense_summary_html(e)) if e.get("key_insights") else f'<ul class="claims{" influencer" if e.get("influencer") else ""}" style="margin-top:1.6em">{"".join(claim_li(c) for c in e["claims"])}</ul>'
-    header = (f'<div class="episode-lead"><div><h1>{t}</h1><div class="meta">{meta} {pick_badge(e)}</div>'
-              f'{source_action}{kind}{speakers_html(e, people)}{take}{about}{episode_copy_control(e)}</div>'
+    header = (f'<div class="episode-lead"><div><div class="meta">{meta} {pick_badge(e)}</div><h1>{t}</h1>'
+              f'{kind}{speakers_html(e, people)}{take}{about}'
+              f'<div class="episode-actions">{source}{episode_copy_control(e)}</div></div>'
               f'{episode_image(e, large=True)}</div>')
     references = references_html(e)
     jumps = []
@@ -1258,7 +1261,7 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
         jumps.append('<a href="#dense-summary">Episode timeline</a>')
     if references:
         jumps.append('<a href="#episode-references">References</a>')
-    toc = f'<nav class="episode-jumps" aria-label="On this episode page">{"".join(jumps)}</nav>' if jumps else ""
+    toc = f'<nav class="episode-jumps" aria-label="On this episode page"><span>On this page</span>{"".join(jumps)}</nav>' if jumps else ""
     reading = f'<div class="episode-reading">{toc}<div class="episode-prose">{context}{content}{references}</div></div>'
     return page(f"{title} · {SITE}", f'<article class="episode-detail">{header}{reading}</article>',
                 "podcasts", md=md_of(e["page"]), updated=e["date"])
