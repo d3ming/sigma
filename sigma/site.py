@@ -458,10 +458,11 @@ def key_insights_html(e: dict, anchor: bool = False) -> str:
     for insight in e.get("key_insights") or []:
         why = f'<p>{esc(insight["why_it_matters"])}</p>' if insight.get("why_it_matters") else ""
         inference = f'<p><b>Editorial inference:</b> {esc(insight["inference"])}</p>' if insight.get("inference") else ""
-        items.append(f'<li><h3>{esc(insight["title"])}</h3><p>{esc(insight["text"])}</p>{why}{inference}'
-                     f'<div class="meta">{esc(insight["speaker"])} · {editor_stamp(e, insight)}</div></li>')
+        items.append(f'<li><details class="insight"><summary>{esc(insight["title"])}</summary>'
+                     f'<div><p>{esc(insight["text"])}</p>{why}{inference}'
+                     f'<div class="meta">{esc(insight["speaker"])} · {editor_stamp(e, insight)}</div></div></details></li>')
     section_id = ' id="key-insights"' if anchor else ""
-    return f'<section class="key-insights"{section_id}><h2>Key insights</h2><ul class="claims">' + "".join(items) + '</ul></section>'
+    return f'<section class="key-insights"{section_id}><h2>Key insights</h2><ol>' + "".join(items) + '</ol></section>'
 
 
 def dense_summary_html(e: dict) -> str:
@@ -469,7 +470,7 @@ def dense_summary_html(e: dict) -> str:
     for i, section in enumerate(e.get("dense_summary") or []):
         paragraphs = "".join(f'<p>{esc(text)}</p>' for text in section["text"].split("\n\n") if text.strip())
         sections.append(f'<section id="summary-{i + 1}"><h3>{editor_stamp(e, section)} {esc(section["title"])}</h3>{paragraphs}</section>')
-    return '<section class="dense-summary" id="dense-summary"><h2>Dense summary</h2>' + "".join(sections) + '</section>'
+    return '<section class="dense-summary" id="dense-summary"><h2>Episode timeline</h2>' + "".join(sections) + '</section>' if sections else ""
 
 
 REFERENCE_LABELS = {"related": "Related reading", "inferred": "Identification inferred"}
@@ -1254,7 +1255,7 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
     if e.get("key_insights"):
         jumps.append('<a href="#key-insights">Key insights</a>')
     if e.get("key_insights") and e.get("dense_summary"):
-        jumps.append('<a href="#dense-summary">Dense summary</a>')
+        jumps.append('<a href="#dense-summary">Episode timeline</a>')
     if references:
         jumps.append('<a href="#episode-references">References</a>')
     toc = f'<nav class="episode-jumps" aria-label="On this episode page">{"".join(jumps)}</nav>' if jumps else ""

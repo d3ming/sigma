@@ -223,6 +223,12 @@ def drive(work, feature):
                         assert card.locator('.dense-summary').count() == 0
                         assert card.get_by_role('button', name='Toggle details for ' + TITLE).get_attribute('aria-expanded') == 'true'
                         action(f'{width}: expand episode; insights visible and chronological summary absent')
+                        summary = card.locator('.key-insights summary')
+                        body = card.get_by_text('Verification supplies observable evidence.', exact=True)
+                        assert summary.is_visible() and not body.is_visible()
+                        summary.click()
+                        assert body.is_visible()
+                        action(f'{width}: open an insight without closing the feed entry')
                         page.screenshot(path=str(evidence / f'{feature}-{width}-expanded.png'))
                         with page.expect_navigation(wait_until='domcontentloaded'):
                             card.get_by_role('link', name='Open the episode page').click()
@@ -262,7 +268,21 @@ def drive(work, feature):
                     if feature == 'reading':
                         page.goto(state['url'] + '/episodes/yt_abcdefghijk.html', wait_until='domcontentloaded')
                         assert page.locator('.dense-summary > section').count() == 2
-                        action(f'{width}: direct episode entry also renders both sections')
+                        summary = page.locator('.key-insights summary')
+                        body = page.get_by_text('Verification supplies observable evidence.', exact=True)
+                        assert summary.is_visible() and not body.is_visible()
+                        summary.press('Enter')
+                        assert body.is_visible()
+                        summary.press('Space')
+                        assert not body.is_visible()
+                        action(f'{width}: direct entry keeps the timeline visible and toggles insight detail by keyboard')
+                        context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=state['url'])
+                        page.locator('#copy-llm').click()
+                        page.get_by_text('Copied.', exact=True).wait_for()
+                        copied = page.evaluate('navigator.clipboard.readText()')
+                        assert 'Verification supplies observable evidence.' in copied and 'useful interface' in copied
+                        assert not body.is_visible()
+                        action(f'{width}: copy includes a collapsed insight and the timeline without opening the row')
                     else:
                         with page.expect_navigation(wait_until='domcontentloaded'):
                             page.locator('.chip').filter(has_text='Verification').click()

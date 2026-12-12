@@ -134,7 +134,7 @@ def test_stated_rule_home_insights_and_detail_summary_are_separate():
                "show_image_url": "https://example.invalid/show.jpg"}
     fragment, detail = site.claims_fragment(episode), site.episode_page(episode)
     assert "Homepage insight text" in fragment and section["text"] not in fragment
-    assert "Key insights" in detail and "Dense summary" in detail and section["text"] in detail
+    assert insight["text"] in detail and section["text"] in detail
     home = site.top_entry(episode, expand=True)
     assert "i.ytimg.com" not in home and episode["show_image_url"] not in home
     unbranded = {**episode, "show_image_url": None, "image_url": "https://example.invalid/episode.jpg"}

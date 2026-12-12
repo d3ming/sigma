@@ -1,6 +1,6 @@
 # Read an episode
 
-Readers expand an episode’s key insights on the homepage and open a separate chronological narrative.
+Readers scan the key points, open individual explanations, and follow a separate episode timeline.
 
 ## Sub-features
 
@@ -20,10 +20,10 @@ Preconditions: launch and doctor passed; `Verification agents` is in the current
 
 - Run `"$SIGMA_PYTHON" "$DRIVER" drive --work "$VERIFY_WORK" --feature reading`.
 - The driver clicks the button named `Toggle details for Verification agents` within `#top li.entry`.
-  Require `aria-expanded=true`, visible `.key-insights` and no `.dense-summary` in that card.
+  Open one insight and confirm its supporting text appears while the card stays open and the timeline stays off the feed.
 - Follow the contained `Open the episode page` link, waiting for navigation. Require one insight and two
   `.dense-summary > section` elements. The timestamps and section order must preserve the seeded source clock.
-- Repeat through the direct episode address. Retain expanded/detail screenshots, ARIA, action JSON and trace
+- On direct entry, use Enter and Space to open and close a point. Copy with it closed. Verify the clipboard contains the explanation and timeline. Retain expanded/detail screenshots, ARIA, action JSON and trace
   for both viewport widths; require no JavaScript error, horizontal overflow or data mutation.
 
 ## Gotchas

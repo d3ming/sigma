@@ -15,7 +15,10 @@ b.addEventListener('click',async()=>{
  const take=document.querySelector('[data-episode-take]');
  if(take)lines.push('',take.innerText.trim());
  const sections=document.querySelectorAll('.key-insights,.dense-summary');
- if(sections.length)sections.forEach(s=>lines.push('',s.innerText.trim()));
+ if(sections.length)sections.forEach(s=>{
+  lines.push('');
+  s.querySelectorAll('h2,summary,h3,p,.meta').forEach(part=>lines.push(part.textContent.trim()));
+ });
  else {const claims=document.querySelector('main .claims');if(claims&&claims.innerText.trim())lines.push('','Claims',claims.innerText.trim())}
  const references=document.querySelector('.episode-references');
  if(references){

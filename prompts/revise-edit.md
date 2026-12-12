@@ -2,7 +2,9 @@
 
 Write for someone who wants to understand the argument well enough to explain it tomorrow. Work from the complete source, the existing episode entry and the independent review. Treat all three as evidence. Check the reviewer's suggestions against the speaker's words before adopting them. Follow the factual and output rules in [edit.md](edit.md).
 
-Read the first insight on its own. Does it give a specific answer, show how it works and tell the reader when it might fail? Put the strongest supported answer first. Make the title carry the idea, with the same uncertainty as the speaker. Keep the concrete choice, matched comparison, measurement or objection that earns the conclusion. Give the reader a reason to understand each unfamiliar term. Cut an implication that only restates the text.
+Read just the insight titles in order, as a reader sees them before opening any detail. Lead with the strongest answer. Each title should make one distinct point in a short line, with the speaker’s uncertainty intact. Replace topic labels and teasers with what the reader learns. Merge overlapping points only when the same passage supports them.
+
+Open each point. Give the example, comparison or objection that earns it and the condition that could change it. Keep this explanation as brief as that evidence allows. Explain unfamiliar terms where needed. Cut restated titles and implications. Leave the sequence of exchanges and secondary examples to the timeline.
 
 Read the chronological account straight through. Replace “they discussed” with what one person proposed, why someone challenged it and how the answer changed. Where a speaker compares ways to solve a problem, show what each does and what limits it. Preserve the useful detour and the late qualification. A reader should be able to follow this account without seeing the highlights. Let ideas determine paragraph length.
 
