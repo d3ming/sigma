@@ -9,8 +9,7 @@ them. Apply the same rule to context, insights, why_it_matters and the chronolog
 ticker. Do not change investment scores, ranked claims or stance labels.
 
 Write the run's optional `editor.json` against `schema/editor.schema.json`. Include the exact episode ID and the
-SHA-256 of its source transcript. Record `prompt_version` so later backfills can distinguish edits. Keep recording
-dates separate from publication dates in `context`.
+SHA-256 of its source transcript. Keep recording dates separate from publication dates in `context`.
 
 Include episode-level `topics` using IDs from the configured data root's `entities.json` → `topic_names`, using `topic_notes` definitions when present.
 Tag substantive source content, not the show’s usual subject or a passing mention. Prefer a few specific topics that
@@ -50,6 +49,7 @@ Write for a reader who has not heard the episode. Open with the specific claim, 
 announcing that the conversation raises an important question. Explain unfamiliar terms on first use. Keep each
 insight focused on one mechanism; separate distinct ideas rather than hiding them in a broad safety or leadership
 bullet. Preserve examples and reasoning when tightening sentences; do not trade substantive coverage for brevity.
+Use periods and commas, not em dashes: readers take them as a sign of machine writing.
 
 Make `why_it_matters` add a supported consequence, useful distinction or decision the insight changes. Leave it
 empty when it would only restate the paraphrase. Put your own extrapolation in `inference`, not in the speaker's
