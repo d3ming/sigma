@@ -67,10 +67,19 @@ def role_grounded(role: str, hay: str) -> bool:
 
 def speakers_of(raw, people, title, description, transcript: str, source: str) -> list[dict]:
     """The reader's speakers as manifest rows. `raw` is a list of {name, role} (a bare string is a name); `source` names the file
-    it came from. A name the episode's own text does not contain in full, or a first name alone, stops the work."""
+    it came from. A name the episode's own text does not contain in full, or a first name alone, stops the work.
+    Two named speakers written with one surname ("Ann and Bo Lee") each count as in full."""
     listed = {norm(n): p for p in people for n in p.names}
     text, described = f" {norm(f'{title} {description} {transcript}')} ", f" {norm(f'{description} {transcript}')} "
     out: list[dict] = []
+    heard = {norm(g if isinstance(g, str) else g.get("name")) for g in raw or [] if isinstance(g, (str, dict))}
+
+    def written(name: str) -> bool:
+        first, _, last = norm(name).partition(" ")
+        paired = (n.partition(" ") for n in heard)
+        return f" {norm(name)} " in text or any(
+            surname == last and f" {first} and {other} {last} " in text for other, _, surname in paired)
+
     for g in raw or []:
         if isinstance(g, str):
             g = {"name": g}
@@ -79,7 +88,7 @@ def speakers_of(raw, people, title, description, transcript: str, source: str) -
         name, role = " ".join(g["name"].split()), " ".join((g.get("role") or "").split())
         if len(norm(name).split()) < 2 or numbered(name):
             raise ValueError(f"{source}: speaker {name!r} needs a full name")
-        if f" {norm(name)} " not in text:
+        if not written(name):
             raise ValueError(f"{source}: speaker {name!r} is not in the title, description or transcript")
         person = listed.get(norm(name))
         row = profile_row(person) if person else {"name": name, **({"role": role} if role_grounded(role, described) else {})}
