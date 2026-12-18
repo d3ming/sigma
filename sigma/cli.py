@@ -713,6 +713,15 @@ def _main(argv=None):
     stp.add_argument("--weekly", action="store_true", help="force the weekly (rank) flow instead of auto-detecting")
     sa = sub.add_parser("score-audit", help="list stored scores whose transcript is partial, short of the media, superseded by a fuller copy, missing or changed since scoring; changes nothing")
     sa.add_argument("--json", action="store_true")
+    es = sub.add_parser("search", help="find recorded episodes, published summaries and full transcripts")
+    es.add_argument("--text", help='title, transcript, editorial or reference text; quote a phrase')
+    es.add_argument("--person", help="match a published guest, indexed speaker or episode title")
+    es.add_argument("--episode", help="exact episode ID or source URL")
+    es.add_argument("--since", type=lambda value: pacific_day(value).isoformat(), help="first episode publication date (YYYY-MM-DD)")
+    es.add_argument("--until", type=lambda value: pacific_day(value).isoformat(), help="last episode publication date (YYYY-MM-DD)")
+    es.add_argument("--site", help="include a Sigma website's published episode catalog")
+    es.add_argument("--limit", type=int, default=5, help="maximum episodes (default 5)")
+    es.add_argument("--json", action="store_true")
     tx = sub.add_parser("transcript", help="find the fullest complete transcript of an episode",
                         description="Searches SIGMA_DATA_ROOT/runs (default: this checkout's data/runs). Reports the selected root and why copies were skipped. Exits 1 if no complete transcript was found.")
     tx.add_argument("episode_id")
@@ -795,6 +804,11 @@ def _main(argv=None):
            "source": source_cmd,
            "x": x_cmd,
            "verify": verify.verify_cmd}
+    if args.cmd == "search":
+        from . import episode_search
+
+        events.discard()
+        return episode_search.run(args)
     if args.cmd == "signals-index":
         from . import signals_index
 

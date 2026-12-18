@@ -3,10 +3,10 @@ import json
 
 import pytest
 
-from sigma import catalog, editor, published, site
+from sigma import catalog, cli, editor, episode_search, published, site
 
 
-def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path, monkeypatch):
+def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path, monkeypatch, capsys):
     vocabulary = tmp_path / "entities.json"
     vocabulary.write_text(json.dumps({"topic_names": {"methods": "Methods"}, "show_topics": {"example-show": ["methods"]}}))
     (tmp_path / "site.json").write_text('{"base_url": "https://example.invalid"}\n')
@@ -64,6 +64,15 @@ def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path,
     index = json.loads((site_dir / "find-index.json").read_text())["eps"][0]
     assert index["o"] == []
     assert all(word in index["x"] for word in ("correction", "hidden", "demand", "debugging", "workflows"))
+    assert "survey publisher" in index["x"]
+    monkeypatch.setattr(episode_search, "get_json",
+                        lambda url: json.loads((site_dir / url.rsplit("/", 1)[-1]).read_text()))
+    capsys.readouterr()
+    cli.main(["search", "--site", "https://example.invalid", "--text", '"Process survey"', "--json"])
+    (found,) = json.loads(capsys.readouterr().out)["episodes"]
+    assert found["summary_url"] == "https://example.invalid/" + detail.replace(".html", ".md")
+    assert found["local_transcript_path"] == str(source)
+    assert found["match"]["timestamp"] == 300
     assert (pub / "ranked.json").read_bytes() == ranked_bytes and not (pub / "claims.jsonl").read_text()
     frozen = tmp_path / "frozen"
     published.freeze_publication_inputs(tmp_path, frozen)

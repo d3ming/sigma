@@ -43,6 +43,8 @@ Use `sigma transcribe <run> --language zh` for newly decoded Mandarin audio. Exi
 Use `sigma translate-audio <audio-file> --language zh --out <translation.json>` for a separate,
 timestamped machine translation into English. Verify publication quotes against the source transcript and audio.
 
+To look up recorded episodes, publication links and transcripts, use [the agent guide](docs/agent-guide.md).
+
 For a one-off episode, run `sigma custom-run <name> --url <episode-url>`, then follow the printed transcription
 and status commands. This records a user pick without adding a source or scheduling future episodes. Picks retain their
 independent rating; Find's picks filter includes episodes below the homepage rating floor. Set `picks_label` in private
@@ -59,4 +61,4 @@ Read [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [REVIEW.md](
 
 ## License
 
-[MIT](LICENSE). Source material belongs to its creators. Transcripts are never included in this repository or served by the site.
+[MIT](LICENSE). Source material belongs to its creators. Transcripts stay outside this repository. A site can serve eligible copies through its publication checks.

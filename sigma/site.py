@@ -1132,8 +1132,8 @@ def find_index(reg: dict, ent: ents.Entities, cos: dict) -> dict:
                     "user_pick": bool(e.get("user_pick")), "c": list(e["edges"]), "p": [p["slug"] for p in e["people"]], "o": e["topics"], "l": e["lenses"],
                     "x": " ".join(dict.fromkeys(" ".join(
                         [c.get("text") or "" for c in e["claims"]] + [e.get("context") or "", e.get("overview") or ""] +
-                        [item.get(field) or "" for key in ("key_insights", "dense_summary")
-                         for item in e.get(key) or [] for field in ("title", "text", "why_it_matters", "inference")]
+                        [item.get(field) or "" for key in ("key_insights", "dense_summary", "references")
+                         for item in e.get(key) or [] for field in ("title", "text", "why_it_matters", "inference", "source", "context")]
                     ).lower().split()))})
     used = {c for x in eps for c in x["c"]}
     return {"picks_label": PICKS_LABEL, "topics": {t: n for t, n in ent.topic_names.items()},

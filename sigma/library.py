@@ -513,6 +513,19 @@ def query_claims(db=None, ticker=None, person=None, text=None, since=None, until
     return out
 
 
+def episode_catalog(db) -> tuple[dict, dict]:
+    con = connect(db)
+    try:
+        episodes = {row["episode_id"]: dict(row) for row in con.execute(
+            "SELECT episode_id, title, show, published, url, youtube_url FROM episodes")}
+        speakers = {}
+        for row in con.execute("SELECT DISTINCT episode_id, speaker FROM claims WHERE speaker != ''"):
+            speakers.setdefault(row["episode_id"], []).append(row["speaker"])
+        return episodes, speakers
+    finally:
+        con.close()
+
+
 def search_transcripts(db, text: str, since=None, until=None, person=None, limit=20, show=None) -> list[dict]:
     """Best-matching ~60 s transcript windows, with a snippet and a link to the moment."""
     con = connect(db)
