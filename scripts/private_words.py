@@ -9,6 +9,7 @@ against accidents, not a secret.
   scripts/private_words.py                 every tracked file, as staged (the pre-commit hook, CI)
   scripts/private_words.py --msg FILE      one commit message (the commit-msg hook)
   scripts/private_words.py --log RANGE     every commit message in a git range (CI)
+  scripts/private_words.py --history RANGE every blob introduced by a git range (CI)
   scripts/private_words.py --env NAME ...  the text in environment variables, e.g. a PR title (CI)
   scripts/private_words.py --path DIR      every text file under DIR (built site output, a publication package)
   scripts/private_words.py --add           read words from stdin, one per line, and add their hashes to the list
@@ -81,11 +82,80 @@ def staged_files() -> list[tuple[str, str]]:
     return files
 
 
+EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
+
+def history_fail(spec: str) -> None:
+    sys.exit(f"history range {spec!r} is unreadable: the private-word guard fails closed.")
+
+
+def history_commits(spec: str) -> list[str]:
+    if "..." in spec or spec.count("..") != 1:
+        history_fail(spec)
+    base, head = spec.split("..")
+    resolved = []
+    for rev in (base, head):
+        if not rev or rev.startswith("-"):
+            history_fail(spec)
+        proc = subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{rev}^{{commit}}"], cwd=ROOT, capture_output=True, text=True)
+        oid = proc.stdout.strip()
+        if proc.returncode != 0 or not re.fullmatch(r"[0-9a-f]{40,64}", oid):
+            history_fail(spec)
+        resolved.append(oid)
+    proc = subprocess.run(["git", "rev-list", "--reverse", f"{resolved[0]}..{resolved[1]}"], cwd=ROOT, capture_output=True, text=True)
+    if proc.returncode != 0:
+        history_fail(spec)
+    return proc.stdout.split()
+
+
+def introduced_blobs(commits: list[str], spec: str) -> list[tuple[str, str, bool]]:
+    found = []
+    for commit in commits:
+        proc = subprocess.run(["git", "rev-list", "--parents", "-n", "1", commit], cwd=ROOT, capture_output=True, text=True)
+        if proc.returncode != 0:
+            history_fail(spec)
+        parents = proc.stdout.split()
+        parent = parents[1] if len(parents) > 1 else EMPTY_TREE
+        proc = subprocess.run(["git", "diff", "--raw", "-z", "--no-abbrev", "-M", parent, commit], cwd=ROOT, capture_output=True)
+        if proc.returncode != 0:
+            history_fail(spec)
+        tokens = proc.stdout.split(b"\0")
+        i = 0
+        while i < len(tokens):
+            header = tokens[i]
+            i += 1
+            if not header.startswith(b":"):
+                continue
+            fields = header[1:].split()
+            if len(fields) != 5:
+                history_fail(spec)
+            _, new_mode, old_oid, new_oid, status = (f.decode() for f in fields)
+            paths = tokens[i:i + 2] if status[:1] in ("R", "C") else tokens[i:i + 1]
+            i += len(paths)
+            if len(paths) != (2 if status[:1] in ("R", "C") else 1) or not paths[-1]:
+                history_fail(spec)
+            if new_mode == "160000" or not re.fullmatch(r"[0-9a-f]{40,64}", new_oid) or set(new_oid) == {"0"}:
+                continue
+            content_new = not (status[:1] in ("R", "C") and old_oid == new_oid)
+            found.append((paths[-1].decode("utf-8", "replace"), new_oid, content_new))
+    return found
+
+
+def blob_text(oid: str, spec: str) -> str | None:
+    proc = subprocess.run(["git", "cat-file", "blob", oid], cwd=ROOT, capture_output=True)
+    if proc.returncode != 0:
+        history_fail(spec)
+    if b"\0" in proc.stdout[:8000]:
+        return None
+    return proc.stdout.decode("utf-8", "replace")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     g = ap.add_mutually_exclusive_group()
     g.add_argument("--msg", metavar="FILE")
     g.add_argument("--log", metavar="RANGE")
+    g.add_argument("--history", metavar="RANGE")
     g.add_argument("--env", nargs="+", metavar="NAME")
     g.add_argument("--path", metavar="DIR")
     g.add_argument("--add", action="store_true")
@@ -122,6 +192,21 @@ def main(argv: list[str] | None = None) -> int:
         log = subprocess.run(["git", "log", "--format=%B%x00", a.log], cwd=ROOT, capture_output=True, text=True, check=True).stdout
         for i, msg in enumerate(m for m in log.split("\0") if m.strip()):
             found += scan_text(msg, f"commit-{i + 1}", salt, hashes)
+    elif a.history is not None:
+        what = "files introduced in the history range"
+        scanned: set[str] = set()
+        checked: set[str] = set()
+        for path, oid, content_new in introduced_blobs(history_commits(a.history), a.history):
+            if path not in checked:
+                checked.add(path)
+                if hits_in_line(path, salt, hashes):
+                    found.append(f"{path} (the file name)")
+            if not content_new or oid in scanned:
+                continue
+            scanned.add(oid)
+            text = blob_text(oid, a.history)
+            if text is not None:
+                found += scan_text(text, path, salt, hashes)
     elif a.env:
         what = "the text in " + ", ".join(a.env)
         for name in a.env:

@@ -138,6 +138,39 @@ def test_any_personal_email_or_phone_is_flagged_without_a_list_entry(tmp_path):
     assert "corp.org" not in r.stderr and "867" not in r.stderr and "2128675309" not in r.stderr
 
 
+def test_private_text_introduced_and_removed_inside_a_range_is_still_caught(tmp_path):
+    """Failure seen in a scratch repo: a clean tip hid a private word added and deleted inside the range."""
+    root = repo(tmp_path)
+    git = lambda *a: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a], cwd=root, check=True, capture_output=True)
+    sha = lambda: subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+    (root / "clean.txt").write_text("clean\n")
+    (root / "old.txt").write_text(f"{WORD}\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    base = sha()
+    (root / "leak.txt").write_text(f"fine\n{WORD}\n")
+    (root / "mail.txt").write_text(f"mail a{AT}corp.org\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "add then remove")
+    added = sha()
+    git("rm", "-q", "leak.txt", "mail.txt")
+    (root / "clean2.txt").write_text("clean\n")
+    git("add", "-A")
+    git("commit", "-q", "-m", "remove leak")
+    r = run(root, "--history", f"{base}..HEAD")
+    assert r.returncode == 1 and "leak.txt:2" in r.stderr and "mail.txt:1 (email address)" in r.stderr
+    assert WORD not in r.stderr.lower()
+    assert run(root, "--history", f"{added}..HEAD").returncode == 0
+    git("mv", "old.txt", "renamed.txt")
+    git("commit", "-q", "-m", "rename grandfathered file")
+    assert run(root, "--history", f"{added}..HEAD").returncode == 0
+    git("mv", "renamed.txt", f"{WORD}.txt")
+    git("commit", "-q", "-m", "rename to a private name")
+    assert run(root, "--history", f"{added}..HEAD").returncode == 1
+    for spec in (f"{'0' * 40}..HEAD", "HEAD", f"{base}...HEAD", "missing..HEAD"):
+        assert run(root, "--history", spec).returncode != 0, spec
+
+
 def test_reserved_example_addresses_and_fictional_numbers_are_allowed(tmp_path):
     root = repo(tmp_path)
     allowed = [f"a{AT}example.com", f"a{AT}b.example.org", f"a{AT}host.invalid", f"a{AT}x.test", f"noreply{AT}github.com",
