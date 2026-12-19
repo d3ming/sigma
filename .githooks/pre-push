@@ -1,4 +1,13 @@
 #!/bin/sh
-# Runs the test suite before every `git push`; a failure blocks the push. Installed by scripts/setup.sh
-# (core.hooksPath=.githooks). Skip once, knowingly, with `git push --no-verify`.
-exec "$(git rev-parse --show-toplevel)/scripts/check.sh"
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in refs/heads/*) ;; *) continue ;; esac
+  [ "$local_ref" != '(delete)' ] || continue
+  if [ -z "$(printf '%s' "$remote_sha" | tr -d 0)" ]; then
+    remote_sha=$(git rev-parse --verify refs/remotes/origin/develop^{commit})
+  fi
+  scripts/private-words.sh --history "$remote_sha..$local_sha"
+  scripts/private-words.sh --log "$remote_sha..$local_sha"
+done
+exec scripts/check.sh
