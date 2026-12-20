@@ -264,3 +264,58 @@ def test_url_pick_reuses_canonical_identity_and_routes_to_fresh_scoring(tmp_path
     picks.write_text(json.dumps([{**custom.candidate(ep, "itunes"), "episode_id": ep.id}]))
     main(["custom-run", "picked", "--picks", str(picks), "--runs", str(runs), "--sources", ""])
     assert published.episodes(manifest(run))[0]["user_pick"] is True
+
+
+def test_apple_url_lookup_matches_exact_track_with_show_fallback(monkeypatch, tmp_path):
+    """Failure seen: direct iTunes track lookup returned empty while the show listing carried the exact track."""
+    import requests
+    from sigma import xlinks
+
+    show_id, track_id, other_id = "200001", "1000999000111", "1000999000222"
+    url = f"https://podcasts.apple.com/us/podcast/market-brief/id{show_id}?i={track_id}"
+    show_row = {"wrapperType": "track", "kind": "podcast", "trackId": int(show_id), "collectionName": "Market Brief"}
+    distractor = {"wrapperType": "podcastEpisode", "trackId": int(other_id), "trackName": "Other Episode",
+                  "collectionName": "Market Brief", "releaseDate": "2026-10-19T09:00:00Z",
+                  "episodeUrl": "https://cdn.example/other.mp3", "feedUrl": "https://cdn.example/feed.xml",
+                  "trackTimeMillis": 1800000}
+    target = {"wrapperType": "podcastEpisode", "trackId": int(track_id), "trackName": "Target Episode",
+              "collectionName": "Market Brief", "releaseDate": "2026-10-20T09:00:00Z",
+              "episodeUrl": "https://cdn.example/target.mp3", "feedUrl": "https://cdn.example/feed.xml",
+              "trackTimeMillis": 3600000}
+
+    def resp(results, *, ok=True, status_code=200):
+        return SimpleNamespace(ok=ok, status_code=status_code, json=lambda: {"resultCount": len(results), "results": results})
+
+    def fake_get(direct_resp, show_resp):
+        def _get(endpoint, params=None, timeout=30):
+            if params == {"id": show_id, "entity": "podcastEpisode", "limit": 200}:
+                return show_resp
+            assert params == {"id": track_id, "entity": "podcastEpisode"}
+            return direct_resp
+        return _get
+
+    monkeypatch.setattr(requests, "get", fake_get(resp([]), resp([show_row, distractor, target])))
+    fresh = custom.from_url(url)
+    assert fresh["episode_id"] == f"apple:{track_id}" and fresh["user_pick"] is True
+    assert fresh["title"] == "Target Episode" and fresh["audio_url"] == "https://cdn.example/target.mp3"
+
+    hit = xlinks.apple_meta(track_id, get=fake_get(resp([distractor, target]), resp([], ok=False)), collection_id=show_id)
+    assert hit["trackId"] == int(track_id)
+
+    runs = tmp_path / "runs"
+    existing = Episode(id="rss:established", source_id="market-brief", source_name="Market Brief", tier=2,
+                       title="Target Episode", url=url, published_at=when(3), audio_url="https://cdn.example/target.mp3",
+                       feed_url="https://cdn.example/feed.xml", duration=3600)
+    old = make_run(runs / "2026-10-20-daily", [existing], segs=[{"start": 0, "speaker": None, "text": "word " * 1500}])
+    monkeypatch.setattr(requests, "get", fake_get(resp([]), resp([show_row, distractor, target])))
+    main(["custom-run", "picked", "--url", url, "--runs", str(runs), "--sources", ""])
+    row = manifest(runs / "picked")["episodes"][0]
+    assert row["episode_id"] == "rss:established" and row["user_pick"] is True
+    assert row["has_transcript"] and row["reused_from"].startswith(old.name + "/")
+
+    monkeypatch.setattr(requests, "get", fake_get(resp([distractor]), resp([show_row, distractor])))
+    assert xlinks.apple_meta(track_id, collection_id=show_id) is None
+
+    monkeypatch.setattr(requests, "get", fake_get(resp([]), resp([], ok=False, status_code=503)))
+    with pytest.raises(xlinks.AppleLookupError):
+        xlinks.apple_meta(track_id, collection_id=show_id)

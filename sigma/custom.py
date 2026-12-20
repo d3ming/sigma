@@ -139,7 +139,10 @@ def from_url(url: str, runs: Path | None = None, *, user_pick: bool = True) -> d
     if identity:
         pick = {**identity, "show": identity.get("source"), "via": ["user_pick"]}
     else:
-        pick = xlinks.lookup_candidate(*key, resolved)
+        try:
+            pick = xlinks.lookup_candidate(*key, resolved)
+        except xlinks.AppleLookupError as exc:
+            sys.exit(f"[custom-run] {exc}")
     if not all(pick.get(k) for k in REQUIRED) or not parse_date(pick.get("published")):
         sys.exit("[custom-run] URL lookup did not return a title, show and publication date")
     if not (pick.get("youtube_id") or pick.get("audio_url")):

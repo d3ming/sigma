@@ -6,8 +6,16 @@ import re
 from datetime import datetime, timezone
 from urllib.parse import parse_qs, urlparse
 
+from .links import apple_collection_id
+
 SHORTENERS = {"t.co", "bit.ly", "buff.ly", "ow.ly", "lnkd.in", "tinyurl.com", "dlvr.it", "trib.al", "spoti.fi", "apple.co"}
 YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
+ITUNES_LOOKUP = "https://itunes.apple.com/lookup"
+ITUNES_SHOW_LIMIT = 200
+
+
+class AppleLookupError(RuntimeError):
+    """iTunes lookup failed at the transport, HTTP, or payload layer."""
 
 
 def host(url: str) -> str:
@@ -53,16 +61,46 @@ def youtube_meta(vid: str) -> dict | None:
     return info[0] if info else None
 
 
-def apple_meta(i: str, get=None) -> dict | None:
+def _itunes_lookup(params: dict[str, object], get=None) -> list[dict]:
     import requests
 
-    r = (get or requests.get)("https://itunes.apple.com/lookup", params={"id": i, "entity": "podcastEpisode"}, timeout=30)
-    rows = [x for x in r.json().get("results", []) if x.get("wrapperType") == "podcastEpisode"] if r.ok else []
-    return rows[0] if rows else None
+    try:
+        r = (get or requests.get)(ITUNES_LOOKUP, params=params, timeout=30)
+    except requests.RequestException as exc:
+        raise AppleLookupError(f"iTunes lookup failed: {exc}") from exc
+    if not r.ok:
+        raise AppleLookupError(f"iTunes lookup returned HTTP {getattr(r, 'status_code', '?')}")
+    try:
+        payload = r.json()
+    except ValueError as exc:
+        raise AppleLookupError(f"iTunes lookup returned invalid JSON: {exc}") from exc
+    if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+        raise AppleLookupError("iTunes lookup returned unexpected payload")
+    return payload["results"]
+
+
+def _exact_apple_episode(rows: list[dict], track_id: str) -> dict | None:
+    for row in rows:
+        if not isinstance(row, dict) or row.get("wrapperType") != "podcastEpisode":
+            continue
+        tid = row.get("trackId")
+        if tid is not None and not isinstance(tid, bool) and str(tid) == track_id:
+            return row
+    return None
+
+
+def apple_meta(i: str, get=None, *, collection_id: str | None = None) -> dict | None:
+    rows = _itunes_lookup({"id": i, "entity": "podcastEpisode"}, get=get)
+    if hit := _exact_apple_episode(rows, i):
+        return hit
+    if not collection_id:
+        return None
+    show_rows = _itunes_lookup({"id": collection_id, "entity": "podcastEpisode", "limit": ITUNES_SHOW_LIMIT}, get=get)
+    return _exact_apple_episode(show_rows, i)
 
 
 def lookup_candidate(kind: str, key: str, url: str, yt=None, apple=None) -> dict:
-    yt, apple = yt or youtube_meta, apple or apple_meta
+    yt = yt or youtube_meta
     c = {"episode_id": "", "title": "", "show": "", "published": "", "url": url, "audio_url": None,
          "youtube_id": None, "feed_url": None, "description": "", "duration": None, "minutes": None, "people": [],
          "queries": [], "via": [kind], "role": None, "transcribed": None,
@@ -77,7 +115,7 @@ def lookup_candidate(kind: str, key: str, url: str, yt=None, apple=None) -> dict
                      channel_id=m.get("channel_id"), published=pub.isoformat() if pub else "",
                      description=(m.get("description") or "")[:2000], duration=m.get("duration"))
     elif kind == "apple":
-        m = apple(key)
+        m = apple_meta(key, collection_id=apple_collection_id(urlparse(url).path)) if apple is None else apple(key)
         if m:
             c.update(episode_id=f"apple:{key}", title=m.get("trackName", ""), show=m.get("collectionName", ""),
                      published=m.get("releaseDate", ""), audio_url=m.get("episodeUrl"), feed_url=m.get("feedUrl"),
