@@ -1,12 +1,16 @@
 ---
 name: ingest-request
-description: Handle owner-sent episode links, one-off ingestion of named sources, and on-demand scans of the followed podcasts and YouTube channels over a date range, for grounded notes, reports or publication.
+description: Route shared links to private intake and handle one-off requests for grounded notes, reports, scans or explicit publication.
 ---
 
 # Ingest on request
 
-A request names sources and, usually, a topic. Do what it asks, well: read every named source in full, keep every claim tied to
-its source, and write only what the sources support. Do not widen it into a sweep; suggest extra sources in the reply instead.
+A link shared with any agent, including Sigma, goes to the same configured private source intake. For an ordinary share,
+submit the link there and report the result the intake confirms. If the adapter is unavailable, report the gap and keep the
+request private. If the intake accepts a link but media enrichment is unavailable or unverified, report those states separately.
+
+For a request with a specified output, read every named source in full, keep each claim tied to its source, and stay within
+the requested scope. Keep work on shared links and on-demand scans private unless the requester explicitly asks for public output.
 
 ## 1. Record the request
 
@@ -19,20 +23,21 @@ budget the job will use. Add one line per source as it lands
 
 | Source | How | State |
 |---|---|---|
-| Podcast episode or YouTube video | `sigma custom-run <slug> --url <url>` for Picks. For a private request, use `sigma custom-run <slug> --notes-only <url>` in its own run. Either queues transcription itself; for non-English audio, prefix it with `SIGMA_WHISPER_LANGUAGE=<code>`. | Claims cite seconds |
+| Podcast episode or YouTube video | For an explicit public Pick request, use `sigma custom-run <slug> --url <url>`. If a private request needs episode evidence, use `sigma custom-run <slug> --notes-only <url>` in a dedicated run. Both queue transcription when needed. For non-English audio, prefix the command with `SIGMA_WHISPER_LANGUAGE=<code>`. | Claims cite seconds |
 | X post or thread | [Bird](https://github.com/steipete/bird), read-only, signed in through the operator's browser. Run `bird thread <id> --all --json` and keep the tweets whose `authorId` is the root's: that is the whole multi-tweet thread plus the author's own replies, which often hold the links the post leaves out | Fails when the browser session is unreadable or expired; then recover below or record it unreadable |
 | Every followed podcast and YouTube channel over a date range | `sigma scan --since YYYY-MM-DD --until YYYY-MM-DD` (Pacific days, inclusive; `--until` defaults to today). It also runs the people.yaml search and queues transcription | Claims cite seconds |
 | Article, PDF, filing, release | [source-reading](../source-reading/SKILL.md): read the original, keep the canonical URL and a section or paragraph locator | Private notes only; no publish check yet |
 
-For a scan, take the dates from the request and ask when it gives none: a guessed window silently drops or adds episodes.
-Then follow `sigma status <run>` through transcription, scoring, `sigma edit` and export, as for a weekly run.
+For an on-demand scan, take the dates from the request and ask when it gives none. Use `sigma status <run>` to track
+transcription. For a private scan, use the resulting evidence for the requested private output and leave the run out of
+publication. Status can suggest export for a scan. Proceed to checked export only for an explicitly requested public digest,
+with independent source review before export.
 
-Follow `sigma status <run>` through each Picks stage. The edit does not wait for scores: when status prints an
-`in parallel` command, start it first, then do the scoring step in the same turn, and run status again when both are
-done. At export, complete the independent source review below.
-The publisher runs `make publish`, then checks the production episode page and its entry under Picks before closing the private request.
-Contributors hand off through the private data PR in [operators.md](../../docs/operators.md). Record the live link or
-the exact failed gate in the request.
+For an explicit public Pick, follow `sigma status <run>` through each Picks stage. When status prints an
+`in parallel` edit command, start it first, do the scoring step in the same turn, and run status again when both are done.
+Complete the independent source review before checked export. The publisher runs `make publish` and checks the production
+episode page and its entry under Picks. Contributors hand off through the private data PR in
+[operators.md](../../docs/operators.md). Record the live link or the exact failed gate in the request.
 
 When an X read fails, look for a public copy instead of working around the login: search the post's numeric ID in
 quotes, then the handle with a distinctive phrase, and prefer a copy the author controls. A mirror or archive is a
@@ -51,7 +56,7 @@ private notes beside the request.
 For every new or changed episode write-up, complete the [independent source review](../../prompts/review-edit.md)
 before export. Keep the findings and repairs with the request.
 
-For a requested episode deep dive, add researched references to the public episode's editor entry. Link each original
+For an explicitly requested public episode deep dive, add researched references to the episode's editor entry. Link each original
 work, name its author or publisher when helpful, and explain what it adds to the write-up. Set each relationship to
 `discussed`, `related`, or `inferred` and give the episode timestamp when the discussion supports one. Ask the same
 reviewer to verify the links, context, and attribution. Keep the speaker's claims in the episode summary and external
