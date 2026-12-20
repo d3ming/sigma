@@ -6,7 +6,7 @@ the pipeline and the site. The owner's instance has a [Mac publisher and cloud c
 
 | Rule | Enforcement |
 | --- | --- |
-| An episode link alone from the owner requests a live Picks entry. Honor an explicit private scope. | [Ingest request](skills/ingest-request/SKILL.md) routes intake. `sigma status` drives Picks through checked export and live verification. |
+| A link shared with any agent goes to the configured private source intake. Sigma publishes from a shared link or an on-demand scan only on the owner's explicit request. | [Ingest request](skills/ingest-request/SKILL.md) routes requests and applies the publication gates. |
 | A duplicate episode keeps its Pick flag and the Pick editorial’s source timestamps. | The site merges the editorial and its source before building the Picks index and episode page. |
 
 The publisher pushes to `develop`; contributors open PRs into `develop`, reviewed there. `make publish` from a `develop` head

@@ -45,7 +45,7 @@ timestamped machine translation into English. Verify publication quotes against 
 
 To look up recorded episodes, publication links and transcripts, use [the agent guide](docs/agent-guide.md).
 
-For a one-off episode, run `sigma custom-run <name> --url <episode-url>`, then follow the printed transcription
+For an explicitly requested public Pick, run `sigma custom-run <name> --url <episode-url>`, then follow the printed transcription
 and status commands. This records a user pick without adding a source or scheduling future episodes. Picks retain their
 independent rating; Find's picks filter includes episodes below the homepage rating floor. Set `picks_label` in private
 `site.json` to name that filter and its episode badges. `--picks` still accepts a candidate JSON list.
