@@ -5,12 +5,12 @@ description: Route shared links to private intake and handle one-off requests fo
 
 # Ingest on request
 
-A link shared with any agent, including Sigma, goes to the same configured private source intake. For an ordinary share,
-submit the link there and report the result the intake confirms. If the adapter is unavailable, report the gap and keep the
-request private. If the intake accepts a link but media enrichment is unavailable or unverified, report those states separately.
+A link shared with any agent, including Sigma, goes to the same configured private source intake. Use the returned source
+evidence in the current task when relevant. If the adapter is unavailable, report the gap and keep the request private.
+Distinguish a saved link from available media evidence.
 
 For a request with a specified output, read every named source in full, keep each claim tied to its source, and stay within
-the requested scope. Keep work on shared links and on-demand scans private unless the requester explicitly asks for public output.
+the requested scope. Keep work on shared links and on-demand scans private unless the owner explicitly asks for public output.
 
 ## 1. Record the request
 
