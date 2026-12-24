@@ -284,7 +284,6 @@ def build(day: str, published: Path, us: dict | None = None, now: datetime | Non
     us = tickers.load() if us is None else us
     names, labels = _names(us), stance.labelled(published)
     missing = []
-    run_dir = published / day
     runs = _podcast_runs(published, day)
     if not runs:
         if d.weekday() < 5:  # the daily issue is a weekday run; a weekend has no podcast source to wait for

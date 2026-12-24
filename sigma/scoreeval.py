@@ -18,7 +18,6 @@ from pathlib import Path
 
 from .rank import condense
 
-TOP = 15  # gold top region: ordered strictly, graded pair by pair
 PRECISION_AT = 10
 
 
@@ -36,7 +35,7 @@ def _safe(eid: str) -> str:
 
 def load(flow: Path) -> tuple[list[dict], list[dict]]:
     """Gold rows and owner pairs. A gold row: episode_id, title, show, tier, published, transcript (path), gold (1-10),
-    order (1..TOP for the top region, else absent), why, by, split (train or test)."""
+    order (1..15 for the top region, else absent), why, by, split (train or test)."""
     gold = _jsonl(flow / "gold.jsonl")
     if not gold:
         raise SystemExit(f"[score-eval] no gold set at {flow / 'gold.jsonl'}; see skills/score-eval/SKILL.md")

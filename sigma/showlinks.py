@@ -17,7 +17,6 @@ FIELDS = ("site", "youtube", "apple", "spotify")
 HEADER = ("# Per-podcast links, keyed by the id in sources.yaml. Edit any value to correct it: `sigma show-links`\n"
           "# only fills blank fields and never overwrites one that is set. Empty string = not found yet.\n")
 YT_CHANNEL = re.compile(r"https?://(?:www\.)?youtube\.com/(?:@[\w.-]+|channel/UC[\w-]{22}|c/[\w.-]+)")
-SPOTIFY_SHOW = re.compile(r"https?://open\.spotify\.com/show/[A-Za-z0-9]{22}")
 # any way a page or feed names a Spotify show: link, embed player, or spotify:show: uri
 SPOTIFY_ID = re.compile(r"(?:open\.spotify\.com/(?:embed/)?show/|spotify:show:)([A-Za-z0-9]{22})")
 SKIP_PREFIX = ("calls-",)

@@ -190,7 +190,6 @@ def claim_li(c: dict, show_ep: bool = False) -> str:
     who = f'<b>{esc(c.get("speaker"))}</b>' if c.get("speaker") else ""
     ep = ""
     if show_ep:
-        run = c.get("run")
         when = human_date(c.get("date") or c.get("published") or "")
         ttl = esc(c.get("title")) if c.get("title") else ""
         if ttl and c.get("_ep_path"):
@@ -641,16 +640,6 @@ def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | N
                 updated=runs[0]["date"])  # a run holds a date, not a time
 
 
-def social_page(ireg: dict, has_x: bool = True) -> str:
-    """The YouTube side of Social: the newest influencer episodes, newest first by default, with the YouTube | X switch on top."""
-    rows = "".join(top_entry(e) for e in social_episodes(ireg))
-    body = (f'{social_switch("videos", has_x)}<h1>{SOCIAL_NAME}</h1><p class="lede">Videos from creators who pick stocks, rated {MIN_SCORE} or higher on '
-            f'their calls and the evidence behind them, apart from the interview ranking.</p>')
-    body += f'{sort_bar("social", "newest")}<ol class="top" id="social">{rows}</ol>{SORT_JS}' if rows else f"<p>No videos rated {MIN_SCORE} or higher yet.</p>"
-    return page(f"{SOCIAL_NAME} · {SITE}", body, "social", "Videos from creators who pick stocks, rated apart from the interview ranking.", md="/social.md",
-                updated=newest_of(*(e["date"] for e in ireg.values())))
-
-
 def themes_page(runs: list[dict]) -> str:
     """Every week's themes, newest week first, each linking back to its issue."""
     body = "<h1>Themes</h1>"
@@ -1065,10 +1054,6 @@ def creator_md(c: creators.Creator, eps: list[dict], posts: list[dict]) -> str:
                        f" — {p['date']}, {mt(', '.join(dict.fromkeys(p['tickers'])))}") for p in posts], reverse=True)[:CREATOR_MAX]
     return doc([f"# {mt(c.name)}", "", f"{plural(len(eps), 'video')} and {plural(len(posts), 'X post')} with a view, newest first. "
                 f"[HTML]({absu(creator_path(c.id))}) · [{FEED_NAME}]({absu(md_of('/index.md'))})", "", NOTE, "", *(i[2] for i in items)])
-
-
-def company_label(c: dict) -> str:
-    return " · ".join(x for x in [c["kind"].capitalize(), c.get("ticker") or ""] if x)
 
 
 def companies_chips(cos: dict, ent: ents.Entities) -> str:
@@ -1543,16 +1528,6 @@ def episodes_md(reg: dict) -> str:
         t = mt(e["title"] or e["id"])
         head = mlink(t, absu(md_of(e["page"]))) if e["page"] else ml(t)
         out.append(f"- {head} — {mt(e['show'])}, {e['date']}, {plural(len(e['claims']), 'claim')}")
-    return doc(out)
-
-
-def social_md(ireg: dict, eds: list[dict] | None = None) -> str:
-    eps = social_episodes(ireg)
-    out = ["# Social", "", f"Videos from creators who pick stocks, rated {MIN_SCORE} or higher, newest first ({plural(len(eps), 'episode')}). They are rated on their calls and the "
-           f"evidence behind them, apart from the interview ranking. [HTML]({absu(SOCIAL_PATH)}) · [Site index]({absu('/llms.txt')})"
-           + (f" · The other side of Social: [X]({absu('/x.md')})" if eds else ""), "", NOTE, ""]
-    for e in eps:
-        out += episode_block_md(e, ireg, 2, take=f"Rated {e['score']}/10 as social commentary. {e.get('reason') or ''}".strip())
     return doc(out)
 
 

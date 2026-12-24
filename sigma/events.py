@@ -14,7 +14,6 @@ SIGMA_BY (launchd, agent:<task>, manual). `n` holds counts a command adds with n
 """
 from __future__ import annotations
 
-import contextlib
 import fcntl
 import json
 import os
@@ -38,7 +37,6 @@ MAX_WARN, WARN_CHARS, ERR_CHARS = 5, 200, 500
 SUBCOMMANDS = {"x": "x_cmd", "library": "lib_cmd", "source": "src_cmd", "entities": "ent_cmd", "score-eval": "eval_cmd"}
 
 _active: dict = {}  # the command being wrapped by run_command(): step, run, quiet, notes, tee
-_ROOT = Path(__file__).resolve().parent.parent
 
 
 def enabled() -> bool:
@@ -80,38 +78,12 @@ def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, b
         pass
 
 
-def last(step, run=None) -> dict | None:
-    """The newest event of `step` (for `run`, if given) in today's file, or None. Never raises."""
-    try:
-        for line in reversed((events_dir() / f"{clock.pacific_today().isoformat()}.jsonl").read_text().split("\n")):
-            if not line.strip():
-                continue  # the file ends in a newline: the last piece is empty
-            rec = json.loads(line)
-            if rec.get("step") == step and (run is None or rec.get("run") == run):
-                return rec
-    except Exception:
-        pass
-    return None
-
-
 def note(**counts) -> None:
     """Add counts to the event the wrapped command will write when it ends. A no-op outside a wrapped command."""
     try:
         _active.get("notes", {}).update(counts)
     except Exception:
         pass
-
-
-@contextlib.contextmanager
-def timed(step, run=None, **kw):
-    """Emit one event for the block: `ok` with its duration, or `fail` with the error (which is re-raised)."""
-    t0 = time.monotonic()
-    try:
-        yield
-    except BaseException as exc:
-        emit(step, run, "fail", time.monotonic() - t0, err=f"{type(exc).__name__}: {exc}"[-ERR_CHARS:], **kw)
-        raise
-    emit(step, run, "ok", time.monotonic() - t0, **kw)
 
 
 class _Tee:

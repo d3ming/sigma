@@ -39,7 +39,6 @@ from . import clock, tickers
 ROOT = Path(__file__).resolve().parent.parent
 STANCE_DIR = "stance"
 BATCH = 40              # items per reader file
-STANCE_RANGE = (-2, 2)
 MAX_REASON_WORDS = 15
 SECTIONS = ("signals",)
 # Reserved target names: "@" is in no ticker, so they never collide with one. A claim or sentence about the market
