@@ -40,7 +40,7 @@ if [ "$(uname -s)" = Darwin ] && [ "$(uname -m)" = arm64 ]; then
   EXTRAS=dev,mac
 fi
 uv pip install --python .venv/bin/python -e ".[${EXTRAS}]"
-sh scripts/setup.sh --hooks-only
+git config --local core.hooksPath .githooks
 .venv/bin/python - "$SIGMA" <<'PY'
 import json
 import os

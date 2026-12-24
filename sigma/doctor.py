@@ -113,14 +113,14 @@ def check_x():
 
 
 def check_hooks():
-    """A clone without scripts/setup.sh run pushes untested code; the hook is what makes `git push` run the suite."""
+    """A clone without core.hooksPath set pushes untested code; the hook is what makes `git push` run the suite."""
     if not (ROOT / ".git").exists():
         return "ok", "not a git clone"
     try:
         out = subprocess.run(["git", "config", "--local", "--get", "core.hooksPath"], cwd=ROOT, capture_output=True, text=True).stdout.strip()
     except OSError:
         return "ok", "git not found"
-    return ("ok", "pre-push hook on") if out == ".githooks" else ("warn", "tests do not run on push: run scripts/setup.sh once")
+    return ("ok", "pre-push hook on") if out == ".githooks" else ("warn", "tests do not run on push: run `git config core.hooksPath .githooks` once")
 
 
 CHECKS = [("python", check_python), ("whisper", check_whisper), ("ffmpeg", check_ffmpeg), ("yt-dlp", check_ytdlp),

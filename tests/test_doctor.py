@@ -17,7 +17,7 @@ def test_doctor_exits_nonzero_only_when_a_check_fails(monkeypatch):
 
 
 def test_doctor_warns_until_the_pre_push_hook_is_set_up(monkeypatch, tmp_path):
-    """AGENTS.md (run scripts/setup.sh once per clone): `sigma doctor` is where an agent on a fresh clone finds out it has not."""
+    """AGENTS.md (set core.hooksPath once per clone): `sigma doctor` is where an agent on a fresh clone finds out it has not."""
     import subprocess
 
     from sigma import doctor
