@@ -20,6 +20,9 @@ episode, publisher audio and transcript preference. Counterparts are collapsed b
 ambiguous matches remain in source health for verification. A failed supplemental lookup keeps RSS results and reports
 incomplete YouTube coverage. Video identity does not establish timestamp alignment between media versions.
 
+Copies that are transcribed anyway are recognised by comparing what was said and recorded in `same-episodes.json` in the
+private data root, which search, reuse and the site all read (`sigma same-episodes --help`).
+
 ## Episode editing
 
 Investment scores and their claims remain owned by ranking. A run may separately contain `editor.json`, written with

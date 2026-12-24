@@ -17,7 +17,7 @@ from tests.helpers import LONG, ep, make_run
 def test_the_default_triage_cap_is_wide_and_every_gap_has_a_reason(monkeypatch, tmp_path):
     assert DEFAULT_TOP == 30
     got, real = {}, cli.transcribe_run
-    monkeypatch.setattr(cli, "transcribe_run", lambda a: got.update(transcribe=a))
+    monkeypatch.setattr(cli, "transcribe_run", lambda a: got.update(transcribe=a) or tmp_path / "x")
     main(["transcribe", "x"])
     assert (got["transcribe"].top, got["transcribe"].minutes) == (DEFAULT_TOP, 3600)
     monkeypatch.setattr(cli, "transcribe_run", real)

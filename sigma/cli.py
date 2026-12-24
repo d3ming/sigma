@@ -108,6 +108,9 @@ def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None, nam
 
 def transcribe_cmd(args) -> None:
     run_dir = transcribe_run(args)
+    from . import same
+
+    same.record_run(run_dir)
     if os.environ.get("SIGMA_NO_LIBRARY"):
         return
     from . import library
@@ -386,6 +389,12 @@ def score_audit_cmd(args) -> None:
 
     report = scoreaudit.audit(data_root())
     print(json.dumps(report, indent=1, ensure_ascii=False) if args.json else scoreaudit.render(report))
+
+
+def same_episodes_cmd(args) -> None:
+    from . import same
+
+    same.main(args, data_root())
 
 
 def transcript_cmd(args) -> None:
@@ -741,6 +750,12 @@ def _main(argv=None):
     es.add_argument("--site", help="include a Sigma website's published episode catalog")
     es.add_argument("--limit", type=int, default=5, help="maximum episodes (default 5)")
     es.add_argument("--json", action="store_true")
+    sm_ = sub.add_parser("same-episodes", help="record which saved episodes are one recording, by comparing their transcripts (no network)",
+                         description="Compares every saved transcript and writes the matches to same-episodes.json in the data root. Everything "
+                                     "that looks up an episode reads that file. Transcribing a run does the same for its own episodes.")
+    sm_.add_argument("--dry-run", action="store_true", help="list the merges and the near misses, write nothing")
+    sm_.add_argument("--not-same", nargs=2, metavar=("ID", "ID"), help="record that two episodes differ; undoes a merge and stays that way")
+    sm_.add_argument("--json", action="store_true")
     tx = sub.add_parser("transcript", help="find the fullest complete transcript of an episode",
                         description="Searches SIGMA_DATA_ROOT/runs (default: this checkout's data/runs). Reports the selected root and why copies were skipped. Exits 1 if no complete transcript was found.")
     tx.add_argument("episode_id")
@@ -818,7 +833,7 @@ def _main(argv=None):
         os.environ["SIGMA_WHISPER_LANGUAGE"] = args.language
     if getattr(args, "backend", None):
         os.environ["SIGMA_WHISPER_BACKEND"] = args.backend  # the queued transcribe child inherits it
-    own ={"status": status_cmd, "score-audit": score_audit_cmd, "transcript": transcript_cmd, "translate-audio": translate_audio_cmd, "edit": edit_cmd,"find": find_cmd, "custom-run": custom_run_cmd, "doctor": doctor_cmd,
+    own ={"status": status_cmd, "score-audit": score_audit_cmd, "same-episodes": same_episodes_cmd, "transcript": transcript_cmd, "translate-audio": translate_audio_cmd, "edit": edit_cmd,"find": find_cmd, "custom-run": custom_run_cmd, "doctor": doctor_cmd,
            "entities": entities_cmd,
            "source": source_cmd,
            "x": x_cmd,
