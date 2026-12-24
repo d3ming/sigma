@@ -29,12 +29,14 @@ def normalize(phrase: str) -> str:
     return " ".join(TOKEN.findall(phrase.lower()))
 
 
+def salted(salt: str) -> hashlib._Hash:
+    return hashlib.sha256(f"{salt}:".encode())
+
+
 def digest(salt: str, phrase: str) -> str:
-    return digest_normalized(salt, normalize(phrase))
-
-
-def digest_normalized(salt: str, phrase: str) -> str:
-    return hashlib.sha256(f"{salt}:{phrase}".encode()).hexdigest()
+    hasher = salted(salt)
+    hasher.update(normalize(phrase).encode())
+    return hasher.hexdigest()
 
 
 def load(root: Path = ROOT) -> tuple[str, set[str]]:
@@ -63,18 +65,23 @@ def hits_in_line(line: str, salt: str, hashes: set[str]) -> bool:
 
 
 def hit_lines(text: str, salt: str, hashes: set[str]) -> set[int]:
-    tokens = [(token, no) for no, line in enumerate(text.splitlines(), 1) for token in TOKEN.findall(line.lower())]
-    found = set()
-    decisions = {}
-    for i in range(len(tokens)):
-        for n in range(1, MAX_WORDS + 1):
-            if i + n <= len(tokens):
-                phrase = " ".join(token for token, _ in tokens[i:i + n])
-                if phrase not in decisions:
-                    decisions[phrase] = digest_normalized(salt, phrase) in hashes
-                if decisions[phrase]:
-                    found.add(tokens[i][1])
-    return found
+    lines = [TOKEN.findall(line.lower()) for line in text.splitlines()]
+    tokens = [token for line in lines for token in line]
+    phrases = set(tokens)
+    for n in range(2, MAX_WORDS + 1):
+        phrases.update(map(" ".join, zip(*(tokens[k:] for k in range(n)))))
+    wanted, prefix = {bytes.fromhex(value) for value in hashes}, salted(salt)
+    private = set()
+    for phrase in phrases:
+        hasher = prefix.copy()
+        hasher.update(phrase.encode())
+        if hasher.digest() in wanted:
+            private.add(phrase)
+    if not private:
+        return set()
+    numbers = [no for no, line in enumerate(lines, 1) for _ in line]
+    return {numbers[i] for n in range(1, MAX_WORDS + 1) for i in range(len(tokens) - n + 1)
+            if " ".join(tokens[i:i + n]) in private}
 
 
 def contact_kinds(line: str) -> list[str]:
