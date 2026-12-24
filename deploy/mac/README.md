@@ -62,7 +62,7 @@ Publish with `make publish` from any checkout at `develop`'s head once its CI pa
 the steps. A build that lacks an episode the live site or the last deployment serves, or a scored episode, stops it; one
 left out on purpose is named with a reason in the data root's `withheld.json` (`python -m sigma.coverage --help`). Keep
 automatic Git deployments disabled: a cloud build cannot read the private data root. For a local site build without a
-Vercel account, use `deploy/mac/site-deploy.sh --site-only`.
+Vercel account, use `sigma site --out <folder>`.
 
 The launchd label is `com.sigma.weekly`. The scheduled script uses the repository path passed to
 `deploy/mac/install.sh` through `SIGMA_REPO` or its own location.

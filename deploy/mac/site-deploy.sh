@@ -71,54 +71,24 @@ USED=$(grep -c "^$TODAY " "$LOG" 2>/dev/null || true); USED=${USED:-0}
 MODE=${1:-}
 if [[ $MODE == --help || $MODE == -h ]]; then
   cat <<'HELP'
-usage: site-deploy.sh [--site-only|--preflight [SOURCE_SHA]|--dry-run|--deploy-staged HASH]
+usage: site-deploy.sh --preflight [SOURCE_SHA] | --deploy-staged HASH
 
-Builds a production Vercel output, hashes the generated publication content,
-and freezes it under $SIGMA_DEPLOY_STATE_DIR/publication/HASH. --preflight
-builds and checks quota without upload; --dry-run builds without quota refusal.
---site-only runs the static site builder without Vercel or an account.
+--preflight builds a production Vercel output from frozen, checked inputs, hashes
+the generated publication content, saves it under
+$SIGMA_DEPLOY_STATE_DIR/publication/HASH and checks quota without upload.
 --deploy-staged uploads the frozen build with that full content hash, without
 rebuilding it; make publish runs it after its own checks.
 HELP
   exit 0
 fi
-[[ $MODE == --site-only || $MODE == --dry-run || $MODE == --preflight || $MODE == --deploy-staged ]] || { echo "usage: site-deploy.sh [--site-only|--preflight [SOURCE_SHA]|--dry-run|--deploy-staged HASH]" >&2; exit 2; }
-[[ $# -le 1 || ( $MODE == --preflight && $# -eq 2 ) || ( $MODE == --deploy-staged && $# -eq 2 ) ]] || { echo "usage: site-deploy.sh [--site-only|--preflight [SOURCE_SHA]|--dry-run|--deploy-staged HASH]" >&2; exit 2; }
-SOURCE_SHA=HEAD
-if [[ $MODE == --preflight && $# -eq 2 ]]; then
-  SOURCE_SHA=$(git rev-parse "$2^{commit}") || { echo "[site] refused: preflight source commit does not exist" >&2; exit 1; }
+[[ ( $MODE == --preflight && $# -le 2 ) || ( $MODE == --deploy-staged && $# -eq 2 ) ]] || { echo "usage: site-deploy.sh --preflight [SOURCE_SHA] | --deploy-staged HASH" >&2; exit 2; }
+if [[ $MODE == --preflight ]]; then
+  SOURCE_SHA=$(git rev-parse "${2:-HEAD}^{commit}") || { echo "[site] refused: preflight source commit does not exist" >&2; exit 1; }
+  echo "[site] source commit: $SOURCE_SHA"
 fi
-if [[ $MODE == --preflight ]]; then echo "[site] source commit: $(git -C "$SIGMA" rev-parse "$SOURCE_SHA")"; fi
 BASE_URL=${SIGMA_BASE_URL:-}
-if [[ ( $MODE == --site-only || $MODE == --deploy-staged ) && -z $BASE_URL ]]; then
+if [[ $MODE == --deploy-staged && -z $BASE_URL ]]; then
   BASE_URL=$(SIGMA_DATA_ROOT="$DATA_ROOT" PYTHONPATH="$SIGMA" "$PYTHON" -m sigma.site_config) || { echo "[site] could not resolve the configured base URL" >&2; exit 1; }
-fi
-if [[ $MODE == --site-only ]]; then
-  PYTHONPATH="$SIGMA" "$PYTHON" -m sigma.show_art "$DATA_ROOT/published" --cache "$SHOW_ART_CACHE"
-  PYTHONPATH="$SIGMA" SIGMA_BASE_URL="$BASE_URL" "$PYTHON" - "$SIGMA" <<'PY'
-import hashlib
-import os
-import pathlib
-import subprocess
-import sys
-import tempfile
-
-repo = pathlib.Path(sys.argv[1])
-with tempfile.TemporaryDirectory(prefix="sigma-site-only-") as temp:
-    output = pathlib.Path(temp) / "site"
-    subprocess.run([sys.executable, "-m", "sigma.site", "--out", str(output)], cwd=repo, env=os.environ.copy(), check=True)
-    digest = hashlib.sha256()
-    files = sorted(path for path in output.rglob("*") if path.is_file())
-    for path in files:
-        name = path.relative_to(output).as_posix().encode()
-        payload = path.read_bytes()
-        digest.update(len(name).to_bytes(8, "big"))
-        digest.update(name)
-        digest.update(len(payload).to_bytes(8, "big"))
-        digest.update(payload)
-    print(f"[site] local content: {digest.hexdigest()[:12]} ({len(files)} files); no Vercel account or upload used")
-PY
-  exit $?
 fi
 [[ -n $STATE ]] || { echo "[site] refused: SIGMA_DEPLOY_STATE_DIR must name the directory holding the Vercel link (make publish sets it)" >&2; exit 2; }
 mkdir -p "$STATE"
@@ -139,20 +109,17 @@ else
   git -C "$SIGMA" archive "$SOURCE_SHA" | { tar -x -C "$SOURCE" && cat >/dev/null; }
   mkdir -p "$SOURCE/.vercel"
   [[ ! -f "$STATE/project.json" ]] || cp "$STATE/project.json" "$SOURCE/.vercel/project.json"
-  BUILD_DATA_ROOT="$DATA_ROOT"
-  if [[ $MODE == --preflight ]]; then
-    SNAPSHOT_PARENT="${SIGMA_PUBLICATION_DATA_SNAPSHOT_ROOT:-${TMPDIR:-/tmp}}"
-    mkdir -p "$SNAPSHOT_PARENT"
-    BUILD_DATA_ROOT=$(mktemp -d "$SNAPSHOT_PARENT/sigma-publication-data.XXXXXX")
-    (cd "$SOURCE" && SIGMA_DATA_ROOT="$DATA_ROOT" PYTHONPATH=. "$PYTHON" - "$DATA_ROOT" "$BUILD_DATA_ROOT" <<'PY'
+  SNAPSHOT_PARENT="${SIGMA_PUBLICATION_DATA_SNAPSHOT_ROOT:-${TMPDIR:-/tmp}}"
+  mkdir -p "$SNAPSHOT_PARENT"
+  BUILD_DATA_ROOT=$(mktemp -d "$SNAPSHOT_PARENT/sigma-publication-data.XXXXXX")
+  (cd "$SOURCE" && SIGMA_DATA_ROOT="$DATA_ROOT" PYTHONPATH=. "$PYTHON" - "$DATA_ROOT" "$BUILD_DATA_ROOT" <<'PY'
 import sys
 from sigma.published import freeze_publication_inputs
 
 freeze_publication_inputs(sys.argv[1], sys.argv[2])
 print("[site] source-grounded publication inputs accepted")
 PY
-    )
-  fi
+  )
   if [[ -z $BASE_URL ]]; then
     BASE_URL=$(cd "$SOURCE" && SIGMA_DATA_ROOT="$BUILD_DATA_ROOT" SIGMA_SITE_CONFIG="$BUILD_DATA_ROOT/site.json" PYTHONPATH=. "$PYTHON" -m sigma.site_config) \
       || { echo "[site] could not resolve the configured base URL from staged source" >&2; exit 1; }
@@ -202,10 +169,10 @@ PYMETA
     fi
   fi
 fi
-if [[ $MODE == --preflight || $MODE == --dry-run ]]; then
+if [[ $MODE == --preflight ]]; then
   if [[ -f $STAMP && "$(cat "$STAMP")" == "$HASH" ]]; then
     echo "[site] unchanged; no deployment needed"
-  elif [[ $MODE == --preflight ]] && (( USED >= MAX )); then
+  elif (( USED >= MAX )); then
     echo "[site] refused: already made today's $MAX deployments ($TODAY); next publication can deploy it" >&2
     exit 1
   else
