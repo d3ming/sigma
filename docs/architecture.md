@@ -10,8 +10,6 @@ The static site reads checked publication records. Posts pass a separate opt-in 
 
 Deployment builds on the operator's machine, then uploads the prebuilt output. Content determines whether a deployment is needed; a Git commit is insufficient because the private data root can change independently. The same frozen content must pass checks and reach the upload.
 
-The initial review is `seed` into `develop`. Reviewing source and cutting over a production instance are separate decisions. Changing a domain or an account needs the owner's explicit authorization.
-
 Speaker labels that name someone are checked at the cited segment. "Speaker 1" labels, from the Mac transcriber's diarization or a publisher's voice tags, mark turns and name nobody, so attribution from them still needs editorial review.
 
 ## Podcast and YouTube discovery

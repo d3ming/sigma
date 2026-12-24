@@ -7,7 +7,7 @@ sets it, so tests never write the real log).
 A line (keys with no value are left out; `v` is VERSION):
     {"v":1,"ts":"2026-10-27T02:39:08Z","run":"2026-10-26","step":"check","status":"warn","dur_s":2.1,"n":{"warnings":4},"warn":["..."]}
 `ts` is UTC; the file is named for the Pacific date. `step` is the command ("rank_merge"), a subcommand adds its name
-("x_prune", "library_ingest"), or a script's own event ("launchd_daily", "maintainer"). `run` is the run folder, or the date for
+("x_prune", "library_ingest"), or the name a script passes to `sigma event`. `run` is the run folder, or the date for
 `x` commands. `status` is warn when the command printed problem lines, fail on a non-zero exit or an exception. `by` is
 SIGMA_BY (launchd, agent:<task>, manual). `n` holds counts a command adds with note(). `warn` holds up to MAX_WARN problem lines
 (`n.warnings` is the true count), `err` the exit message or the exception's last ERR_CHARS characters.

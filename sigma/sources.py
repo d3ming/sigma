@@ -169,7 +169,7 @@ def add_cmd(args) -> None:
     if found.get("apple_hint"):
         print(f"[source] Apple has a podcast with this name: {found['apple_hint']}. If it is the same show and still active, "
               "add its feed by hand (rss and itunes_id); it was not attached")
-    print(f"[source] the next daily fetches it. After {PROMOTE_MIN_EPISODES} scored episodes `sigma source review` suggests a tier.")
+    print(f"[source] the next scan fetches it. After {PROMOTE_MIN_EPISODES} scored episodes `sigma source review` suggests a tier.")
 
 
 def stats_by_source(sources: list[Source], published: Path) -> dict:

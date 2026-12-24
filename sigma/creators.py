@@ -3,9 +3,7 @@
 `data/creators.json` lists each creator with the `sources` (ids in data/sources.yaml) and X `x` handles (in
 data/x-accounts.json) that are theirs. It is its own file, not a key of data/entities.json: contributors propose it in pull
 requests like the two lists it points into, and its references are checked against those lists, not against topics and
-companies. A newsletter, a paid site or any other outlet that stays private is kept in data/creators-private.json, which
-only sigma.calls reads. Nothing here may import sigma.calls: the site builds from this file and must not be able to reach a
-creator's track record.
+companies. The site builds from this file, so an outlet that stays private does not belong in it.
 
 Standard library only at import, because the site host builds with nothing else.
 """

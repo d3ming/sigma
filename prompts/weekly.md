@@ -8,6 +8,6 @@ Follow `sigma status <run> --weekly` and its next action. Score batches using th
 
 Optional stance labels use `sigma stance-prep <run>` and `sigma stance-merge <run>` with `prompts/stance.md`. Existing labels are retained. Record selection reasons and exclusions in the private decision log.
 
-Save output only in the configured data root. `deploy/mac/data-commit.sh` can save it when the data root belongs to a private Git repository. Never stage publication output or transcripts in Sigma. Build and inspect the complete site before any separately authorized production upload.
+Save output only in the configured data root. `deploy/mac/data-commit.sh` can save it when the data root belongs to a private Git repository. Never stage publication output or transcripts in Sigma. Build and inspect the complete site before any production upload; `AGENTS.md` says which uploads need the owner's approval.
 
 Finish with the digest and theme titles, actual output location, source dates and any blocker. State whether it was only built or actually deployed.

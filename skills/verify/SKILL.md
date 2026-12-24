@@ -29,7 +29,7 @@ Launch requires an empty scratch directory. It seeds one current, scored, picked
 chronological sections; runs the normal checked `sigma export` and `sigma site` build; then starts a
 loopback static server on an unused port. Printed instance JSON means the seeded episode and homepage are usable.
 Helper subprocesses replace inherited `SIGMA_` overrides with scratch-only settings. All data, SQLite, output and logs stay under `VERIFY_WORK`. No operator configuration, scanner, media fetch or Vercel
-command is used. The static server mirrors clean HTML paths but does not run the serverless search API.
+command is used. The static server mirrors clean HTML paths.
 
 The usual `make preview` owns a shared `.preview/dist`; a different port does not isolate that output. Do not use
 it for concurrent verification. Each driver launch has independent data, output, port and fresh browser contexts.
@@ -97,5 +97,4 @@ instance becomes unidentifiable, report its recorded PID/URL and the ownership f
 ## Helpers
 
 The executable [control.py](scripts/control.py) owns launch, doctor, drive and cleanup. Every invocation is shown above;
-`--help` lists its arguments. Use `/maintain-verification-skill` when app routes, controls or behavior change so this map
-and its driver stay aligned. This skill does not install a recurring maintenance schedule.
+`--help` lists its arguments. Update this map and its driver when app routes, controls or behavior change.

@@ -27,7 +27,7 @@ def check_whisper():
     if whisper.available():
         be = whisper.backend()
         return "ok", f"backend {be} ({whisper.model_name(be)}) importable from {sys.executable}"
-    return "warn", ("no whisper backend importable here; `daily` looks for another interpreter (SIGMA_PYTHON, .venv) "
+    return "warn", ("no whisper backend importable here; `sigma scan` looks for another interpreter (SIGMA_PYTHON, .venv) "
                     "and fails if none has one. Install: pip install -e '.[whisper]' (Mac: '.[whisper,mac]')")
 
 
