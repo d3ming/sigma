@@ -603,10 +603,10 @@ def _main(argv=None):
     t.add_argument("--minutes", type=float, default=DEFAULT_AUDIO_MINUTES,
                    help="source-audio minutes to transcribe (default: 3600; not wall-clock time)")
     t.add_argument("--language", help="source language code for all new audio in this run, for example zh (default en)")
-    tr = sub.add_parser("translate-audio", help="translate a local audio file into timestamped English JSON")
-    tr.add_argument("audio")
-    tr.add_argument("--language", required=True, help="source language code, for example zh")
-    tr.add_argument("--out", required=True, help="new translation file; does not replace a source transcript")
+    ta = sub.add_parser("translate-audio", help="translate a local audio file into timestamped English JSON")
+    ta.add_argument("audio")
+    ta.add_argument("--language", required=True, help="source language code, for example zh")
+    ta.add_argument("--out", required=True, help="new translation file; does not replace a source transcript")
     t.add_argument("--per-episode", type=float)
     t.add_argument("--retry-errors", action="store_true", help="also retry episodes whose audio was decoded but gave no usable transcript; a failed download is always retried")
     t.add_argument("--include-reruns", action="store_true")
@@ -807,7 +807,7 @@ def _main(argv=None):
     vf.add_argument("--run", help="the run just published: home and /runs/<run>/ must load, and where that address redirects must exist")
     vf.add_argument("--signals", metavar="DATE", help="the Signals index of DATE must be served at /signals/DATE.json, valid, and listed in /signals/index.json")
     vf.add_argument("--expect", action="append", default=[], help="text the page (with --run, the page that shows the run) must contain; repeatable")
-    for sp in (t, sc, tr):
+    for sp in (t, sc, ta):
         sp.add_argument("--backend", choices=BACKEND_CHOICES, help="whisper backend (env SIGMA_WHISPER_BACKEND; default auto)")
     args = ap.parse_args(argv)
     if wt := other_worktree(Path.cwd()):
