@@ -23,6 +23,24 @@ FAILLOG="$STATE/deploy-failed.log"
 BUILD_OUT="$STATE/build.out"
 BUILD_ERR="$STATE/build.err"
 
+tree_hash() {
+  "$PYTHON" - "$1" <<'PY'
+import hashlib
+import pathlib
+import sys
+root = pathlib.Path(sys.argv[1])
+digest = hashlib.sha256()
+for path in sorted(p for p in root.rglob("*") if p.is_file()):
+    name = path.relative_to(root).as_posix().encode()
+    payload = path.read_bytes()
+    digest.update(len(name).to_bytes(8, "big"))
+    digest.update(name)
+    digest.update(len(payload).to_bytes(8, "big"))
+    digest.update(payload)
+print(digest.hexdigest())
+PY
+}
+
 audit_publication() {
   "$PYTHON" - "$1" <<'PY'
 import pathlib
@@ -113,22 +131,7 @@ if [[ $MODE == --deploy-staged ]]; then
     [[ -f "$STAGED/.vercel/project.json" ]] && cmp -s "$STATE/project.json" "$STAGED/.vercel/project.json" \
       || { echo "[site] refused: staged publication belongs to a different Vercel project" >&2; exit 1; }
   fi
-  VERIFY_HASH=$("$PYTHON" - "$STAGED/.vercel/output" <<'PY'
-import hashlib
-import pathlib
-import sys
-root = pathlib.Path(sys.argv[1])
-digest = hashlib.sha256()
-for path in sorted(p for p in root.rglob("*") if p.is_file()):
-    name = path.relative_to(root).as_posix().encode()
-    payload = path.read_bytes()
-    digest.update(len(name).to_bytes(8, "big"))
-    digest.update(name)
-    digest.update(len(payload).to_bytes(8, "big"))
-    digest.update(payload)
-print(digest.hexdigest())
-PY
-)
+  VERIFY_HASH=$(tree_hash "$STAGED/.vercel/output")
   [[ $VERIFY_HASH == "$HASH" ]] || { echo "[site] refused: staged publication does not match its hash" >&2; exit 1; }
   audit_publication "$STAGED/.vercel/output" || { echo "[site] refused: staged publication contains a private path" >&2; exit 1; }
 else
@@ -175,41 +178,11 @@ for name in ("builds.json", "diagnostics/cli_traces.json"):
     (root / name).unlink(missing_ok=True)
 PYMETA
   audit_publication "$OUTPUT" || { echo "[site] refused: generated publication contains a private path" >&2; exit 1; }
-  HASH=$("$PYTHON" - "$OUTPUT" <<'PY'
-import hashlib
-import pathlib
-import sys
-root = pathlib.Path(sys.argv[1])
-digest = hashlib.sha256()
-for path in sorted(p for p in root.rglob("*") if p.is_file()):
-    name = path.relative_to(root).as_posix().encode()
-    payload = path.read_bytes()
-    digest.update(len(name).to_bytes(8, "big"))
-    digest.update(name)
-    digest.update(len(payload).to_bytes(8, "big"))
-    digest.update(payload)
-print(digest.hexdigest())
-PY
-  )
+  HASH=$(tree_hash "$OUTPUT")
   echo "[site] production build content: $HASH"
   STAGED="$STATE/publication/$HASH"
   if [[ -d "$STAGED/.vercel/output" ]]; then
-    STAGED_HASH=$("$PYTHON" - "$STAGED/.vercel/output" <<'PY'
-import hashlib
-import pathlib
-import sys
-root = pathlib.Path(sys.argv[1])
-digest = hashlib.sha256()
-for path in sorted(p for p in root.rglob("*") if p.is_file()):
-    name = path.relative_to(root).as_posix().encode()
-    payload = path.read_bytes()
-    digest.update(len(name).to_bytes(8, "big"))
-    digest.update(name)
-    digest.update(len(payload).to_bytes(8, "big"))
-    digest.update(payload)
-print(digest.hexdigest())
-PY
-    )
+    STAGED_HASH=$(tree_hash "$STAGED/.vercel/output")
     [[ $STAGED_HASH == "$HASH" ]] || { echo "[site] refused: saved publication content does not match its hash" >&2; exit 1; }
   else
     mkdir -p "$STATE/publication"
@@ -254,22 +227,7 @@ url=""
 rc=0
 attempt() {
   rc=0; url=""
-  VERIFY_HASH=$("$PYTHON" - "$STAGED/.vercel/output" <<'PY'
-import hashlib
-import pathlib
-import sys
-root = pathlib.Path(sys.argv[1])
-digest = hashlib.sha256()
-for path in sorted(p for p in root.rglob("*") if p.is_file()):
-    name = path.relative_to(root).as_posix().encode()
-    payload = path.read_bytes()
-    digest.update(len(name).to_bytes(8, "big"))
-    digest.update(name)
-    digest.update(len(payload).to_bytes(8, "big"))
-    digest.update(payload)
-print(digest.hexdigest())
-PY
-)
+  VERIFY_HASH=$(tree_hash "$STAGED/.vercel/output")
   if [[ $VERIFY_HASH != "$HASH" ]]; then
     rc=91
     echo "staged publication changed after its content hash" >"$ERR"
