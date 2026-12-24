@@ -25,6 +25,7 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from . import signals_index, events, stance, xdaily
+from .catalog import read_json
 
 CHECK_DAYS = 30          # a published post is checked for this many days
 CHECK_BATCH = 100        # the API's limit of ids per lookup call (the scanner's batch size)
@@ -34,13 +35,6 @@ ID = re.compile(r"^\d{5,25}$")
 
 def check_ids_path() -> Path:
     return xdaily.x_dir() / "check-ids.json"
-
-
-def _read(p: Path):
-    try:
-        return json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
 
 
 def _write(p: Path, text: str) -> None:
@@ -58,7 +52,7 @@ def published_ids(published: Path, through: str, days: int = CHECK_DAYS) -> list
     ids: set[str] = set()
     pub = Path(published) / "x"
     for f in sorted((pub / "editions").glob("*.json")) if (pub / "editions").is_dir() else []:
-        if first <= f.stem <= through and isinstance(ed := _read(f), dict):
+        if first <= f.stem <= through and isinstance(ed := read_json(f), dict):
             ids |= {str(p["id"]) for section in ("posts", "more") for p in ed.get(section) or []
                     if isinstance(p, dict) and p.get("id")}
             ids |= {str(c) for s in ed.get("signals") or [] if isinstance(s, dict) for c in s.get("cites") or []}
@@ -119,7 +113,7 @@ def _prune_editions(published: Path, gone: set[str]) -> dict:
     res = {"editions": 0, "sentences": 0, "posts": 0, "days_removed": 0, "keys": {}, "rekeys": {}}
     d = Path(published) / "x" / "editions"
     for f in sorted(d.glob("*.json")) if d.is_dir() else []:
-        ed = _read(f)
+        ed = read_json(f)
         if not isinstance(ed, dict):
             continue
         new, dropped = drop_from_edition(ed, gone)
@@ -196,7 +190,7 @@ def _prune_private(gone: set[str]) -> tuple[dict, set[str]]:
         if removed:
             affected_days.add(f.parent.name)
     for day in sorted(xd.glob("days/*")):
-        ed = _read(day / "edition.json")
+        ed = read_json(day / "edition.json")
         if isinstance(ed, dict):
             new, dropped = drop_from_edition(ed, gone)
             if dropped or any(len(new.get(section) or []) != len(ed.get(section) or []) for section in ("posts", "more")):
@@ -211,16 +205,16 @@ def _prune_private(gone: set[str]) -> tuple[dict, set[str]]:
             if "".join(kept) != text:
                 _write(prep, "".join(kept))
                 res["days_files"] += 1
-        if isinstance(links := _read(day / "links.json"), list):
+        if isinstance(links := read_json(day / "links.json"), list):
             for c in links:
                 c["found_via"] = [v for v in c.get("found_via") or [] if str(v.get("post_id")) not in gone]
             kept = [c for c in links if c.get("found_via") or "found_via" not in c]
-            if kept != _read(day / "links.json"):
+            if kept != read_json(day / "links.json"):
                 _write(day / "links.json", json.dumps(kept, indent=2, ensure_ascii=False) + "\n")
                 res["days_files"] += 1
         for f in [*day.glob("stance/in-*.json"), *day.glob("stance/out-*.json"),
                   *day.glob("stance/merged/in-*.json"), *day.glob("stance/merged/out-*.json")]:
-            rows = _read(f)
+            rows = read_json(f)
             if not isinstance(rows, list):
                 continue
             kept = [r for r in rows if not (isinstance(r, dict) and (str(r.get("id")) in gone or r.get("key") in {"p-" + g for g in gone}
@@ -236,7 +230,7 @@ def _edition_sync_days(published: Path, gone: set[str]) -> set[str]:
     days = set()
     root = Path(published) / "x" / "editions"
     for f in sorted(root.glob("*.json")) if root.is_dir() else []:
-        ed = _read(f)
+        ed = read_json(f)
         if not isinstance(ed, dict):
             continue
         new, dropped = drop_from_edition(ed, gone)
@@ -247,7 +241,7 @@ def _edition_sync_days(published: Path, gone: set[str]) -> set[str]:
         if any(str(row.get("id")) in gone for row in xdaily.read_jsonl(f)):
             days.add(f.parent.name)
     for day in sorted(xd.glob("days/*")):
-        ed = _read(day / "edition.json")
+        ed = read_json(day / "edition.json")
         if isinstance(ed, dict):
             new, dropped = drop_from_edition(ed, gone)
             if dropped or any(len(new.get(section) or []) != len(ed.get(section) or []) for section in ("posts", "more")):
@@ -269,7 +263,7 @@ def _preflight_public_editions(published: Path, gone: set[str], days: set[str]) 
                 if not xdaily.edition_path(published, day).is_file():
                     continue
                 source_path = original / "days" / day / "edition.json"
-                source = _read(source_path)
+                source = read_json(source_path)
                 if not isinstance(source, dict):
                     raise SystemExit(f"[x] cannot refresh published X edition {day}: private edition is missing or unreadable")
                 source, dropped = drop_from_edition(source, gone)
@@ -311,7 +305,7 @@ def _sync_public_editions(published: Path, days: set[str], empty_signal_days: se
             continue
         if not source_path.exists():
             raise SystemExit(f"[x] cannot refresh published X edition {day}: private edition is missing")
-        source = _read(source_path)
+        source = read_json(source_path)
         if not isinstance(source, dict):
             raise SystemExit(f"[x] cannot refresh published X edition {day}: private edition is unreadable")
         try:
@@ -321,13 +315,13 @@ def _sync_public_editions(published: Path, days: set[str], empty_signal_days: se
             expected = xdaily.public_edition(day, source)
         except (OSError, ValueError, KeyError, TypeError):
             raise SystemExit(f"[x] cannot refresh published X edition {day}: private scan is unreadable") from None
-        if _read(public_path) != expected:
+        if read_json(public_path) != expected:
             _write(public_path, json.dumps(expected, indent=1, ensure_ascii=False) + "\n")
 
 
 def gone_ids(d: str, force: bool = False) -> set[str]:
     """The ids scan d's manifest reports as no longer on X, after the sanity checks."""
-    man = _read(xdaily.scan_dir(d) / "manifest.json")
+    man = read_json(xdaily.scan_dir(d) / "manifest.json")
     if not isinstance(man, dict):
         return set()
     gone = {str(i) for i in man.get("ids_gone") or []}
@@ -362,7 +356,7 @@ def prune_cmd(args) -> None:
     res = prune(args.date, Path(args.published), args.force)
     p = write_check_ids(Path(args.published), args.date)
     events.note(gone=res["gone"], posts=res.get("posts", 0), stance_rows=res.get("stance_rows", 0), check_ids=res["check_ids"])
-    man = _read(xdaily.scan_dir(args.date) / "manifest.json") or {}
+    man = read_json(xdaily.scan_dir(args.date) / "manifest.json") or {}
     print(f"[x] prune {args.date}: scan checked {man.get('ids_checked', 'no')} ids, {res['gone']} gone"
           + (f"; removed {res['posts']} posts and {res['sentences']} sentences from {res['editions']} editions"
              f" ({res['days_removed']} days deleted), {res['stance_rows']} stance rows, {res['scan_posts']} scanned posts,"

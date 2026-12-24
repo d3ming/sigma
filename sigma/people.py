@@ -12,6 +12,7 @@ from .feedcache import image_url
 from .paths import data_root
 from .ingest import Episode, yt_json, canonical_id, in_window, parse_date
 from .config import check
+from .creators import norm_show
 from .speakers import check_profile
 from .transcribe import title_match
 
@@ -274,10 +275,6 @@ def dedupe(channel_eps: list[Episode], person_eps: list[Episode], threshold: flo
     return kept
 
 
-def _norm_show(s: str | None) -> str:
-    return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
-
-
 def _norm_feed(u: str | None) -> str:
     return re.sub(r"^https?://(www\.)?", "", (u or "").strip().lower()).rstrip("/")
 
@@ -286,19 +283,19 @@ def source_for(name: str | None, sources) -> object | None:
     """The sources.yaml show a publisher's show name refers to. Apple and feeds often add a host or network to the name
     ("Invest Like the Best with Patrick O'Shaughnessy", "CNBC Squawk on the Street"), so a whole-word containment
     either way also matches, for names long enough (8+ characters) not to collide."""
-    n = _norm_show(name)
+    n = norm_show(name)
     if not n:
         return None
     for s in sources:
-        if n in {_norm_show(x) for x in [s.name, *s.aliases]}:
+        if n in {norm_show(x) for x in [s.name, *s.aliases]}:
             return s
     for s in sources:
-        k = _norm_show(s.name)
+        k = norm_show(s.name)
         short, long_ = sorted((k, n), key=len)
         if len(short) >= 8 and f" {short} " in f" {long_} ":
             return s
     for s in sources:  # spacing differs: "BG2Pod with Brad Gerstner" is the show listed as "BG2 Pod"
-        k, head = _norm_show(s.name).replace(" ", ""), ""
+        k, head = norm_show(s.name).replace(" ", ""), ""
         for word in n.split(" "):
             head += word
             if len(head) >= len(k):

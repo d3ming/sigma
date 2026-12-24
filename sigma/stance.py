@@ -35,6 +35,7 @@ import shutil
 from pathlib import Path
 
 from . import clock, tickers
+from .catalog import read_jsonl
 
 ROOT = Path(__file__).resolve().parent.parent
 STANCE_DIR = "stance"
@@ -95,22 +96,6 @@ def candidates(symbols, us: dict) -> list[str]:
         if isinstance(s, str) and (v := tickers.valid(s, us)) and v not in out:
             out.append(v)
     return out
-
-
-def read_jsonl(p: Path) -> list[dict]:
-    rows = []
-    try:
-        for line in p.read_text(encoding="utf-8").split("\n"):
-            if line.strip():
-                try:
-                    r = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(r, dict):
-                    rows.append(r)
-    except OSError:
-        pass
-    return rows
 
 
 def claim_items(rows: list[dict], us: dict) -> list[dict]:

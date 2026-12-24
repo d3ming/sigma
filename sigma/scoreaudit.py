@@ -2,10 +2,10 @@
 Report only: it changes no score, ranking or file."""
 from __future__ import annotations
 
-import json
 from collections import defaultdict
 from pathlib import Path
 
+from .catalog import read_json
 from .transcripts import (LOW_COVERAGE, check, choose, copy_of, fuller, media_seconds, minutes, partial, record, same_media,
                           unverified_length)
 
@@ -13,19 +13,12 @@ SCORE_FILES = ("ranked.json", "scores.json", "scores-influencer.json")
 LOW = "unverified length"
 
 
-def _read(path: Path):
-    try:
-        return json.loads(path.read_text())
-    except (OSError, ValueError):
-        return None
-
-
 def audit(root: Path) -> dict:
     runs, pub = root / "runs", root / "published"
     published = {p.name for p in pub.iterdir()} if pub.is_dir() else set()
     rows, here, copies = {}, {}, defaultdict(list)
     for mp in sorted(runs.glob("*/manifest.json")):
-        for r in (_read(mp) or {}).get("episodes", []):
+        for r in (read_json(mp) or {}).get("episodes", []):
             rows[(mp.parent.name, r["episode_id"])] = r
             if c := copy_of(mp.parent, r):
                 here[(mp.parent.name, r["episode_id"])] = c
@@ -33,7 +26,7 @@ def audit(root: Path) -> dict:
     total, legacy, flagged = 0, 0, []
     for run_dir in sorted(p for p in runs.iterdir() if p.is_dir()) if runs.is_dir() else []:
         for name in SCORE_FILES:
-            for e in (_read(run_dir / name) or {}).get("episodes", []):
+            for e in (read_json(run_dir / name) or {}).get("episodes", []):
                 if e.get("score") is None:
                     continue
                 total += 1
