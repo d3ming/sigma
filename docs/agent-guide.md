@@ -4,7 +4,7 @@ Start at the site's `/llms.txt` for the page and data indexes. Pages have Markdo
 
 Use `sigma search --site <site-origin> --person "Guest Name" --since YYYY-MM-DD --json` to find
 recorded episodes. Use `--text` for transcript phrases, overview text or references, and
-`--episode` for an exact episode ID or source URL. Search returns one result per episode with the
+`--episode` for an episode ID or any YouTube, Apple, Spotify or publisher page link to it. Search returns one result per episode with the
 published Markdown summary and any complete local or hosted transcript. A transcript match's
 timestamp starts the indexed window. A published reference carries the editor's timestamp and relationship.
 

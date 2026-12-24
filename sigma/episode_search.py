@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import library, transcripts
-from .links import get_json, yt_id
+from . import library, transcripts, xlinks
+from .links import get_json
 from .paths import data_root
 
 
@@ -26,6 +26,24 @@ def published_catalog(site: str, include_people: bool) -> tuple[dict, dict, dict
     return rows, feed.get("merged", {}), names
 
 
+def link_keys(eid: str, *rows: dict) -> set:
+    """Every way to name an episode: its id, its page address, and the platform id inside each YouTube, Apple or Spotify link."""
+    keys = {eid} | ({("youtube", eid[3:])} if eid.startswith("yt:") else set())
+    for row in rows:
+        for url in filter(None, (row.get(key) for key in ("url", "youtube_url", "apple_url", "spotify_url"))):
+            keys |= {url, xlinks.classify(url)}
+    return keys - {None}
+
+
+def exported_links(root: Path) -> dict[str, list[dict]]:
+    """Export finds an episode's YouTube, Apple and Spotify links and saves them only here, not in the library."""
+    found: dict[str, list[dict]] = {}
+    for path in sorted((root / "published").glob("*/episodes.json")):
+        for row in json.loads(path.read_text()):
+            found.setdefault(row["episode_id"], []).append(row)
+    return found
+
+
 def search(args, root: Path) -> dict:
     published, aliases, names = published_catalog(args.site, bool(args.person)) if args.site else ({}, {}, {})
     db = root / "library.sqlite"
@@ -39,10 +57,13 @@ def search(args, root: Path) -> dict:
     if not has_library and not args.site:
         raise ValueError("no local library; select SIGMA_DATA_ROOT or pass --site to search published episodes")
 
-    episode = args.episode
-    if episode and (video := yt_id(episode)):
-        episode = f"yt:{video}"
-    episode = aliases.get(episode, episode)
+    episode, exported = args.episode, {}
+    if episode:
+        exported = exported_links(root)
+        episode = aliases.get(episode, episode)
+        if episode.startswith(("http://", "https://")):
+            url = xlinks.resolve(episode)
+            episode = xlinks.classify(url) or url
     terms = re.findall(r'"([^"]+)"', library.fts_query(args.text).casefold()) if args.text else []
     rows = []
     local_ids = {}
@@ -57,7 +78,8 @@ def search(args, root: Path) -> dict:
         title = row.get("title") or eid
         show = row.get("show") or ""
         source = row.get("youtube_url") or row.get("url")
-        if episode and episode not in (eid, row.get("url"), row.get("apple_url"), row.get("spotify_url")):
+        if episode and not any(episode in link_keys(key, local.get(key, {}), live if key == eid else {}, *exported.get(key, []))
+                               for key in {eid, *ids}):
             continue
         if (args.since and date < args.since) or (args.until and (not date or date > args.until)):
             continue

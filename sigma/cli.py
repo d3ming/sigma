@@ -737,7 +737,7 @@ def _main(argv=None):
     es = sub.add_parser("search", help="find recorded episodes, published summaries and full transcripts")
     es.add_argument("--text", help='title, transcript, editorial or reference text; quote a phrase')
     es.add_argument("--person", help="match a published guest, indexed speaker or episode title")
-    es.add_argument("--episode", help="exact episode ID or source URL")
+    es.add_argument("--episode", help="episode ID, or its YouTube, Apple, Spotify or publisher page link in any form")
     es.add_argument("--since", type=lambda value: pacific_day(value).isoformat(), help="first episode publication date (YYYY-MM-DD)")
     es.add_argument("--until", type=lambda value: pacific_day(value).isoformat(), help="last episode publication date (YYYY-MM-DD)")
     es.add_argument("--site", help="include a Sigma website's published episode catalog")

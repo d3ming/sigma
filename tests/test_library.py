@@ -221,3 +221,25 @@ def test_reading_while_an_ingest_holds_the_write_lock_and_a_missing_library(tmp_
     finally:
         writer.execute("ROLLBACK")
         writer.close()
+
+
+def test_search_finds_an_episode_by_any_form_of_its_own_links(tmp_path, monkeypatch, capsys):
+    """Failure seen 2026-12-24: 71 of 259 published YouTube links found their episode. A feed episode's video is saved only at
+    export, and an Apple link had to match character for character."""
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
+    main(["library", "ingest", str(make_run(tmp_path / "runs", "2026-10-20"))])
+    saved = tmp_path / "published" / "2026-10-20" / "episodes.json"
+    saved.parent.mkdir(parents=True)
+    saved.write_text(json.dumps([{"episode_id": "ep1", "youtube_url": "https://www.youtube.com/watch?v=P735f1xlpL0",
+                                  "apple_url": "https://podcasts.apple.com/us/podcast/a-title/id11?i=22"}]))
+    capsys.readouterr()
+
+    def found(link):
+        main(["search", "--episode", link, "--json"])
+        return [e["episode_id"] for e in json.loads(capsys.readouterr().out)["episodes"]]
+
+    for link in ("ep1", "https://www.youtube.com/watch?v=P735f1xlpL0", "https://youtu.be/P735f1xlpL0?si=x&t=30",
+                 "https://www.youtube.com/watch?app=desktop&v=P735f1xlpL0", "https://www.youtube.com/embed/P735f1xlpL0",
+                 "https://podcasts.apple.com/gb/podcast/another-title/id11?i=22&uo=4"):
+        assert found(link) == ["ep1"], link
+    assert found("https://youtu.be/AAAAAAAAAAA") == [] == found("https://podcasts.apple.com/us/podcast/a-title/id11?i=23")
