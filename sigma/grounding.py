@@ -87,10 +87,14 @@ def longest_copy(text: str, grams: set[tuple[str, ...]]) -> list[str]:
 
 def whisper_digits(text: str) -> str:
     """Rejoin numbers Whisper splits: "$ 100, 000" or "70 000" -> 100,000; "$ 10, 950" -> 10,950; "$ 1. 1 trillion" -> 1.1 trillion."""
-    for _ in range(3):
-        text = re.sub(r"(?<![\d.])(\d{1,3}(?:,\d{3})*)(?:, | )(000)(?!\d)", r"\1,\2", text)
-    text = re.sub(r"(\$ ?\d{1,3}), (\d{3})(?!\d)", r"\1,\2", text)
-    return re.sub(r"(?<![\d.])(\d+)\. (\d+)(?=\s+(?:thousand|million|billion|trillion|percent)\b|%)", r"\1.\2", text, flags=re.I)
+    if "000" in text:
+        for _ in range(3):
+            text = re.sub(r"(?<![\d.])(\d{1,3}(?:,\d{3})*)(?:, | )(000)(?!\d)", r"\1,\2", text)
+    if "$" in text:
+        text = re.sub(r"(\$ ?\d{1,3}), (\d{3})(?!\d)", r"\1,\2", text)
+    if ". " in text:
+        text = re.sub(r"(?<![\d.])(\d+)\. (\d+)(?=\s+(?:thousand|million|billion|trillion|percent)\b|%)", r"\1.\2", text, flags=re.I)
+    return text
 
 
 def stream(segs: list[dict]) -> list[tuple[str, float]]:
