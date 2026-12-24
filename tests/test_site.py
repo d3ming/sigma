@@ -748,6 +748,26 @@ def test_creator_pick_retains_its_editorial_when_an_interview_copy_exists(tmp_pa
     assert "Check the timing" in page and f"{video}&amp;t=95s" in page
 
 
+def test_every_claim_opens_its_own_episode():
+    """failure-seen (sigma.dming.si 2026-12-24): 99 claims linked to a homepage such as https://www.cnbc.com, 38 to a show page
+    every episode of the show gave as its own, and 28 nowhere, while the data held each episode's Apple or YouTube link."""
+    apple = "https://podcasts.apple.com/us/podcast/x/id1?i="
+    show, video = "https://www.wsj.com/podcasts/tech-news-briefing", "https://www.youtube.com/watch?v=P735f1xlpL0"
+    urls = {"rss:home": "https://www.cnbc.com", "rss:none": "", "rss:show1": show, "rss:show2": show + "/", "rss:later": "http://semidoped.fm",
+            "rss:page": "https://a.example/ep1", "rss:lost": "https://www.cnbc.com/"}
+    def run(name, meta):
+        return {"name": name, "meta": meta, "themes": None, "claims": [
+            {"episode_id": e, "speaker": "host", "timestamp": 90, "text": e, "url": urls[e], "link": urls[e] or None} for e in meta]}
+    runs = [run("weekly", {"rss:later": {"youtube_url": video}}),
+            run("scan", {"rss:home": {"apple_url": apple + "1"}, "rss:none": {"apple_url": apple + "2"}, "rss:show1": {"apple_url": apple + "3"},
+                         "rss:show2": {"apple_url": apple + "4"}, "rss:page": {"apple_url": apple + "5"}, "rss:later": {},
+                         "rss:lost": {"spotify_url": "https://open.spotify.com/show/abc", "spotify_kind": "show"}})]
+    catalog.enrich(runs, "")
+    assert {c["episode_id"]: c["link"] for c in runs[1]["claims"]} == {
+        "rss:home": apple + "1", "rss:none": apple + "2", "rss:show1": apple + "3", "rss:show2": apple + "4",
+        "rss:page": "https://a.example/ep1", "rss:later": video, "rss:lost": None}
+
+
 def test_one_episode_that_arrived_by_feed_and_by_youtube_is_one_card():
     """failure-seen (sigma.dming.si 2026-11-07, Rating sort, Week filter): the feed copy's youtube_url names the video that the
     yt: copy is, and both were listed. The copy with more claims is kept with the other's links; a different video stays."""

@@ -623,6 +623,16 @@ def listen_links(rows: list[dict], shows: dict, srcs: dict | None = None, *, get
     return out
 
 
+def is_episode_link(url: str | None) -> bool:
+    """False for an empty link, a site's homepage, and an Apple or Spotify show page: none of them opens an episode."""
+    parts = urllib.parse.urlsplit(url or "")
+    if parts.hostname == "podcasts.apple.com":
+        return "i" in urllib.parse.parse_qs(parts.query)
+    if parts.hostname == "open.spotify.com":
+        return "/episode/" in parts.path
+    return bool(parts.hostname and (parts.path.strip("/") or parts.query or parts.fragment))
+
+
 def transcript_link(row: dict) -> str | None:
     """Hosted transcript for a manifest row: the recorded URL (any host, but never audio), else the YouTube video whose
     captions were used."""

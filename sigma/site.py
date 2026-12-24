@@ -181,7 +181,7 @@ def ticker_chip(t: str) -> str:
 
 def claim_li(c: dict, show_ep: bool = False) -> str:
     ts = fmt_ts(c.get("timestamp"))
-    link = safe_url(c.get("link")) or safe_url(c.get("url"))
+    link = safe_url(c.get("link"))
     stamp = ""
     if ts:
         stamp = (f'<a class="ts" href="{esc(link)}" rel="noopener noreferrer" aria-label="Open at {esc(ts)}">{esc(ts)}</a>'
@@ -1276,7 +1276,7 @@ def claim_md(c: dict) -> str:
         tail.append("**" + mt(c["speaker"]).replace("*", "") + "**")
     ts = fmt_ts(c.get("timestamp"))
     if ts:
-        tail.append(mlink(ts, safe_url(c.get("link")) or safe_url(c.get("url"))))
+        tail.append(mlink(ts, safe_url(c.get("link"))))
     tk = []
     for t in c.get("tickers") or []:
         if isinstance(t, str) and t:

@@ -14,7 +14,7 @@ from urllib.parse import quote
 from . import claimdedupe, clock
 from .creators import norm_show
 from .library import run_date
-from .links import yt_id
+from .links import is_episode_link, yt_id
 from .manifest import kind as run_kind
 from .markup import safe_url
 from .publication_policy import EDITOR_FIELDS, MIN_SCORE
@@ -258,6 +258,39 @@ def public_tickers(c: dict) -> list[str]:
     return seen
 
 
+def episode_link(row: dict) -> str:
+    """The first link in an episode or claim row that opens the episode itself; "" when it holds none."""
+    return next((u for k in ("youtube_url", "url", "apple_url", "spotify_url") if is_episode_link(u := safe_url(row.get(k)))), "")
+
+
+def link_claims(runs: list[dict]) -> None:
+    """Point every claim and theme evidence item at its own episode (in place). A link that already opens one is kept. An empty
+    link, a homepage, or a page several episodes give as their own (a show page) is replaced from the claim's row, else from the
+    newest run that knows a link for the same episode id. The replacement carries no time: nothing here shows that the other
+    recording lines up with the transcript. A homepage with no replacement becomes None."""
+    known: dict[str, str] = {}
+    users: dict[str, set] = {}
+    for r in runs:
+        for eid, row in [*r["meta"].items(), *((c.get("episode_id"), c) for c in r["claims"])]:
+            if (url := safe_url(row.get("url"))) and not yt_id(url):
+                users.setdefault(url.rstrip("/"), set()).add(eid)
+    shared = {url for url, eids in users.items() if len(eids) > 1}
+
+    def own(row: dict) -> str:
+        return episode_link({**row, "url": None} if safe_url(row.get("url")).rstrip("/") in shared else row)
+
+    for r in runs:
+        for eid, m in r["meta"].items():
+            if link := own(m):
+                known.setdefault(eid, link)
+    for r in runs:
+        for c in [*r["claims"], *(ev for t in (r.get("themes") or {}).get("themes", []) for ev in evidence_of(t))]:
+            link = c.get("link")
+            opens = is_episode_link(safe_url(link))
+            if not opens or link.rstrip("/") in shared:
+                c["link"] = own(c) or known.get(c.get("episode_id")) or (link if opens else None)
+
+
 def enrich(runs: list[dict], base_url: str) -> dict:
     """Add stable id, person, role and absolute page URLs (on base_url) to every claim (in place). Returns slug -> person info."""
     base = base_url.rstrip("/")
@@ -285,6 +318,7 @@ def enrich(runs: list[dict], base_url: str) -> dict:
                     c[k] = m[k]
             c["_ep_path"] = episode_path(eid) if eid else ""
             c["_person_slug"] = ps
+    link_claims(runs)
     for r in runs:
         for c in uniq_claims(r["claims"]):
             if c["_person_slug"]:
