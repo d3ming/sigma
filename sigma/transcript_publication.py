@@ -26,7 +26,7 @@ def withheld(root: Path) -> set[str]:
 
 def read(root: Path, run_name: str, eid: str) -> tuple[str, str] | None:
     from . import private_words
-    from .ranked import private_hits
+    from .ranked import LOCAL_PATH, PEM_PRIVATE_KEY, SECRET_VALUE
     from .transcripts import STAMP, partial
 
     runs = root / "runs"
@@ -56,7 +56,11 @@ def read(root: Path, run_name: str, eid: str) -> tuple[str, str] | None:
         return None
     body = re.split(r"(?m)^#{1,6}[ \t]+", sections[1], maxsplit=1)[0]
     transcript = "\n".join(line for line in body.splitlines() if STAMP.match(line))
-    if not transcript or private_hits(transcript):
+    if not transcript:
+        return None
+    # Not ranked.private_hits: its "our portfolio" rule is for prose we write. Here a guest is talking about their own.
+    if LOCAL_PATH.search(transcript) or PEM_PRIVATE_KEY.search(transcript) or SECRET_VALUE.search(transcript.lower()):
+        print(f"[site] transcript of {eid} in {run_name} not hosted: it holds a credential or a local path")
         return None
     if kinds := private_words.kinds(transcript, *private_words.load()):
         print(f"[site] transcript of {eid} in {run_name} not hosted: it holds {', '.join(kinds)}")

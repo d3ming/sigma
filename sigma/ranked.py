@@ -15,12 +15,13 @@ FORBIDDEN = ("holding", "weight", "market_pct", "folio")
 # states publicly about themselves ("my portfolio is ...", "a 10% position") is a claim to attribute, not a leak, so
 # first-person singular and generic words such as "portfolio weights" are not blocked. Checked on every file that is
 # published, not only on JSON keys (a holdings note pasted into a digest has no "holding" key).
+LOCAL_PATH = re.compile(r"/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/", re.I)
 PRIVATE = re.compile(
     r"\b(?:our|the\s+owner'?s|the\s+maintainer'?s)\s+(?:portfolio|holdings?|positions?|allocations?|weights?|book"
     r"|position\s+sizes?|cost\s+basis|unrealized)\b"
     r"|%\s+of\s+(?:our|the\s+owner'?s|the\s+maintainer'?s)\s+portfolio\b"
     r"|\bwe\s+(?:own|hold|bought|sold|trimmed|added\s+to)\s+(?:shares|\$?[A-Z]{1,5}\b)"
-    r"|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/", re.I)
+    r"|" + LOCAL_PATH.pattern, re.I)
 
 PEM_PRIVATE_KEY = re.compile(r"-----BEGIN (?:(?:ENCRYPTED|RSA|EC|OPENSSH|DSA) )?PRIVATE KEY-----", re.I)
 SECRET_VALUE = re.compile(r"(?<!\w)(?:vercel_blob_rw_[a-z0-9_-]{8,}|(?:sk|rk)_(?:test|live|proj|ant|service_account)_[a-z0-9_-]{8,}|"
