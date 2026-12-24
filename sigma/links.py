@@ -71,7 +71,7 @@ def _show_core(name: str) -> str:
     return " ".join(w for w in re.sub(r"[^a-z0-9]+", " ", (name or "").lower()).split() if w not in _SHOW_FILLER)
 
 
-def _channel_matches_show(show: str, channel: str) -> bool:
+def channel_matches_show(show: str, channel: str) -> bool:
     """Channel is the show's: fuzzy match, or one name is a short form of the other once 'the'/'show'/'podcast' are dropped."""
     if not show or not channel:
         return False
@@ -81,7 +81,7 @@ def _channel_matches_show(show: str, channel: str) -> bool:
     return len(min(a, b, key=len)) >= 3 and (a == b or a.startswith(b + " ") or b.startswith(a + " "))
 
 
-def _name_pairs(title: str) -> set[str]:
+def name_pairs(title: str) -> set[str]:
     """Adjacent capitalised words ("Andy Jassy"), skipping pairs that include a stopword like 'The' or 'How'."""
     pairs = set()
     for run in re.findall(r"\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+)+", title):
@@ -144,14 +144,14 @@ def yt_matches(ep: dict, vtitle: str, channel: str = "", published: str | None =
     gap = _days_apart(published, ep.get("published")) if published and ep.get("published") else None
     if ok:
         return gap is None or gap <= max_days
-    if gap is not None and gap <= 1 and (own_channel or _channel_matches_show(show, channel)) and not _CLIP.search(vtitle) \
+    if gap is not None and gap <= 1 and (own_channel or channel_matches_show(show, channel)) and not _CLIP.search(vtitle) \
             and durations_agree(ep.get("duration"), duration):
         return True
-    if gap is not None and gap <= max_days and _channel_matches_show(show, channel) and not _CLIP.search(vtitle):
+    if gap is not None and gap <= max_days and channel_matches_show(show, channel) and not _CLIP.search(vtitle):
         if gap <= 2 and len(shared_segments(title, vtitle)) >= 2:
             return True
         if similar(title, vtitle, 3) >= 0.5:
-            return bool(_name_pairs(title) & _name_pairs(vtitle)) or len(_distinctive(title) & _distinctive(vtitle)) >= 4
+            return bool(name_pairs(title) & name_pairs(vtitle)) or len(_distinctive(title) & _distinctive(vtitle)) >= 4
     return False
 
 

@@ -145,8 +145,19 @@ def to_episode(pick: dict) -> Episode:
                    style=pick.get("style") or "interview")
 
 
+def saved_copy(ep: Episode, reuse: ReuseIndex) -> dict | None:
+    """The saved row of the one episode whose listing fits ep; None when none or more than one does."""
+    fits = {}
+    for key, row in reuse.identities.items():
+        if key == f"id:{row['episode_id']}" and row.get("source") and parse_date(row.get("published")):
+            saved = to_episode({**row, "show": row["source"], "duration": row.get("duration") or row.get("media_seconds")})
+            if same_episode(ep, saved):
+                fits.setdefault(reuse.kept(saved.id), row)
+    return reuse.identities.get(f"id:{next(iter(fits))}", next(iter(fits.values()))) if len(fits) == 1 else None
+
+
 def build_run(run_dir: Path, picks: list[dict], note: str | None = None, sources: str | None = None,
-              now: datetime | None = None) -> dict:
+              now: datetime | None = None, new: bool = False) -> dict:
     """Write one .md and one manifest row per new pick under run_dir; reuse transcripts other runs already hold.
     Rerunning adds only the picks not already there, and is safe while `transcribe` runs on the folder (the manifest is updated
     under its lock). It does not write the dedupe database (fetch's `store`), so a later daily can still pick the same episode.
@@ -169,6 +180,9 @@ def build_run(run_dir: Path, picks: list[dict], note: str | None = None, sources
     for pick in picks:
         pick = dict(pick)
         identity = reuse.identity({**pick, "source": pick["show"]})
+        if not identity and not new and (identity := saved_copy(to_episode(pick), reuse)):
+            print(f"[custom-run] {pick['title'][:70]!r} is already saved as {identity['source']} | {identity['title']} "
+                  f"({identity['episode_id']}). If it is a different episode, run this again with --new")
         if identity and identity["episode_id"] != pick["episode_id"]:
             pick.update({k: identity.get(k) for k in MEDIA}, show=identity["source"])
         ep = to_episode(pick)

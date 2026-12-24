@@ -359,7 +359,7 @@ def custom_run_cmd(args) -> None:
         picks = [pick]
     else:
         picks = custom.load_picks(args.picks)
-    r = custom.build_run(run_dir, picks, args.note, args.sources)
+    r = custom.build_run(run_dir, picks, args.note, args.sources, new=args.new)
     n = len(json.loads((run_dir / "manifest.json").read_text())["episodes"])
     print(f"[custom-run] {run_dir}: +{r['added']} new ({r['reused']} reused a transcript from another run, "
           f"{len(r['skipped'])} already there), {n} episodes in total")
@@ -644,6 +644,7 @@ def _main(argv=None):
     cr_input.add_argument("--url", help="one YouTube or Apple episode URL, recorded as a user pick")
     cr_input.add_argument("--notes-only", metavar="URL", help="ingest a YouTube or Apple episode for private notes without marking it as a user pick")
     cr_input.add_argument("--picks", help="JSON list of candidates, as `find --json` prints them (filtered by the agent)")
+    cr.add_argument("--new", action="store_true", help="save it as its own episode even when its title, people, date and length match a saved one")
     cr.add_argument("--note", help="why this run exists; stored in the manifest")
     cr.add_argument("--runs", default=str(data_root() / "runs"))
     cr.add_argument("--sources", default=str(data_root() / "sources.yaml"), help="gives a pick the tier of its show (empty string: tier 2)")

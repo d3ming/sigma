@@ -255,6 +255,28 @@ def video_id(ep) -> str | None:
     return yt_id(linked[1]) if linked else None
 
 
+PART = re.compile(r"\b(?:part|pt|ep|episode)\b\.?\s*(\w+)|#(\d+)", re.I)
+
+
+def same_release(a: Episode, b: Episode) -> bool:
+    """A podcast episode and its YouTube video, by their listings: within a tenth of the same length, and either titles that share
+    most of their words, out within four days, or, for a retitled video, the same show and a person named in both, within 18 hours."""
+    from .links import channel_matches_show, name_pairs, title_match
+
+    if a.id.startswith("yt:") == b.id.startswith("yt:") or not a.duration or not b.duration:
+        return False
+    hours = abs((a.published_at - b.published_at).total_seconds()) / 3600
+    if hours > 96 or min(a.duration, b.duration) < 0.9 * max(a.duration, b.duration):
+        return False
+    parts = [PART.findall(e.title.lower()) for e in (a, b)]
+    if all(parts) and parts[0] != parts[1]:
+        return False
+    if title_match(a.title, b.title) >= 0.7:
+        return True
+    named = [name_pairs(e.title) | name_pairs((e.description or "")[:400]) for e in (a, b)]
+    return hours <= 18 and channel_matches_show(a.source_name, b.source_name) and bool(named[0] & named[1])
+
+
 def same_episode(a: Episode, b: Episode) -> bool:
     """Whether two listings are one episode, before either has a transcript. It leans to no: a wrong yes loses an episode for good,
     a wrong no costs one transcription and sigma.same joins the two afterwards."""
@@ -264,6 +286,8 @@ def same_episode(a: Episode, b: Episode) -> bool:
         return True
     if video_id(a) and video_id(b):
         return video_id(a) == video_id(b)
+    if same_release(a, b):
+        return True
     if title_numbers(a.title) != title_numbers(b.title):
         return False
     lengths = durations_agree(a.duration, b.duration)
