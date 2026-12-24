@@ -309,7 +309,7 @@ def show_links(args) -> None:
 
     path = Path(args.file)
     changed = showlinks.fill(Path(args.sources), path, set(args.only.split(",")) if args.only else None,
-                              ytsearch=args.ytsearch, websearch=args.websearch)
+                              ytsearch=args.ytsearch)
     data = showlinks.load(path)
     for sid, got in changed.items():
         missing = [f for f in showlinks.FIELDS if not data[sid][f]]
@@ -696,8 +696,6 @@ def _main(argv=None):
     sl.add_argument("--file", default=str(data_root() / "show_links.yaml"))
     sl.add_argument("--only", help="comma-separated source ids")
     sl.add_argument("--ytsearch", action="store_true", help="also search YouTube (yt-dlp) for blank channels; Mac/residential IP only")
-    sl.add_argument("--websearch", action="store_true",
-                    help="also look for blank Spotify pages with a free DuckDuckGo search (stops at the first rate-limit page); results are title-checked")
     lib = sub.add_parser("library", help="durable insight library: ingest runs, query claims and transcripts, export")
     lsub = lib.add_subparsers(dest="lib_cmd", required=True)
     ldb = argparse.ArgumentParser(add_help=False)

@@ -104,26 +104,6 @@ def spotify_candidates(*texts: str) -> list[str]:
     return [f"https://open.spotify.com/show/{sid}" for sid, _ in sorted(counts.items(), key=lambda kv: -kv[1])]
 
 
-_DDG = {"blocked": False}
-
-
-def spotify_search(name: str, fetch=None) -> list[str]:
-    """Opt-in: Spotify show urls from a free DuckDuckGo HTML search. After one rate-limit page ("anomaly") no more searches
-    are made in this process. Candidates still have to pass the Spotify title check."""
-    import urllib.parse
-
-    from .links import get_text
-
-    if _DDG["blocked"]:
-        return []
-    q = urllib.parse.urlencode({"q": f"site:open.spotify.com/show {name} podcast"}).encode()
-    page = (fetch or get_text)("https://html.duckduckgo.com/html/", data=q)
-    if "anomaly" in page.lower():
-        _DDG["blocked"] = True
-        return []
-    return spotify_candidates(urllib.parse.unquote(page))
-
-
 def yt_channel_search(name: str, run=None) -> str:
     """Opt-in, Mac/residential IP: yt-dlp's channel-filtered YouTube search; only a channel titled like the show is accepted."""
     import subprocess
@@ -142,7 +122,7 @@ def yt_channel_search(name: str, run=None) -> str:
     return ""
 
 
-def discover(src: dict, get=get_json, fetch=_page, parse=None, ytsearch: bool = False, search=None) -> dict:
+def discover(src: dict, get=get_json, fetch=_page, parse=None, ytsearch: bool = False) -> dict:
     found = {f: "" for f in FIELDS}
     if src.get("youtube_channel_id"):
         found["youtube"] = f"https://www.youtube.com/channel/{src['youtube_channel_id']}"
@@ -173,11 +153,6 @@ def discover(src: dict, get=get_json, fetch=_page, parse=None, ytsearch: bool = 
         except Exception:
             raw = ""
         cands = spotify_candidates(html, raw)
-        if not cands and search:  # nothing on the site or in the feed: web search, opt-in
-            try:
-                cands = search(src["name"])
-            except Exception:
-                cands = []
         for url in cands[:6]:
             try:
                 if spotify_ok(url, src["name"], fetch, min_sim=0.8):  # stricter than 0.5: "Lenny's Reads" is not "Lenny's Podcast"
@@ -193,8 +168,7 @@ def discover(src: dict, get=get_json, fetch=_page, parse=None, ytsearch: bool = 
     return found
 
 
-def fill(sources: Path, links_path: Path, only: set[str] | None = None, discover_fn=discover, ytsearch: bool = False,
-         websearch: bool = False) -> dict:
+def fill(sources: Path, links_path: Path, only: set[str] | None = None, discover_fn=discover, ytsearch: bool = False) -> dict:
     """Add a row per source and fill blank fields. Returns {id: [fields newly filled]}."""
     srcs = (yaml.safe_load(sources.read_text()) or {}).get("sources", [])
     data, changed = load(links_path), {}
@@ -209,8 +183,7 @@ def fill(sources: Path, links_path: Path, only: set[str] | None = None, discover
         todo = [f for f in FIELDS if not row[f]]
         if not todo:
             continue
-        opts = {**({"ytsearch": True} if ytsearch else {}), **({"search": spotify_search} if websearch else {})}
-        found = discover_fn(src, **opts)
+        found = discover_fn(src, **({"ytsearch": True} if ytsearch else {}))
         got = [f for f in todo if found.get(f)]
         for f in got:
             row[f] = found[f]
