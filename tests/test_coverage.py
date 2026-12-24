@@ -39,9 +39,11 @@ def test_a_scored_run_without_a_published_copy_or_a_dropped_live_episode_refuses
     assert coverage.check(tmp_path, static, "https://sigma.example")[0] == []
 
 
-def test_an_id_the_build_merged_into_the_same_release_is_not_a_dropped_episode(tmp_path, monkeypatch):
-    """stated-rule: the site redirects a merged-away id's pages, so publishing the merge must not read as data loss; a merge into
-    a different release (rss:b, a week later) is a drop."""
+def test_an_id_recorded_as_a_copy_is_not_a_dropped_episode(tmp_path, monkeypatch):
+    """stated-rule: the site redirects a merged-away id's pages, so publishing the merge must not read as data loss; a merge the
+    private record does not hold (rss:b) is a drop."""
+    pair = {"same": True, "keep": {"id": "yt:P735f1xlpL0"}, "copy": {"id": "rss:a"}}
+    (tmp_path / "same-episodes.json").write_text(json.dumps({"pairs": [pair]}))
     show = {"show": "Latent Space"}
     static = build(tmp_path, [{"episode_id": "yt:P735f1xlpL0", "published": "2026-11-06", **show}],
                    merged={"rss:a": "yt:P735f1xlpL0", "rss:b": "yt:P735f1xlpL0", "rss:c": "yt:gone"})

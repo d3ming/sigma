@@ -509,13 +509,13 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
 
 
 def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) -> None:
-    from . import transcript_publication
+    from . import same, transcript_publication
 
     data_root, snapshot_root = Path(data_root).resolve(), Path(snapshot_root).resolve()
     (snapshot_root / "published").mkdir(parents=True, exist_ok=True)
     withheld = transcript_publication.withheld(data_root)
     for name in ("published", "creators.json", "entities.json", "people.yaml", "sources.yaml", "show_links.yaml",
-                 "x-accounts.json", "research", transcript_publication.POLICY):
+                 "x-accounts.json", "research", same.RECORD, transcript_publication.POLICY):
         source = data_root / name
         if source.is_symlink() or (source.is_dir() and any(path.is_symlink() for path in source.rglob("*"))):
             raise ValueError(f"[published] symlink in publication input {name}")

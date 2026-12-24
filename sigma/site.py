@@ -758,20 +758,21 @@ def annotate(reg: dict, ent: ents.Entities) -> dict:
         cl = e["claims"]
         topics = e["topics"] if "topics" in e else ent.show_topics.get(person_slug(e["show"] or ""), [])
         count: Counter = Counter()
+        copy_count: Counter = Counter()
         by_co: dict[str, list[dict]] = {}
         guests: set[str] = set()
         people: dict[str, dict] = {}
-        for c in cl:
+        for c in cl + e["_copy_claims"]:
             for t in {x for x in c.get("tickers") or [] if isinstance(x, str) and x}:
                 cid, name, curated = ents.resolve_ticker(ent, t)
-                count[cid] += 1
+                (copy_count if c.get("_restated") else count)[cid] += 1
                 by_co.setdefault(cid, []).append(c)
                 if cid not in info:
                     cur = ent.companies.get(cid) or {}
                     info[cid] = {"name": name, "kind": cur.get("kind") or ("private" if is_private(t) else "public"),
                                  "ticker": cur.get("ticker") or (None if is_private(t) else t), "topics": cur.get("topics") or [],
                                  "curated": curated}
-            if c.get("person"):
+            if c.get("person") and not c.get("_restated"):
                 ps = c["_person_slug"]
                 p = people.setdefault(ps, {"name": c["person"], "slug": ps, "company": "", "role": ""})
                 aff = ents.affiliation(ent, ps)
@@ -781,6 +782,7 @@ def annotate(reg: dict, ent: ents.Entities) -> dict:
                     guests.add(aff[0])
                 elif c.get("role") and not p["role"]:
                     p["role"] = c["role"]
+        count |= copy_count
         hits = set(ents.title_hits(ent, e.get("title") or ""))
         for cid in guests | hits:
             if cid not in info:
@@ -1990,12 +1992,14 @@ def show_styles(path: Path) -> dict[str, str]:
 
 def _build(published: Path, out: Path, entities_file: Path, research_posts: list[dict] | None = None) -> dict:
     global SITE_YEAR
-    from . import transcript_publication
+    from . import same, transcript_publication
     from .catalog import replace_editorial
     trading_catalog = trading.load(published)
     runs = load_runs(published)
-    merged = merge_same_episodes(runs)
-    social_merged = merge_same_episodes([r["influencer"] for r in runs])
+    copies = same.load(published.parent)
+    shown_under = {c.get("episode_id"): c["show"] for r in runs for c in r["claims"] if c.get("show")}
+    merged = merge_same_episodes(runs, copies)
+    social_merged = merge_same_episodes([r["influencer"] for r in runs], copies)
     research_posts = research_posts or []
     people = enrich(runs, BASE_URL)
     reg = build_episodes(runs)
@@ -2202,11 +2206,15 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         if e["page"] and (e["claims"] or e.get("key_insights")):
             write(out / file_of(claims_path(e["id"])), claims_fragment(e))
     write(out / "episodes.md", episodes_md(reg))
-    for old, keep in {**merged, **social_merged}.items():  # the merged-away copy's pages stay where outsiders may hold them
+    moved_pages = {}  # a merged-away copy's page, and its show's when that was the show's only episode, stay where outsiders may hold them
+    for old, keep in {**merged, **social_merged}.items():
         if target := allreg.get(keep, {}).get("page"):
-            label = allreg[keep]["title"] or keep
-            write(out / file_of(episode_path(old)), redirect_page(target, label, md_of(episode_path(old))))
-            write(out / file_of(md_of(episode_path(old))), doc([f"# {mt(label)}", "", f"Moved to {mlink(label, absu(md_of(target)))}."]))
+            moved_pages[episode_path(old)] = (target, allreg[keep]["title"] or keep)
+        if old in shown_under and keep in reg and reg[keep]["show"] and not (out / file_of(show_path(shown_under[old]))).exists():
+            moved_pages[show_path(shown_under[old])] = (show_path(reg[keep]["show"]), reg[keep]["show"])
+    for old, (target, label) in moved_pages.items():
+        write(out / file_of(old), redirect_page(target, label, md_of(old)))
+        write(out / file_of(md_of(old)), doc([f"# {mt(label)}", "", f"Moved to {mlink(label, absu(md_of(target)))}."]))
     sm.append(("/episodes.md", newest))
     ej = [episode_json(e) for e in sorted(reg.values(), key=lambda e: (e["date"], e["id"]), reverse=True)]
     write(out / "tickers.json", dump({"base_url": BASE_URL, "tickers": tj}))

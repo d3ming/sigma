@@ -14,10 +14,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from .links import yt_id
+from . import same
 from .paths import data_root
 from .library import run_date
-from .catalog import episode_scores, one_release, scored_here, social_listed
+from .catalog import episode_scores, scored_here, social_listed
 
 WITHHELD = "withheld.json"
 LISTS = ("episodes.json", "social/episodes.json")
@@ -65,21 +65,10 @@ def live_lists(base_url: str, timeout: float = 30) -> dict | None:
     return site_lists(read)
 
 
-def video(record: dict) -> str | None:
-    eid = str(record.get("episode_id") or "")
-    return eid[3:] if eid.startswith("yt:") else yt_id(record.get("youtube_url"))
-
-
-def served(eid: str, known: dict, build: dict) -> dict | None:
-    """The build's record for eid: its own, or the episode it merged eid into when that is the same release by what the
-    baseline or the run recorded about eid (known: its show, published, youtube_url), not by the build's word alone."""
-    if eid in build["episodes"]:
-        return build["episodes"][eid]
-    kept = build["episodes"].get(build["merged"].get(eid))
-    if not kept:
-        return None
-    known = {**known, "show": known.get("show") or known.get("source")}
-    return kept if (not known.get("youtube_url") or video(known) == video(kept)) and one_release(known, kept) else None
+def served(eid: str, build: dict, copies: dict[str, str]) -> dict | None:
+    """The build's record for eid: its own, or the one of the episode sigma.same records it as a copy of. The build's own list of
+    merges is not taken as proof."""
+    return build["episodes"].get(eid) or build["episodes"].get(copies.get(eid))
 
 
 def thinned(before: dict, after: dict) -> bool:
@@ -167,7 +156,8 @@ def check(root: Path, build_static: Path, base_url: str, previous: Path | None =
     if problems:
         return problems, notes
     build = folder_lists(build_static)
-    now = {e: served(e, rec, build) for e, rec in have.items() if e not in kept["episodes"]}
+    copies = same.load(root)
+    now = {e: served(e, build, copies) for e in have if e not in kept["episodes"]}
     if gone := sorted(e for e, rec in now.items() if rec is None):
         problems.append(f"{len(gone)} episode(s) the site serves are missing from this build: {listed(gone)}")
     if thin := sorted(e for e, rec in now.items() if rec is not None and thinned(have[e], rec)):
@@ -178,7 +168,7 @@ def check(root: Path, build_static: Path, base_url: str, previous: Path | None =
             continue
         if not (root / "published" / run).is_dir():
             unpublished.append(run)
-        elif left := sorted(e for e, rec in eps.items() if e not in kept["episodes"] and not served(e, rec, build)):
+        elif left := sorted(e for e in eps if e not in kept["episodes"] and not served(e, build, copies)):
             problems.append(f"run {run}: {len(left)} scored episode(s) are missing from this build: {listed(left)}")
     if unpublished:
         problems.append(f"{len(unpublished)} scored run(s) have no published copy: {listed(unpublished)}")

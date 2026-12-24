@@ -7,7 +7,6 @@ import json
 import re
 import unicodedata
 from collections import Counter
-from datetime import date
 from pathlib import Path
 from urllib.parse import quote
 
@@ -18,7 +17,6 @@ from .links import is_episode_link, yt_id
 from .manifest import kind as run_kind
 from .markup import safe_url
 from .publication_policy import EDITOR_FIELDS, MIN_SCORE
-from .transcripts import WHISPER_MINUTES
 
 
 def slug(sym: str) -> str:
@@ -75,6 +73,19 @@ def scored_here(e: dict, run: str) -> bool:
     return e.get("scored_in") in (None, run)
 
 
+def own_links(claims: list[dict], meta: dict[str, dict]) -> None:
+    """Give each claim the links found for its own recording after it was written (in place). This runs before copies of an episode
+    are merged, so a timestamp never points into the other copy's video."""
+    for c in claims:
+        m = meta.get(c.get("episode_id")) or {}
+        if m.get("youtube_url") and not c.get("youtube_url"):
+            c["youtube_url"] = m["youtube_url"]
+            c["link"] = ts_link(m["youtube_url"], c.get("timestamp"))
+        for k in ("apple_url", "spotify_url", "spotify_kind"):
+            if m.get(k) and not c.get(k):
+                c[k] = m[k]
+
+
 def load_run(d: Path) -> dict | None:
     name = d.name
     ranked = read_json(d / "ranked.json")
@@ -88,6 +99,8 @@ def load_run(d: Path) -> dict | None:
     for eid, row in meta.items():
         if row.get("has_transcript"):
             row["_transcript_id"] = eid
+        if row.get("key_insights"):
+            row["_editor_youtube_url"] = safe_url(row.get("youtube_url"))
     # Influencer episodes (creators who pick stocks) are scored apart, in scores-influencer.json. Everything about them is
     # split off here, so no interview ranking, show, company, person or count below can see one.
     iscores = read_json(d / "scores-influencer.json")
@@ -136,6 +149,7 @@ def load_run(d: Path) -> dict | None:
     scored = [e for e in ((ranked or (scores if isinstance(scores, dict) else None) or {}).get("episodes") or [])
               if isinstance(e, dict) and isinstance(e.get("score"), int) and scored_here(e, name)]
     own = [e for e in iep if scored_here(e, name)]
+    own_links(claims, meta)
     influencer = {"name": name, "meta": imeta, "rubric": iscores.get("rubric") or 1 if isinstance(iscores, dict) else 1,
                   "scored": [e for e in own if isinstance(e.get("score"), int)],
                   "claims": [{"episode_id": e["episode_id"], "title": e.get("title"), "show": e.get("source"), "published": e.get("published"),
@@ -143,6 +157,7 @@ def load_run(d: Path) -> dict | None:
                               "text": c.get("claim"), "tickers": [t for t in c.get("ticker") or [] if isinstance(t, str) and t],
                               "novelty": c.get("novelty"), "verifiable": c.get("verifiable"), "link": ""}
                              for e in own for c in e.get("claims") or [] if isinstance(c, dict) and c.get("claim")]}
+    own_links(influencer["claims"], imeta)
     return {"name": name, "kind": kind, "title": title, "date": date_, "until": (manifest.get("window") or {}).get("until"), "episodes": eps, "claims": claims, "dir": d, "meta": meta,
             "influencer": influencer, "themes": load_themes(d) if ranked else None, "scored": scored,
             "rubric": (ranked or (scores if isinstance(scores, dict) else None) or {}).get("rubric") or 1}
@@ -309,13 +324,6 @@ def enrich(runs: list[dict], base_url: str) -> dict:
             c["episode_page"] = base + episode_path(eid) if eid else None
             c["person_page"] = base + person_path(ps) if ps else None
             c["ticker_pages"] = {t: base + ticker_path(t) for t in public_tickers(c)}
-            m = r["meta"].get(eid) or {}
-            if m.get("youtube_url") and not c.get("youtube_url"):  # a video found after the claim was written
-                c["youtube_url"] = m["youtube_url"]
-                c["link"] = ts_link(m["youtube_url"], c.get("timestamp"))
-            for k in ("apple_url", "spotify_url", "spotify_kind"):
-                if m.get(k) and not c.get(k):
-                    c[k] = m[k]
             c["_ep_path"] = episode_path(eid) if eid else ""
             c["_person_slug"] = ps
     link_claims(runs)
@@ -338,89 +346,42 @@ EDITOR_PROJECTION = (*EDITOR_FIELDS, "_editor_youtube_url", "_hosted_source")
 CLAIM_IDENTITY = ("title", "show", "published", "url", "youtube_url", "transcript_url")
 
 
-def one_release(a: dict, b: dict) -> bool:
-    """Two episode records ({show, published}) can be one release: the same show, published within a day of each other. The five
-    feed/YouTube pairs seen live (2026-11-07) were minutes apart; one show's next part comes days later."""
-    try:
-        apart = abs(date.fromisoformat(str(a.get("published"))[:10]) - date.fromisoformat(str(b.get("published"))[:10])).days
-    except ValueError:
-        return False
-    return bool(norm_show(a.get("show"))) and norm_show(a.get("show")) == norm_show(b.get("show")) and apart <= 1
-
-
-def merge_same_episodes(runs: list[dict]) -> dict[str, str]:
-    """{merged-away id: kept id}; every run is rewritten to the kept id, so nothing downstream sees the other one. `runs` is one
-    registry's: the issues for Deep, or their `influencer` parts for Social, which never share an episode.
-    An episode is ingested twice when its podcast feed entry (rss:...) and its YouTube upload (yt:...) both arrive. They are one
-    episode when the feed copy's youtube_url (its meta's, or a claim's) is the yt: copy's video and one_release agrees. Two feed
-    copies of one video (a show's full recording and its cut) pair the same way. Pairs do not chain: an id that would pair with two
-    others pairs with neither.
-    The kept copy has the most claims, then the larger editor write-up, then the feed id, then the longer whisper transcript. It
-    takes the other's links and issues. A Pick keeps its own editorial and source regardless of which ID owns the claims.
-    The other's claims still reach the people and ticker pages, but the episode lists only the kept copy's (_restated): the two
-    copies word the same moments differently, and a write-up's timestamps belong to one transcript."""
+def merge_same_episodes(runs: list[dict], same: dict[str, str]) -> dict[str, str]:
+    """Rewrite every run to the kept ids of `same` ({copy: kept id}, sigma.same) and return the part of it these runs use. `runs`
+    is one registry's: the issues for Deep, or their `influencer` parts for Social.
+    The kept episode takes the copy's listen links and issues. A Pick keeps its own editorial and source whichever id is kept.
+    The copy's claims still reach the people, ticker and company pages, but the episode lists only one recording's, the kept one's if
+    it has any (_restated): the two word the same moments differently, and a write-up's timestamps belong to one transcript."""
     info: dict[str, dict] = {}
 
     def row(eid):
-        return info.setdefault(eid, {"videos": set(), "claims": [], "insights": 0, "minutes": 0, "scored": False, "fields": set(), "release": {}})
-
-    def release(eid, show, published):
-        rel = row(eid)["release"]
-        for k, v in (("show", show), ("published", published)):
-            if v and not rel.get(k):
-                rel[k] = v
+        return info.setdefault(eid, {"claims": False, "insights": False, "scored": False, "fields": set()})
 
     for r in runs:
         for c in r["claims"]:
             if eid := c.get("episode_id"):
-                row(eid)["claims"].append(c)
-                row(eid)["videos"].add(yt_id(c.get("youtube_url")))
+                row(eid)["claims"] = True
                 row(eid)["fields"] |= {k for k in CLAIM_IDENTITY if c.get(k)} | ({"published"} if c.get("date") else set())
         for eid, m in r["meta"].items():
             if eid:
-                release(eid, m.get("show") or m.get("source"), m.get("published"))
-                row(eid)["videos"].add(yt_id(m.get("youtube_url")))
-                row(eid)["insights"] = max(row(eid)["insights"], len(m.get("key_insights") or []))
-                if label := WHISPER_MINUTES.match(m.get("transcript_source") or ""):
-                    row(eid)["minutes"] = max(row(eid)["minutes"], int(label.group(1)))
+                row(eid)["insights"] |= bool(m.get("key_insights"))
                 row(eid)["fields"] |= {k for k, v in m.items() if v}
         for x in r["scored"]:
             row(x["episode_id"])["scored"] = True
-            release(x["episode_id"], x.get("source") or x.get("show"), x.get("published"))
-    for r in runs:
-        for c in r["claims"]:
-            if eid := c.get("episode_id"):
-                release(eid, c.get("show"), c.get("published") or c.get("date"))
-    pairs, refused = [], []
-    feeds: dict[str, list[str]] = {}
-    for eid, x in sorted(info.items()):
-        for v in x["videos"] - {None} if not eid.startswith("yt:") else ():
-            feeds.setdefault(v, []).append(eid)
-    for eid, x in info.items():
-        for v in sorted(x["videos"] - {None}) if not eid.startswith("yt:") else ():
-            for mirror in [f"yt:{v}", *(f for f in feeds[v] if f > eid)]:
-                if mirror in info and (eid, mirror) not in pairs + refused:
-                    (pairs if one_release(x["release"], info[mirror]["release"]) else refused).append((eid, mirror))
-    count = Counter(i for pair in pairs for i in pair)
-    refused += [p for p in pairs if count[p[0]] > 1 or count[p[1]] > 1]
-    if refused:
-        print(f"[site] warning: {len(refused)} episode pairs name one video but are not merged (different show or date, or more "
-              "than one candidate): " + "; ".join(f"{a} / {b}" for a, b in refused[:5]))
-    alias: dict[str, str] = {}
-    for g in [set(p) for p in pairs if count[p[0]] == 1 and count[p[1]] == 1]:
-        keep = max(sorted(g), key=lambda i: (len(uniq_claims(info[i]["claims"])), info[i]["insights"], not i.startswith("yt:"),
-                                                  info[i]["minutes"]))
-        alias.update({i: keep for i in g if i != keep})
+    alias = {copy: keep for copy, keep in same.items() if copy in info}
+    lists = {keep: next((i for i in (keep, *alias) if alias.get(i, i) == keep and row(i)["claims"]), keep) for keep in alias.values()}
     for r in runs:
         for c in r["claims"]:
             if keep := alias.get(c.get("episode_id")):
-                c["_restated"] = bool(info[keep]["claims"])
+                c["_restated"] = lists[keep] != c["episode_id"]
                 c["episode_id"] = keep
         for eid in [k for k in r["meta"] if k in alias]:
             m, keep = r["meta"].pop(eid), alias[eid]
             if m.get("user_pick") and m.get("key_insights"):
                 r.setdefault("_pick_edits", {})[keep] = m
             own = info[keep]["fields"] | (set(EDITOR_PROJECTION) if info[keep]["insights"] else set())
+            if "_transcript_id" in own:
+                own |= {"transcript_url", "transcript_source"}
             transcript_id = m.get("_transcript_id")
             m = {k: v for k, v in m.items() if k not in own and not (k == "source" and "show" in own)}
             dest = r["meta"].setdefault(keep, {})
@@ -475,7 +436,7 @@ def build_episodes(runs: list[dict]) -> dict:
     def entry(eid):
         return reg.setdefault(eid, {"id": eid, "title": None, "show": None, "published": None, "url": None,
                                     "youtube_url": None, "apple_url": None, "spotify_url": None, "spotify_kind": None,
-                                    "transcript_url": None, "runs": [], "claims": [],
+                                    "transcript_url": None, "runs": [], "claims": [], "_copy_claims": [],
                                     "score": None, "reason": None, "tier": None, "rubric": 0})
 
     def fill(e, **kw):
@@ -492,6 +453,7 @@ def build_episodes(runs: list[dict]) -> dict:
             if r["name"] not in e["runs"]:
                 e["runs"].append(r["name"])
             if c.get("_restated"):
+                e["_copy_claims"].append(c)
                 continue
             claim_published = c.get("published") or c.get("date")
             manifest_published = (r["meta"].get(eid) or {}).get("published")
@@ -515,7 +477,7 @@ def build_episodes(runs: list[dict]) -> dict:
                 if edit.get("key_insights") and (not episode.get("key_insights") or
                                                 (edit.get("user_pick") and eid not in picked_edits)):
                     replace_editorial(episode, edit)
-                    episode["_editor_youtube_url"] = safe_url(edit.get("youtube_url"))
+                    episode["_editor_youtube_url"] = edit.get("_editor_youtube_url") or ""
                     episode["_hosted_source"] = transcript_source
                     if edit.get("user_pick"):
                         picked_edits.add(eid)

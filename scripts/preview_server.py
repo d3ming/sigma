@@ -24,7 +24,7 @@ if not DATA_ROOT.is_absolute():
 OUT = ROOT / ".preview"
 DIST = OUT / "dist"
 WATCH = [ROOT / w for w in ("sigma", "site-assets", "web", "schema")]
-WATCH += [DATA_ROOT / w for w in ("published", "research", "entities.json", "people.yaml", "creators.json", "show_links.yaml", "us-tickers.json", "x-accounts.json", "sources.yaml")]
+WATCH += [DATA_ROOT / w for w in ("published", "research", "entities.json", "people.yaml", "creators.json", "show_links.yaml", "us-tickers.json", "x-accounts.json", "sources.yaml", "same-episodes.json")]
 
 
 def log(msg: str) -> None:

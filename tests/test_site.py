@@ -770,44 +770,31 @@ def test_every_claim_opens_its_own_episode():
 
 def test_one_episode_that_arrived_by_feed_and_by_youtube_is_one_card():
     """failure-seen (sigma.dming.si 2026-11-07, Rating sort, Week filter): the feed copy's youtube_url names the video that the
-    yt: copy is, and both were listed. The copy with more claims is kept with the other's links; a different video stays."""
+    yt: copy is, and both were listed. The kept copy takes the other's links and lists only its own claims; the other's still
+    count on company pages (a page made of a copy's claims alone vanished in a trial build on 2026-12-24)."""
     def claim(eid, n, **kw):
         return {"episode_id": eid, "title": "Deep Dive", "show": "Latent Space", "published": "2026-11-06", "speaker": "Jamin Ball",
                 "timestamp": n, "text": f"{eid} claim {n}", "tickers": [], **kw}
 
     video = "https://www.youtube.com/watch?v=P735f1xlpL0"
-    feed = {"name": "2026-11-07-weekly", "claims": [claim("rss:f66c", 1, youtube_url=video), claim("rss:f66c", 2, youtube_url=video)],
+    feed = {"name": "2026-11-07-weekly", "claims": [claim("rss:f66c", n, youtube_url=video, tickers=["DELL"]) for n in (1, 2)],
             "meta": {"rss:f66c": {"episode_id": "rss:f66c", "youtube_url": video, "apple_url": "https://podcasts.apple.com/x"}},
             "scored": [{"episode_id": "rss:f66c", "score": 8}], "episodes": [], "themes": None, "rubric": 1}
     mirror = {"name": "2026-11-07-P735f1xlpL0", "claims": [claim("yt:P735f1xlpL0", n) for n in (1, 2, 3)] + [claim("yt:other", 9)],
               "meta": {"yt:P735f1xlpL0": {"episode_id": "yt:P735f1xlpL0", "key_insights": [{"title": "t"}]}},
               "scored": [{"episode_id": "yt:P735f1xlpL0", "score": 7}], "episodes": [], "themes": None, "rubric": 1}
     runs = [feed, mirror]
-    assert catalog.merge_same_episodes(runs) == {"rss:f66c": "yt:P735f1xlpL0"}
+    same = {"rss:f66c": "yt:P735f1xlpL0"}
+    assert catalog.merge_same_episodes(runs, {**same, "rss:unpublished": "yt:other"}) == same
     reg = catalog.build_episodes(runs)
     assert sorted(reg) == ["yt:P735f1xlpL0", "yt:other"]
     e = reg["yt:P735f1xlpL0"]
     assert len(e["claims"]) == 3 and e["score"] == 7 and e["apple_url"] == "https://podcasts.apple.com/x" and e["youtube_url"] == video
     assert e["runs"] == ["2026-11-07-weekly", "2026-11-07-P735f1xlpL0"]
-
-
-def test_a_hearing_and_its_cut_from_one_feed_are_one_episode_and_the_longer_transcript_is_kept():
-    """failure-seen (sigma.dming.si 2026-12-05): CNBC Squawk on the Street's Senate hearing was listed as rss:a0fc (68 min) and
-    rss:48bf (a 62-minute cut) 86 minutes apart, both naming one YouTube video; each had five claims and eight insights."""
-    video = "https://www.youtube.com/watch?v=RictapUGn4Q"
-
-    def part(eid, published, minutes):
-        meta = {"episode_id": eid, "source": "CNBC Squawk on the Street", "published": published, "youtube_url": video,
-                "transcript_source": f"whisper large-v3-turbo ({minutes} min)", "key_insights": [{"title": f"t{n}"} for n in range(8)]}
-        claims = [{"episode_id": eid, "title": "Hearing", "show": "CNBC Squawk on the Street", "published": published,
-                   "speaker": "Huang", "timestamp": n, "text": f"{eid} claim {n}", "tickers": []} for n in range(5)]
-        return {"name": "2026-11-29-to-2026-12-05-scan", "claims": claims, "meta": {eid: meta},
-                "scored": [{"episode_id": eid, "score": 7}], "episodes": [], "themes": None, "rubric": 1}
-
-    runs = [part("rss:48bf", "2026-12-03T16:41:42+00:00", 62), part("rss:a0fc", "2026-12-03T18:07:25+00:00", 68)]
-    assert catalog.merge_same_episodes(runs) == {"rss:48bf": "rss:a0fc"}
-    other = [part("rss:48bf", "2026-12-03T16:41:42+00:00", 62), part("rss:a0fc", "2026-12-05T18:07:25+00:00", 68)]
-    assert catalog.merge_same_episodes(other) == {}
+    catalog.enrich(runs, "")
+    ent = site.ents.Entities()
+    company, = site.build_companies(reg, site.annotate(reg, ent)).values()
+    assert company["name"] == "DELL" and len(company["claims"]) == 2
 
 
 def test_a_social_video_that_arrived_by_feed_and_by_youtube_is_listed_once(tmp_path):
@@ -833,6 +820,8 @@ def test_a_social_video_that_arrived_by_feed_and_by_youtube_is_listed_once(tmp_p
         "episode_id": e, "title": "PTC and Schneider", "show": "Show I", "published": when, "speaker": "host", "timestamp": i,
         "text": f"{e} claim {i}", "tickers": ["PTC"], "run": d.name, "url": "https://example.com/p", "youtube_url": video, "link": video})
         + "\n" for e, n in (("yt:oDMzv7MN-Ks", 4), ("rss:f59b", 3)) for i in range(n)))
+    (tmp_path / "same-episodes.json").write_text(json.dumps({"pairs": [
+        {"same": True, "keep": {"id": "yt:oDMzv7MN-Ks"}, "copy": {"id": "rss:f59b"}}]}))
     out = tmp_path / "dist"
     main(["site", "--out", str(out), "--published", str(tmp_path / "published")])
     doc = json.loads((out / "social/episodes.json").read_text())
@@ -841,8 +830,9 @@ def test_a_social_video_that_arrived_by_feed_and_by_youtube_is_listed_once(tmp_p
     assert "yt_oDMzv7MN-Ks" in (out / "episodes/rss_f59b.html").read_text()
 
 
-@pytest.mark.parametrize("other", ["rss:chosen", "yt:Abcdefgh123"])
-def test_duplicate_pick_keeps_the_chosen_writeup_and_its_clock(other):
+@pytest.mark.parametrize("other,same", [("rss:chosen", {}), ("yt:Abcdefgh123", {"rss:chosen": "yt:Abcdefgh123"}),
+                                        ("yt:Abcdefgh123", {"yt:Abcdefgh123": "rss:chosen"})])
+def test_duplicate_pick_keeps_the_chosen_writeup_and_its_clock(other, same):
     """Failure seen: the Pick badge survived but the ordinary copy supplied the text and timestamp."""
     def issue(name, eid, picked, start):
         meta = {"source": "Example", "published": "2026-12-05", "youtube_url": "https://youtu.be/Abcdefgh123",
@@ -851,7 +841,7 @@ def test_duplicate_pick_keeps_the_chosen_writeup_and_its_clock(other):
         return {"name": name, "meta": {eid: meta}, "claims": claims, "scored": [], "rubric": 1}
 
     runs = [issue("ordinary", other, False, 15), issue("chosen", "rss:chosen", True, 95)]
-    catalog.merge_same_episodes(runs)
+    catalog.merge_same_episodes(runs, same)
     episode, = catalog.build_episodes(runs).values()
     assert episode["user_pick"] and episode["key_insights"] == [{"title": "chosen", "start": 95}]
     assert episode["_hosted_source"] == ("chosen", "rss:chosen")
