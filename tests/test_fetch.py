@@ -211,7 +211,7 @@ def test_transcribe_is_resumable_prefetches_and_records_failures(tmp_path, monke
     assert "transcript_source: whisper base.en (2 min)" in text and "[0:10:00] bye b" in text and "_No transcript" not in text
     calls.clear()
     fetch_mod.transcribe_run(targs(run, top=0, people=None))
-    assert calls == []  # the rerun retries nothing that finished or failed
+    assert calls == ["https://cdn.example/rss:b.mp3"]  # the rerun tries the failed download again and nothing that finished
 
 
 def test_triage_whispers_the_top_pick_and_every_other_tier_1_episode_unless_told_not_to(monkeypatch, tmp_path):

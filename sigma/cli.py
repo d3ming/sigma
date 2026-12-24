@@ -106,6 +106,20 @@ def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None, nam
             print(f"[library] warning: not ingested ({type(exc).__name__}: {exc}); run sigma library ingest {run_dir}")
 
 
+def transcribe_cmd(args) -> None:
+    run_dir = transcribe_run(args)
+    if os.environ.get("SIGMA_NO_LIBRARY"):
+        return
+    from . import library
+
+    try:
+        r = library.ingest_run(run_dir, with_claims=False)
+        print(f"[library] {r['run']}: {r['episodes']} episodes, {r['chunks']} transcript chunks searchable")
+    except Exception as exc:
+        events.note(library_failed=1)
+        print(f"[library] warning: transcripts not searchable ({type(exc).__name__}: {exc}); run sigma library ingest {run_dir}")
+
+
 def links(args) -> None:
     from . import published
 
@@ -470,17 +484,24 @@ def library_cmd(args) -> None:
         dirs = library.run_dirs(args.runs) if args.all else [Path(r) for r in args.run]
         if not dirs:
             sys.exit("[library] no run folders given (pass runs/<name> or --all)")
-        for d in dirs:
-            try:
-                from . import published
+        from . import published
 
+        failed = []
+        for d in dirs:
+            problems = []
+            try:
                 published.validate_claim_inputs(d)
-                r = library.ingest_run(d, db, transcripts=not args.no_transcripts)
-            except FileNotFoundError as exc:
-                sys.exit(f"[library] {exc}")
             except Exception as exc:
-                sys.exit(f"[library] invalid: {exc}")
-            print(f"[library] {r['run']}: {r['episodes']} episodes, {r['claims']} claims, {r['chunks']} transcript chunks -> {db}")
+                problems.append(f"claims and scores not ingested ({type(exc).__name__}: {exc})")
+            try:
+                r = library.ingest_run(d, db, transcripts=not args.no_transcripts, with_claims=not problems)
+                print(f"[library] {r['run']}: {r['episodes']} episodes, {r['claims']} claims, {r['chunks']} transcript chunks -> {db}")
+            except Exception as exc:
+                problems.append(f"transcripts not ingested ({type(exc).__name__}: {exc})")
+            if problems:
+                failed.append(f"[library] failed: {d.name}: {'; '.join(problems)}")
+        if failed:
+            sys.exit("\n".join([*failed, f"[library] {len(failed)} of {len(dirs)} runs failed"]))
     elif args.lib_cmd == "query":
         try:
             if args.transcripts:
@@ -587,7 +608,7 @@ def _main(argv=None):
     tr.add_argument("--language", required=True, help="source language code, for example zh")
     tr.add_argument("--out", required=True, help="new translation file; does not replace a source transcript")
     t.add_argument("--per-episode", type=float)
-    t.add_argument("--retry-errors", action="store_true", help="retry episodes that failed before")
+    t.add_argument("--retry-errors", action="store_true", help="also retry episodes whose audio was decoded but gave no usable transcript; a failed download is always retried")
     t.add_argument("--include-reruns", action="store_true")
     t.add_argument("--min-transcript-chars", type=int, default=5000)
     t.add_argument("--news", action="store_true", help="also whisper news/market-recap shows, last (default: skip them; a scan or custom run always does)")
@@ -823,7 +844,7 @@ def _main(argv=None):
         from . import heavy
 
         heavy.nice()
-    {"scan": scan, "transcribe": transcribe_run, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-check": rank_check, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd](args)
+    {"scan": scan, "transcribe": transcribe_cmd, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-check": rank_check, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd](args)
 
 
 if __name__ == "__main__":

@@ -131,7 +131,7 @@ def test_status_keeps_deliberately_skipped_news_out_of_pending_work(tmp_path, mo
     (run / "manifest.json").write_text(json.dumps(m))
     d = status(run)
     assert d["transcribe"]["state"] == "finished"
-    assert d["transcribe"]["whisper_pending"] == 1 and d["transcribe"]["audio_minutes_pending"] == 10
+    assert d["transcribe"]["whisper_pending"] == 2 and d["transcribe"]["audio_minutes_pending"] == 10
     assert d["transcribe"]["skipped_fixable"] == 3 and d["transcribe"]["errors"] == 1
     assert d["transcribe"]["skipped_deliberate"] == 1
     m["episodes"] = rows[:2]

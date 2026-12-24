@@ -65,7 +65,7 @@ DELIBERATE_SKIPS = ("news or market-recap", "rerun of", "no audio or YouTube sou
 
 
 def transcribe_state(run: Path, manifest: dict) -> dict:
-    from .fetch import transcriber
+    from .fetch import decoded_unusable, transcriber
     from .triage import can_whisper, verdict
 
     eps = manifest.get("episodes", [])
@@ -73,7 +73,7 @@ def transcribe_state(run: Path, manifest: dict) -> dict:
     done = sum(1 for e in eps if e.get("has_transcript"))
     missing = [e for e in eps if not e.get("has_transcript")]
     deliberate = [e for e in missing if (e.get("transcribe_skip") or "").startswith(DELIBERATE_SKIPS)]
-    todo = [e for e in missing if can_whisper(e) and not e.get("whisper_error")
+    todo = [e for e in missing if can_whisper(e) and not decoded_unusable(e)
             and not e.get("rerun") and verdict(e) is not False
             and not (e.get("transcribe_skip") or "").startswith(DELIBERATE_SKIPS)]
     pid = transcriber(run)
@@ -165,6 +165,11 @@ def restart_command(arg: str) -> str:
     return f"nohup {shlex.quote(py)} -m sigma.cli transcribe {arg} >> {arg}/transcribe.log 2>&1 &"
 
 
+def _failures(manifest):
+    return [f"{e['episode_id']}: the last attempt failed ({e['whisper_error']})"
+            for e in manifest["episodes"] if e.get("whisper_error") and not e.get("has_transcript")]
+
+
 def _custom(run, arg, manifest, out, finish, picks):
     st = out["stages"]
     tr = transcribe_state(run, manifest)
@@ -178,8 +183,10 @@ def _custom(run, arg, manifest, out, finish, picks):
         return finish("transcribe", "wait", f"Wait for transcribe to finish, then run status again (log: {arg}/transcribe.log).",
                       f"sigma status {shlex.quote(arg)}")
     if tr["whisper_pending"]:  # also after more picks were added to a run whose transcribe already ended
-        st["transcribe"] = "failed" if tr["state"] == "interrupted" else "pending"
+        failed = _failures(manifest)
+        st["transcribe"] = "failed" if failed or tr["state"] == "interrupted" else "pending"
         out["blockers"].append(f"{tr['whisper_pending']} episode(s) still to transcribe (~{tr['audio_minutes_pending']} min of audio)")
+        out["blockers"] += failed
         return finish("transcribe", "command", "Transcribe the picks without a transcript (detached; resumable).", restart_command(shlex.quote(arg)))
     if picks:
         from .transcripts import partial
@@ -194,6 +201,11 @@ def _custom(run, arg, manifest, out, finish, picks):
             return finish("transcribe", "agent", "Recover a complete transcript for each owner pick before scoring.")
         st["transcribe"] = "done"
         return _owner_picks(run, shlex.quote(arg), out, finish, {row["episode_id"] for row in picks})
+    if tr["errors"] and not tr["transcribed"]:
+        st["transcribe"] = "failed"
+        out["blockers"] += _failures(manifest)
+        return finish("transcribe", "agent", "No episode has a usable transcript: recover one, or decode the audio again with "
+                      f"`sigma transcribe {shlex.quote(arg)} --retry-errors`.")
     st["transcribe"] = "done"
     if tr["errors"]:
         out["notes"].append(f"{tr['errors']} episode(s) failed to transcribe (whisper_error); `transcribe --retry-errors` retries them")
@@ -354,11 +366,16 @@ def _ranked(run, arg, manifest, out, finish, kind):
         why = "was interrupted (no live process, no end recorded)" if tr["state"] == "interrupted" else "has not started"
         out["blockers"].append(f"transcribe {why}; {tr['whisper_pending']} episodes to whisper")
         return finish("transcribe", "command", f"Transcribe {why}: (re)start it detached; it is resumable.", restart_command(q))
+    if tr["errors"] and tr["whisper_pending"] and not tr["transcribed"]:
+        st["transcribe"] = "failed"
+        out["blockers"] += _failures(manifest)
+        return finish("transcribe", "command", "No episode has a transcript: transcribe again (detached; resumable).", restart_command(q))
     st["transcribe"] = "done"
     if tr["whisper_pending"]:
         out["notes"].append(f"transcribe finished with {tr['whisper_pending']} eligible episodes still without a transcript")
     if tr["errors"]:
-        out["notes"].append(f"{tr['errors']} episode(s) failed to transcribe (whisper_error)")
+        out["notes"].append(f"{tr['errors']} episode(s) failed to transcribe: {'; '.join(_failures(manifest)[:5])}; "
+                            f"`sigma transcribe {q}` retries failed downloads")
     if tr["skipped_deliberate"]:
         out["notes"].append(f"{tr['skipped_deliberate']} episode(s) skipped by transcription policy (see transcribe_skip in manifest.json)")
     if tr["skipped_fixable"]:

@@ -298,6 +298,12 @@ def record_failure(run_dir: Path, manifest: dict, e: dict, exc: Exception) -> di
     return rec
 
 
+def decoded_unusable(e: dict) -> bool:
+    """The audio was read and gave too little text, so another attempt gives the same result (--retry-errors forces one). Any
+    other whisper_error, such as a failed download, is retried by the next transcribe run."""
+    return e.get("whisper_error") in ("short", "empty")
+
+
 def skip_reason(e: dict, *, top: int, skip_news: bool, reruns: bool, retry: bool, tried: set, yt_left: set, budget) -> str | None:
     """Why an episode has no transcript after a transcribe run, in words the status page and the selector can show.
     None when it has one. Every episode without a transcript gets a reason: an unexplained gap looks like a bug."""
@@ -315,7 +321,7 @@ def skip_reason(e: dict, *, top: int, skip_news: bool, reruns: bool, retry: bool
     clip = next((r for r in why if r.startswith("clip of")), None)
     if clip or any(r.startswith("off-domain") for r in why):
         return f"not whispered: {clip or 'off-domain namesake'}"
-    if e.get("whisper_error") and e["episode_id"] not in tried and not retry:
+    if decoded_unusable(e) and e["episode_id"] not in tried and not retry:
         return f"an earlier whisper attempt failed ({e['whisper_error']}); not retried (--retry-errors)"
     if e.get("whisper_error"):
         return f"whisper failed: {e['whisper_error']}"
@@ -377,7 +383,7 @@ def transcribe_run(args) -> Path:
         while True:
             manifest = json.loads(path.read_text())  # re-read every pass: picks that `custom-run` adds while this runs are taken up
             todo = [e for e in manifest["episodes"] if not e["has_transcript"] and can_whisper(e)
-                    and e["episode_id"] not in tried and (retry or not e.get("whisper_error"))
+                    and e["episode_id"] not in tried and (retry or not decoded_unusable(e))
                     and not (e.get("rerun") and not reruns) and not (skip_news and is_news(e))
                     and (not (top or scan) or verdict(e) is True)]
             todo.sort(key=lambda e: (is_news(e), -e.get("triage", {}).get("score", 0),

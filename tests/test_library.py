@@ -166,6 +166,23 @@ def test_transcript_search_export_and_two_runs(tmp_path, lib, capsys):
     assert len(capsys.readouterr().out.splitlines()) == 6  # ep2 was published on 10-10
 
 
+def test_ingest_all_reaches_every_run_and_names_the_ones_that_failed(tmp_path, lib):
+    """Failure seen: `library ingest --all` stopped at the first run with an ungrounded claim, so no later run got in. That
+    run's transcripts are searchable; its claims stay out (stated rule: an ungrounded claim stops the work)."""
+    root = tmp_path / "runs"
+    (root / "2026-10-18").mkdir(parents=True)
+    (root / "2026-10-18" / "manifest.json").write_text("{")
+    bad = make_run(root, "2026-10-19", claim="Nvidia sold 4321 HBM stacks.")
+    for f in ("manifest.json", "ranked.json", "report.json"):
+        (bad / f).write_text((bad / f).read_text().replace('"ep1"', '"only-in-bad"'))
+    make_run(root, "2026-10-20")
+    with pytest.raises(SystemExit) as e:
+        main(["library", "ingest", "--all", "--runs", str(root), "--db", lib.db])
+    assert "2026-10-18" in str(e.value) and "2026-10-19" in str(e.value) and "4321" in str(e.value) and "2026-10-20" not in str(e.value)
+    assert {c["run"] for c in lib("query", "--limit", "0")} == {"2026-10-20"}
+    assert "only-in-bad" in {r["episode_id"] for r in lib("query", "--transcripts", "--text", "hybrid bonding")}
+
+
 def test_a_later_run_without_a_transcript_keeps_what_an_earlier_run_found(tmp_path, lib):
     root = tmp_path / "runs"
     main(["library", "ingest", str(make_run(root, "2026-10-20")), "--db", lib.db])

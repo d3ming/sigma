@@ -175,8 +175,9 @@ def _cites(ep: dict):
 
 
 def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: bool = True,
-               include_reused_claims: bool = False) -> dict:
-    """Replace everything the library holds for this run with the run's current contents. Returns counts."""
+               include_reused_claims: bool = False, with_claims: bool = True) -> dict:
+    """Replace everything the library holds for this run with the run's current contents. Returns counts.
+    `with_claims=False` stores the episodes and transcripts and leaves the claims and scores the library holds as they are."""
     run_dir = Path(run_dir).resolve()
     run = run_dir.name
     manifest = _read(run_dir / "manifest.json") or {}
@@ -187,6 +188,8 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
     if not (manifest.get("episodes") or report or ranked):
         raise FileNotFoundError(f"nothing to ingest in {run_dir} (need manifest.json, report.json or ranked.json)")
     filed = run_date(run, manifest, _read(run_dir / "ranked.json"), report)
+    if not with_claims:
+        report = ranked = influencer = {}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     eps: dict[str, dict] = {}
@@ -249,10 +252,11 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
     con = connect(db, write=True)
     n_chunks = 0
     with con:
-        old = [r[0] for r in con.execute("SELECT id FROM claims WHERE run=?", (run,))]
-        con.executemany("DELETE FROM claims_fts WHERE rowid=?", [(i,) for i in old])
-        con.executemany("DELETE FROM claim_tickers WHERE claim_id=?", [(i,) for i in old])
-        con.execute("DELETE FROM claims WHERE run=?", (run,))
+        if with_claims:
+            old = [r[0] for r in con.execute("SELECT id FROM claims WHERE run=?", (run,))]
+            con.executemany("DELETE FROM claims_fts WHERE rowid=?", [(i,) for i in old])
+            con.executemany("DELETE FROM claim_tickers WHERE claim_id=?", [(i,) for i in old])
+            con.execute("DELETE FROM claims WHERE run=?", (run,))
         for eid, d in eps.items():
             path = run_dir / d["file"] if d.get("file") else None
             has_t = bool(path and path.is_file())
@@ -280,7 +284,8 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
                     n_chunks += 1
         # Keep each score's first scored_at across re-ingests: the earliest score of an episode is its score.
         first = dict(con.execute("SELECT episode_id, scored_at FROM scores WHERE run=? AND kind='primary'", (run,)).fetchall())
-        con.execute("DELETE FROM scores WHERE run=? AND kind='primary'", (run,))
+        if with_claims:
+            con.execute("DELETE FROM scores WHERE run=? AND kind='primary'", (run,))
         con.executemany("INSERT INTO scores (episode_id, run, run_date, kind, score, reason, scored_at, rubric, style, "
                         "transcript_sha256, transcript_end, media_seconds) VALUES (?,?,?,'primary',?,?,?,?,?,?,?,?)",
                         [(eid, run, filed, sc, why, first.get(eid, now), ranked.get("rubric", 1), "interview",

@@ -169,6 +169,31 @@ def test_transcribe_a_custom_run_and_follow_it_with_status(monkeypatch, tmp_path
     assert manifest(failing)["episodes"][0]["whisper_error"] == "OSError" and (failing / "transcribe.failed.log").exists()
 
 
+def test_a_failed_download_is_not_ready_until_a_rerun_transcribes_it_and_search_finds_it(monkeypatch, tmp_path, capsys):
+    """Failures seen: status said transcribe=done with 0 of 1 transcripts and a rerun skipped the episode; and an episode
+    that was only transcribed was missing from `sigma search`."""
+    monkeypatch.setenv("SIGMA_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("SIGMA_NO_LIBRARY")
+    run = custom_run(tmp_path, [pick()])
+    monkeypatch.setattr(whisper, "available", lambda: True)
+
+    def refused(url, budget):
+        raise whisper.DownloadError("ConnectionError", 4, ["ConnectionError"] * 4, True)
+
+    monkeypatch.setattr(whisper, "transcribe", refused)
+    main(["transcribe", str(run)])
+    d = status.inspect_run(run)
+    STATUS_SHAPE.validate(d)
+    assert d["stage"] == "transcribe" and d["stages"]["transcribe"] == "failed" and d["next"]["type"] == "command"
+    segments = [{"start": 0, "speaker": None, "text": "widget margins " * 500}]
+    monkeypatch.setattr(whisper, "transcribe", lambda url, budget: (budget.spend(180) or segments, 180.0, 180.0))
+    main(["transcribe", str(run)])
+    assert status.inspect_run(run)["stages"]["transcribe"] == "done"
+    capsys.readouterr()
+    main(["search", "--text", "widget margins", "--json"])
+    assert [e["episode_id"] for e in json.loads(capsys.readouterr().out)["episodes"]] == ["rss:friar"]
+
+
 def test_a_youtube_bot_check_waits_then_retries_once_then_gives_up_for_the_run(monkeypatch, tmp_path):
     run = custom_run(tmp_path, [pick(episode_id="yt:xyz", audio_url=None, youtube_id="xyz", title="Altman, staying human"),
                                 pick(title="Friar on compute")])
