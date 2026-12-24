@@ -1545,7 +1545,7 @@ def index_md(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
             + [f"- [{FEED_NAME}]({absu('/index.md')}): selected podcast episodes and creator videos, newest first"] \
             + ([f"- [{X_NAME}]({absu('/x.md')}): the day's edition from the X accounts Sigma follows"] if eds else []) + ["", "## Issues", ""]
         out += [f"- {mlink(issue_title(r), absu(run_md_path(r['name'])))}: {plural(len(shown(r)), 'episode')}, {plural(len(r['claims']), 'claim')}"
-                for r in runs]
+                for r in runs if shown(r)]
         top = feed_rows(reg, ireg)
         if top:
             out += ["", f"## {FEED_NAME}", ""]
@@ -1572,7 +1572,7 @@ def llms_txt(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
     top_p = sorted(people.values(), key=lambda p: (-len(p["claims"]), p["name"]))[:15]
     n_claims = sum(len(r["claims"]) for r in runs)
     out = ["# Sigma", "", "> " + SUMMARY, "",
-           f"{plural(len(runs), 'issue')}, {plural(len(reg), 'episode')}, {plural(n_claims, 'claim')} so far. A claim is one falsifiable sentence, paraphrased from "
+           f"{plural(sum(bool(shown(r)) for r in runs), 'issue')}, {plural(len(reg), 'episode')}, {plural(n_claims, 'claim')} so far. A claim is one falsifiable sentence, paraphrased from "
            "the episode, with the speaker, tickers and a link that opens the episode at that moment (YouTube when known). "
            "Claims are what a speaker said, not verified facts and not investment advice; cite speaker, show, date and the link.", "",
            "How to use: for a broad question read all of llms-full.txt. For one ticker open /tickers/SYM.md "
@@ -1593,7 +1593,7 @@ def llms_txt(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
     if runs:
         out += ["## Issues", ""]
         out += [f"- [{issue_title(r)}]({absu(run_md_path(r['name']))}): {r['kind']}, {plural(len(shown(r)), 'episode')}, {plural(len(r['claims']), 'claim')} "
-                f"([JSONL]({absu('/runs/' + quote(r['name']) + '/claims.jsonl')}){themes_json_md(r)})" for r in runs]
+                f"([JSONL]({absu('/runs/' + quote(r['name']) + '/claims.jsonl')}){themes_json_md(r)})" for r in runs if shown(r)]
         out.append("")
     out += ["## Indexes", "",
             f"- [{SENTIMENT_NAME}]({absu(md_of(SENTIMENT_PATH))}): the market, rates and credit, then US-listed tickers, ranked by how bullish or bearish the sources are, recent items counting most, "
@@ -1625,7 +1625,7 @@ def llms_txt(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
 def llms_full(runs: list[dict], reg: dict) -> str:
     out = ["# Sigma: all claims", "", "> " + SUMMARY, "", NOTE, "",
            f"Newest issue first; inside an issue, episodes in the issue's order, claims by speaker timestamp. Index: {absu('/llms.txt')}", ""]
-    for r in runs:
+    for r in filter(shown, runs):
         out += [f"## {issue_title(r)} ({r['name']})", ""]
         out += themes_md(r, reg, 3)
         for e in shown(r):
