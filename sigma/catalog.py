@@ -11,7 +11,6 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import claimdedupe, clock
-from .creators import norm_show
 from .library import run_date
 from .links import is_episode_link, yt_id
 from .manifest import kind as run_kind

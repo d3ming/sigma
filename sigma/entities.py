@@ -118,7 +118,7 @@ def unknown_names(ent: Entities, claims: list[dict], min_claims: int = NEW_NAME_
             "people": [(n, k) for n, k in ppl.most_common() if k >= min_claims]}
 
 
-# ---------------------------------------------------------------- commands: sigma entities check | backfill
+# ---------------------------------------------------------------- command: sigma entities check
 
 def _published_claims(published: Path):
     """(runs, episode registry, people) for the checks, reading published/ as `sigma site` does; page addresses are not needed here."""
@@ -167,38 +167,10 @@ def check_cmd(args) -> None:
     for n, k in new["companies"]:
         print(f'[entities] new company: "{slug(n)}": {{"name": "{n}", "kind": "private"}}  ({k} claims)')
     for n, k in new["people"]:
-        print(f'[entities] person with no company: "{slug(n)}"  ({k} claims; `sigma entities backfill` suggests one from their role)')
+        print(f'[entities] person with no company: "{slug(n)}"  ({k} claims)')
     for s in shows:
         print(f'[entities] show with no topic: "{person_slug(s)}"  ({s})')
     print(f"[entities] {len(bad)} problems, {len(new['companies'])} new companies, {len(new['people'])} people without a company, "
           f"{len(shows)} shows without a topic")
     if bad:
         raise SystemExit(1)
-
-
-def backfill_cmd(args) -> None:
-    """Suggest a company for each person without one, from the role the claims gave ("Amazon CEO" -> Amazon, CEO). --write adds
-    them to entities.json; a person who already has an entry is never touched."""
-    path = Path(args.file or entities_file())
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    ent = load(path)
-    _, _, people = _published_claims(Path(args.published))
-    found = {}
-    for ps, p in sorted(people.items()):
-        if ps in (raw.get("people") or {}):
-            continue
-        for role, _ in p["roles"].most_common():
-            hits = title_hits(ent, role, 3)
-            if len(hits) == 1:
-                name = ent.companies[hits[0]].get("name") or hits[0]
-                left = re.sub(re.escape(name), "", role, flags=re.I).strip(" ,;:-()/")
-                left = re.sub(r"^(of|at|from)\s+|\s+(of|at|from)$", "", left, flags=re.I).strip(" ,;:-()/")
-                found[ps] = {"name": p["name"], "affiliations": [{"company": hits[0], "role": left}]}
-                break
-    for ps, v in found.items():
-        a = v["affiliations"][0]
-        print(f'[entities] {v["name"]} -> {a["company"]}' + (f' ({a["role"]})' if a["role"] else ""))
-    if args.write and found:
-        raw.setdefault("people", {}).update(found)
-        path.write_text(json.dumps(raw, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
-    print(f"[entities] {len(found)} suggested" + (f", written to {path.name}" if args.write and found else "; run with --write to add them"))

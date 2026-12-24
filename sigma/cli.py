@@ -468,7 +468,7 @@ def x_cmd(args) -> None:
 def source_cmd(args) -> None:
     from . import sources
 
-    (sources.add_cmd if args.src_cmd == "add" else sources.review_cmd)(args)
+    sources.add_cmd(args)
 
 
 def edit_cmd(args) -> None:
@@ -480,7 +480,7 @@ def edit_cmd(args) -> None:
 def entities_cmd(args) -> None:
     from . import entities
 
-    (entities.check_cmd if args.ent_cmd == "check" else entities.backfill_cmd)(args)
+    entities.check_cmd(args)
 
 
 def library_cmd(args) -> None:
@@ -773,15 +773,13 @@ def _main(argv=None):
     si.add_argument("--out", default="dist")
     si.add_argument("--published", default=str(data_root() / "published"))
     si.add_argument("--base-url", default=None, help="public origin for absolute URLs (env SIGMA_BASE_URL)")
-    en = sub.add_parser("entities", help="entities.json (topics, companies, people, lenses): list what is missing, suggest companies for people")
+    en = sub.add_parser("entities", help="entities.json (topics, companies, people, lenses): list what is missing")
     esub = en.add_subparsers(dest="ent_cmd", required=True)
     ecom = argparse.ArgumentParser(add_help=False)
     ecom.add_argument("--file", help="entities file (default entities.json)")
     ecom.add_argument("--published", default=str(data_root() / "published"))
     esub.add_parser("check", parents=[ecom], help="new companies and people with 3+ claims, shows with no topic; exit 1 on a broken reference")
-    ebf = esub.add_parser("backfill", parents=[ecom], help="suggest a company for people without one, from the role their claims gave")
-    ebf.add_argument("--write", action="store_true", help="add the suggestions to entities.json")
-    so = sub.add_parser("source", help="sources.yaml: add a show from an Apple Podcasts, YouTube or feed url, or review tiers against scores")
+    so = sub.add_parser("source", help="sources.yaml: add a show from an Apple Podcasts, YouTube or feed url")
     ssub = so.add_subparsers(dest="src_cmd", required=True)
     scom = argparse.ArgumentParser(add_help=False)
     scom.add_argument("--sources", default=str(data_root() / "sources.yaml"))
@@ -796,8 +794,6 @@ def _main(argv=None):
     sad.add_argument("--id", help="override the source id (default: slug of the name)")
     sad.add_argument("--news", action="store_true", help="daily news or market-recap show: not whispered unless transcribe --news")
     sad.add_argument("--dry-run", action="store_true")
-    srv = ssub.add_parser("review", parents=[scom], help="per source: scored episodes, mean score, and whether the tier fits")
-    srv.add_argument("--published", default=str(data_root() / "published"))
     from . import xdaily
 
     xd = sub.add_parser("x", help="daily X edition: status, scan-check, prep, check, publish, prune (see skills/x-daily)")

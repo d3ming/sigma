@@ -15,7 +15,7 @@ DEFAULTS = {"preferred_source": "rss", "fallback": [], "transcripts": ["podcast_
 class Source:
     id: str
     name: str
-    tier: int  # 1: transcribe every non-news episode, so a show earns it (`sigma source review`); 2: triage picks its best episodes, a new show starts here; 3: low priority, at most t3_weekly_cap a week
+    tier: int  # 1: transcribe every non-news episode, so a show earns it; 2: triage picks its best episodes, a new show starts here; 3: low priority, at most t3_weekly_cap a week
     style: str = "interview"  # interview (default) or influencer (a creator who picks stocks): influencer episodes are scored apart.
     # Social is the YouTube side, so an influencer needs `youtube:` (load_sources refuses it otherwise); if the creator also has a
     # podcast feed, keep it as a second route with `preferred_source: ytdlp, fallback: [rss]`.

@@ -1,29 +1,24 @@
-"""Onboarding a show: `sigma source add <url>` puts it in sources.yaml, `sigma source review` says which tiers the scores support.
+"""Onboarding a show: `sigma source add <url>` puts it in sources.yaml.
 
 `--style influencer` marks a creator who picks stocks: those episodes are scored apart from interviews (sigma/rank.py).
 
 A new show starts at tier 2: triage picks its best episodes for transcription and the rest wait. Tier 1 means every
-non-news episode is transcribed, so a show earns it by scoring well (see `review`), not by being liked.
+non-news episode is transcribed, so a show earns it by scoring well, not by being liked.
 """
 from __future__ import annotations
 
 import json
 import re
-import statistics
 import sys
 import urllib.parse
-from collections import defaultdict
 from datetime import date
 from pathlib import Path
 
 from .config import Source, load_sources
 from .entities import slug
 from .links import get_json, similar
-from .publication_policy import MIN_SCORE
 from .showlinks import fill, name_like
 
-PROMOTE_MIN_EPISODES, PROMOTE_MEAN, PROMOTE_SHARE = 3, 6.0, 0.5
-DEMOTE_MIN_EPISODES, DEMOTE_MEAN = 5, 5.0  # tier 1 -> 2: 5+ scored and a mean under 5
 YOUTUBE = re.compile(r"(?:youtube\.com|youtu\.be)/", re.I)
 APPLE = re.compile(r"podcasts\.apple\.com/.*?/id(\d+)", re.I)
 
@@ -121,7 +116,7 @@ def add_cmd(args) -> None:
     hit = find_existing(existing, found["name"], found["rss"], found["itunes_id"], found["youtube_channel_id"], chans)
     if hit:
         print(f'[source] already a source: "{hit.name}" ({hit.id}), tier {hit.tier}; nothing added. '
-              f'Change the tier by editing its line in {sources_path.name} (`sigma source review` says when).')
+              f'Change the tier by editing its line in {sources_path.name}.')
         return
     name = args.name or found["name"]
     if not name or not (found["rss"] or found["youtube_channel_id"]):
@@ -169,61 +164,4 @@ def add_cmd(args) -> None:
     if found.get("apple_hint"):
         print(f"[source] Apple has a podcast with this name: {found['apple_hint']}. If it is the same show and still active, "
               "add its feed by hand (rss and itunes_id); it was not attached")
-    print(f"[source] the next scan fetches it. After {PROMOTE_MIN_EPISODES} scored episodes `sigma source review` suggests a tier.")
-
-
-def stats_by_source(sources: list[Source], published: Path) -> dict:
-    """{source id: scores, newest first} from published/, matching a show to its source by name or alias. These are interview scores
-    only (the site's episode registry leaves influencer episodes out), so a `style: influencer` source has none to review yet."""
-    from . import catalog
-
-    reg = catalog.build_episodes(catalog.load_runs(published))
-    by_name = {}
-    for s in sources:
-        for n in [s.name, *s.aliases]:
-            by_name[norm(n)] = s.id
-    scores: dict[str, list] = defaultdict(list)
-    for e in sorted(reg.values(), key=lambda e: e.get("published") or "", reverse=True):
-        sid = by_name.get(norm(e.get("show") or ""))
-        if sid and isinstance(e.get("score"), int):
-            scores[sid].append(e["score"])
-    return scores
-
-
-def advice(tier: int, scores: list[int], bar: int) -> str:
-    """A suggestion, never an edit: the tier is changed by hand in sources.yaml. A tier-2 show's scores come from the episodes triage
-    chose to transcribe, so they run high; treat `promote to tier 1` as a prompt to look, not a verdict."""
-    n = len(scores)
-    mean = statistics.mean(scores) if n else 0
-    share = sum(s >= bar for s in scores) / n if n else 0
-    if tier == 2 and n >= PROMOTE_MIN_EPISODES and mean >= PROMOTE_MEAN and share >= PROMOTE_SHARE:
-        return "promote to tier 1"
-    if tier == 1 and n >= DEMOTE_MIN_EPISODES and mean < DEMOTE_MEAN:
-        return "consider tier 2"
-    if tier == 2 and n < PROMOTE_MIN_EPISODES:
-        return f"{PROMOTE_MIN_EPISODES - n} more scored episodes to judge" if n else "no scored episodes yet"
-    return "keep"
-
-
-def review_cmd(args) -> None:
-    from .catalog import person_slug
-
-    sources, _ = load_sources(args.sources)
-    scores = stats_by_source(sources, Path(args.published))
-    ents = json.loads(Path(args.entities).read_text(encoding="utf-8")) if Path(args.entities).exists() else {}
-    links = {}
-    if Path(args.links).exists():
-        import yaml
-
-        links = yaml.safe_load(Path(args.links).read_text()) or {}
-    rows = []
-    for s in sources:
-        sc = scores.get(s.id, [])
-        gaps = [g for g, bad in (("topics", not (ents.get("show_topics") or {}).get(person_slug(s.name))),
-                                 ("links", not all((links.get(s.id) or {}).get(f) for f in ("apple", "youtube")))) if bad]
-        rows.append((s, sc, advice(s.tier, sc, MIN_SCORE), gaps))
-    print(f"{'source':34} tier  n  mean  >={MIN_SCORE}  advice")
-    for s, sc, adv, gaps in sorted(rows, key=lambda r: (r[0].tier, r[0].id)):
-        mean = f"{statistics.mean(sc):4.1f}" if sc else "   -"
-        share = f"{sum(x >= MIN_SCORE for x in sc)}/{len(sc)}" if sc else "-"
-        print(f"{s.name[:34]:34} {s.tier:>4} {len(sc):>2}  {mean}  {share:>4}  {adv}" + (f"  (missing: {', '.join(gaps)})" if gaps else ""))
+    print("[source] the next scan fetches it")
