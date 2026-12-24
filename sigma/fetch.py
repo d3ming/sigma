@@ -12,9 +12,10 @@ from pathlib import Path
 
 import yaml
 
-from . import events
+from . import events, same, xlinks
 from .clock import PACIFIC
 from .config import load_sources
+from .episode_search import exported_links
 from .ingest import Episode, discover
 from .people import apply_source_tiers, discover_people, load_people
 from .ingest import is_rerun, same_episode
@@ -131,7 +132,8 @@ def scan(args) -> Path:
         raise SystemExit(f"[scan] {run_dir} is a {prior.get('kind') or 'kind-less'} run, not a {kind} run; pick another name")
     if prior and {k: (prior.get("window") or {}).get(k) for k in span} != span:
         raise SystemExit(f"[scan] {run_dir} covers {prior.get('window')}, not {span}; pick another name")
-    have = {e["episode_id"] for e in (prior or {}).get("episodes", [])}
+    known = same.load(run_dir.parent.parent)
+    have = {known.get(e["episode_id"], e["episode_id"]) for e in (prior or {}).get("episodes", [])}
     if prior:
         print(f"[run] {run_dir} exists ({len(have)} episodes); adding only new ones")
     manifest = {"run_at": now.isoformat(timespec="seconds"), "kind": kind,
@@ -167,16 +169,17 @@ def scan(args) -> Path:
     eps.sort(key=lambda e: (e.source_id.startswith("person:"), e.tier, -e.published_at.timestamp()))
     todo, queued = [], set()
     for ep in eps:
-        if ep.id in have:
+        kept = known.get(ep.id, ep.id)
+        if kept in have:
             continue
         if getattr(args, "youtube_mirror", False) and "youtube_mirror" not in (ep.methods or []):
             ep.methods = [m for m in (ep.methods or ["podcast_transcript", "whisper"]) if m != "whisper"] + \
                 ["youtube_mirror", "whisper"]
-        if ep.id in queued or any(same_episode(ep, k) for k in todo):
+        if kept in queued or any(same_episode(ep, k) for k in todo):
             manifest["skipped_seen"].append(ep.id)
             print(f"[dedupe] skip {ep.id}")
             continue
-        queued.add(ep.id)
+        queued.add(kept)
         todo.append(ep)
     # Transcript lookups are network-bound and independent, so run them side by side. Whisper is CPU-bound and shares the
     # budget, so a run that may whisper stays sequential.
@@ -217,6 +220,7 @@ def scan(args) -> Path:
     events.note(episodes=len(final["episodes"]), new=len(new["episodes"]), skipped_seen=len(new["skipped_seen"]),
                 sources=len(health), source_errors=len(bad))
     if args.no_transcribe:
+        same.record_run(run_dir)
         print(f"[scan] transcribe later: sigma transcribe {run_dir}")
     else:
         pid = queue_transcribe(run_dir, args.minutes, python, args.news, args.top, args.people or None, not args.no_tier1_floor)
@@ -528,6 +532,7 @@ class ReuseIndex:
     def __init__(self, runs: Path, exclude: Path | None = None):
         self.by: dict[str, list] = {}
         self.identities = {}
+        self.same = same.load(runs.parent)
         for mp in sorted(runs.glob("*/manifest.json")):
             if exclude and mp.parent.resolve() == exclude.resolve():
                 continue
@@ -541,6 +546,14 @@ class ReuseIndex:
                 if e.get("has_transcript"):
                     for k in self.keys(e):
                         self.by.setdefault(k, []).append((mp.parent, e))
+        for eid, rows in exported_links(runs.parent).items():
+            if saved := self.identities.get(f"id:{eid}"):
+                for k in (k for row in rows for k in self.apple_keys(row.get("apple_url"))):
+                    self.identities.setdefault(k, saved)
+
+    @staticmethod
+    def apple_keys(*urls: str | None) -> list[str]:
+        return [f"id:apple:{link[1]}" for url in urls if url and (link := xlinks.classify(url)) and link[0] == "apple"]
 
     @staticmethod
     def keys(e: dict) -> list[str]:
@@ -549,13 +562,16 @@ class ReuseIndex:
             ks.append(f"youtube:{video}")
         if norm_audio(e.get("audio_url")):
             ks.append(f"audio:{norm_audio(e.get('audio_url'))}")
-        return ks
+        return ks + ReuseIndex.apple_keys(e.get("url"), (e.get("listen_links") or {}).get("apple_url"))
+
+    def kept(self, eid: str) -> str:
+        return self.same.get(eid, eid)
 
     def identity(self, e: dict):
-        for k in self.keys(e):
-            if k in self.identities:
-                return self.identities[k]
-        return None
+        """The saved row e names: by its own id, video, enclosure or Apple page (saved with it or found at export), and from a
+        copy to the episode kept."""
+        row = next((self.identities[k] for k in self.keys(e) if k in self.identities), None)
+        return row and self.identities.get(f"id:{self.kept(row['episode_id'])}", row)
 
     def best(self, e: dict) -> Copy | None:
         """The fullest complete copy of this episode's own media (sigma.transcripts.choose) long enough to stand as its

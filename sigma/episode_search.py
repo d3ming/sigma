@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import library, transcripts, xlinks
+from . import library, same, transcripts, xlinks
 from .links import get_json
 from .paths import data_root
 
@@ -45,7 +45,12 @@ def exported_links(root: Path) -> dict[str, list[dict]]:
 
 
 def search(args, root: Path) -> dict:
-    published, aliases, names = published_catalog(args.site, bool(args.person)) if args.site else ({}, {}, {})
+    published, merged, names = published_catalog(args.site, bool(args.person)) if args.site else ({}, {}, {})
+    copies = same.load(root)
+
+    def kept(eid: str) -> str:
+        return copies.get(merged.get(eid, eid), merged.get(eid, eid))
+
     db = root / "library.sqlite"
     local, speakers, hits = {}, {}, {}
     has_library = db.is_file()
@@ -53,33 +58,32 @@ def search(args, root: Path) -> dict:
         local, speakers = library.episode_catalog(db)
         if args.text:
             for hit in library.search_transcripts(db, args.text, since=args.since, until=args.until, limit=0):
-                hits.setdefault(aliases.get(hit["episode_id"], hit["episode_id"]), hit)
+                hits.setdefault(kept(hit["episode_id"]), hit)
     if not has_library and not args.site:
         raise ValueError("no local library; select SIGMA_DATA_ROOT or pass --site to search published episodes")
 
     episode, exported = args.episode, {}
     if episode:
         exported = exported_links(root)
-        episode = aliases.get(episode, episode)
+        episode = kept(episode)
         if episode.startswith(("http://", "https://")):
             url = xlinks.resolve(episode)
             episode = xlinks.classify(url) or url
     terms = re.findall(r'"([^"]+)"', library.fts_query(args.text).casefold()) if args.text else []
     rows = []
-    local_ids = {}
-    for eid in local:
-        local_ids.setdefault(aliases.get(eid, eid), []).append(eid)
-    for eid in published.keys() | local_ids.keys():
-        ids = local_ids.get(eid, [])
-        live = published.get(eid, {})
-        record = local.get(eid) or (local[ids[0]] if ids else {})
+    members: dict[str, list[str]] = {}
+    for eid in sorted(published.keys() | local.keys()):
+        members.setdefault(kept(eid), []).append(eid)
+    for eid, ids in members.items():
+        ids.sort(key=lambda i: i != eid)
+        live = next((published[i] for i in ids if i in published), {})
+        record = next((local[i] for i in ids if i in local), {})
         row = {**record, **live}
         date = (row.get("published") or "")[:10]
         title = row.get("title") or eid
         show = row.get("show") or ""
         source = row.get("youtube_url") or row.get("url")
-        if episode and not any(episode in link_keys(key, local.get(key, {}), live if key == eid else {}, *exported.get(key, []))
-                               for key in {eid, *ids}):
+        if episode and not any(episode in link_keys(key, local.get(key, {}), published.get(key, {}), *exported.get(key, [])) for key in ids):
             continue
         if (args.since and date < args.since) or (args.until and (not date or date > args.until)):
             continue
@@ -100,7 +104,7 @@ def search(args, root: Path) -> dict:
     for row in rows:
         eid = row["episode_id"]
         hit = hits.get(eid)
-        candidates = [eid, *local_ids.get(eid, [])]
+        candidates = [*members[eid]]
         if hit:
             candidates.insert(0, hit["episode_id"])
         local_copy = None

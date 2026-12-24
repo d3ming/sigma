@@ -21,6 +21,7 @@ from .ingest import Episode, parse_date, same_episode
 from .manifest import update as update_manifest
 
 REQUIRED = ("episode_id", "title", "show", "published")
+MEDIA = ("episode_id", "title", "published", "url", "audio_url", "youtube_id", "duration")
 
 
 def candidate(ep: Episode, finder: str, person: ppl.Person | None = None, query: str | None = None) -> dict:
@@ -168,10 +169,10 @@ def build_run(run_dir: Path, picks: list[dict], note: str | None = None, sources
     for pick in picks:
         pick = dict(pick)
         identity = reuse.identity({**pick, "source": pick["show"]})
-        if identity:
-            pick["episode_id"] = identity["episode_id"]
+        if identity and identity["episode_id"] != pick["episode_id"]:
+            pick.update({k: identity.get(k) for k in MEDIA}, show=identity["source"])
         ep = to_episode(pick)
-        existing = next((h for h in have if same_episode(ep, h)), None)
+        existing = next((h for h in have if reuse.kept(h.id) == reuse.kept(ep.id) or same_episode(ep, h)), None)
         if pick.get("user_pick"):
             marked.add(existing.id if existing else ep.id)
         if existing:

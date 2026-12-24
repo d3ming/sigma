@@ -18,7 +18,7 @@ import random
 import re
 from pathlib import Path
 
-from . import ranked as ranking_rules, transcripts
+from . import ranked as ranking_rules, same, transcripts
 
 ANCHOR_SECONDS = 30
 RANK_DIR = "rank"
@@ -192,20 +192,6 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
             "influencer": len(irows), "influencer_batches": len(igroups), "influencer_to_score": len(itodo), "influencer_stored": len(ireuse)}
 
 
-def _fingerprint(run_dir: Path, row: dict) -> str | None:
-    """Same transcript on two feeds -> same fingerprint. Samples three slices (25/50/75%) so a shared pre-roll or intro
-    at the start does not make two different episodes look alike."""
-    md = run_dir / row["file"]
-    if not md.exists():
-        return None
-    body = md.read_text().partition("## Transcript")[2]
-    text = re.sub(r"\W+", " ", re.sub(r"\[[\d:]+\]\s*", "", body).lower()).strip()
-    if len(text) < 2000:
-        return None
-    n = len(text)
-    return hashlib.sha1("|".join(text[int(n * f):int(n * f) + 300] for f in (0.25, 0.5, 0.75)).encode()).hexdigest()
-
-
 def apply_tier3(ranked: list[dict], picks: set[str]) -> tuple[list[dict], list[str]]:
     """prompts/rank.md: at most 2 tier-3 episodes, and none in ranks 1-3. The rule spans batches, so the merge enforces it."""
     t3 = [r for r in ranked if r["tier"] == 3 and r["episode_id"] not in picks]
@@ -260,7 +246,7 @@ def check_reader(out: Path) -> list[str]:
 
 
 def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bool = True, influencer: bool = False) -> dict:
-    """Merge rank/batch-*-out.json and rank/stored.json into ranked.json data. Same transcript on two feeds keeps the
+    """Merge rank/batch-*-out.json and rank/stored.json into ranked.json data. Two copies of one episode (sigma.same) keep the
     higher-scored row (then better tier); order is score, tier, newest first (prompts/rank.md). `ranking=False` (a
     daily's scores.json) keeps every scored episode, so the tier-3 cap is not applied. `influencer=True` merges the influencer
     batches (influencer-*-out.json, influencer-stored.json) for scores-influencer.json and accepts only influencer
@@ -294,13 +280,13 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
         if r["episode_id"] not in seen_ids:
             seen_ids.add(r["episode_id"])
             rows2.append(r)
-    best: dict[str, dict] = {}
+    copies, best = same.load(run_dir.resolve().parent.parent), {}
     for r in sorted(rows2, key=lambda r: (-r["score"], r["tier"], r["episode_id"])):
-        fp = _fingerprint(run_dir, by_id[r["episode_id"]]) or r["episode_id"]
-        if fp in best:
+        kept = copies.get(r["episode_id"], r["episode_id"])
+        if kept in best:
             dropped.append(r["title"])
         else:
-            best[fp] = r
+            best[kept] = r
     ranked = sorted(best.values(), key=lambda r: (-r["score"], r["tier"], "".join(chr(255 - ord(c)) for c in r["published"][:10]),
                                                   r["episode_id"]))
     ranked, cut = apply_tier3(ranked, ranking_rules.owner_pick_ids(man)) if ranking and not influencer else (ranked, [])
