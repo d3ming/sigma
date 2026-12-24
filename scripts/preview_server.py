@@ -3,7 +3,7 @@
     python3 scripts/preview_server.py [--port 8787]
 
 Mirrors vercel.json's cleanUrls (/signals/ and /sentiment both resolve). Only stdlib here; the build is `python -m sigma.site`.
-The Vercel function in api/ (site search) does not run locally. The server binds to 127.0.0.1 only."""
+The server binds to 127.0.0.1 only."""
 from __future__ import annotations
 
 import argparse
