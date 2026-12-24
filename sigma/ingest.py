@@ -48,12 +48,6 @@ def canonical_id(guid: str | None, youtube_id: str | None, link: str | None) -> 
     return "url:" + hashlib.sha1((link or "").encode()).hexdigest()[:16]
 
 
-def different_youtube_videos(first_id: str, second_id: str, first_video: str | None = None, second_video: str | None = None) -> bool:
-    first_video = first_video or (first_id[3:] if first_id.startswith("yt:") else None)
-    second_video = second_video or (second_id[3:] if second_id.startswith("yt:") else None)
-    return bool(first_video and second_video and first_video != second_video)
-
-
 def parse_date(value: str | None) -> datetime | None:
     if not value:
         return None
@@ -261,26 +255,24 @@ def video_id(ep) -> str | None:
     return yt_id(linked[1]) if linked else None
 
 
-def counterparts(first, second) -> bool:
-    from .links import durations_agree, strict_similar
+def same_episode(a: Episode, b: Episode) -> bool:
+    """Whether two listings are one episode, before either has a transcript. It leans to no: a wrong yes loses an episode for good,
+    a wrong no costs one transcription and sigma.same joins the two afterwards."""
+    from .links import durations_agree, strict_similar, title_match, title_numbers
 
-    if getattr(first, "source_id", None) != getattr(second, "source_id", None):
+    if a.id == b.id:
+        return True
+    if video_id(a) and video_id(b):
+        return video_id(a) == video_id(b)
+    if title_numbers(a.title) != title_numbers(b.title):
         return False
-    a, b = video_id(first), video_id(second)
-    if a and b:
-        return a == b
-    if first.id.startswith("yt:") == second.id.startswith("yt:"):
+    lengths = durations_agree(a.duration, b.duration)
+    if lengths is False or abs((a.published_at - b.published_at).total_seconds()) > 2 * 86400:
         return False
-    def published(ep):
-        value = getattr(ep, "published_at", None)
-        return value if isinstance(value, datetime) else parse_date(value)
-    x, y = published(first), published(second)
-    if not x or not y or abs((x - y).total_seconds()) > 2 * 86400:
-        return False
-    if re.findall(r"\d+(?:[.,]\d+)*", first.title) != re.findall(r"\d+(?:[.,]\d+)*", second.title):
-        return False
-    return (strict_similar(first.title, second.title) >= 0.96 and len(first.title.split()) >= 4
-            and durations_agree(getattr(first, "duration", None), getattr(second, "duration", None)) is True)
+    one_feed = a.source_name == b.source_name and a.id.startswith("yt:") == b.id.startswith("yt:")
+    if one_feed and a.published_at.date() == b.published_at.date():
+        return title_match(a.title, b.title) >= 0.8
+    return bool(lengths) and strict_similar(a.title, b.title) >= 0.96 and len(a.title.split()) >= 4
 
 
 def publisher_videos(episode) -> set[str]:
@@ -344,7 +336,7 @@ def find(src: Source, now: datetime, days: int, health: dict | None = None) -> t
             for episode in found:
                 if video_id(episode) or not candidate_counterparts(episode, videos):
                     continue
-                direct = [video for video in videos if counterparts(episode, video)]
+                direct = [video for video in videos if same_episode(episode, video)]
                 if len(direct) == 1:
                     episode.youtube_id = direct[0].youtube_id
                     continue
@@ -357,7 +349,7 @@ def find(src: Source, now: datetime, days: int, health: dict | None = None) -> t
                 if len(matches) == 1:
                     episode.youtube_id = matches[0].youtube_id
             for video in videos:
-                match = next((e for e in found if counterparts(e, video)), None)
+                match = next((e for e in found if same_episode(e, video)), None)
                 if match:
                     match.youtube_id = video.youtube_id
                 else:

@@ -17,26 +17,10 @@ from pathlib import Path
 
 from . import people as ppl
 from .fetch import ReuseIndex, write_episode
-from .ingest import Episode, different_youtube_videos, parse_date
+from .ingest import Episode, parse_date, same_episode
 from .manifest import update as update_manifest
-from .transcribe import title_match
 
-DATE_SLACK_DAYS = 2  # the same episode is posted a day or two apart on podcast apps and YouTube
 REQUIRED = ("episode_id", "title", "show", "published")
-
-
-def same_episode(a: dict, b: dict) -> bool:
-    """Same id, or nearly the same title published within a couple of days (an episode and its YouTube copy)."""
-    if a["episode_id"] == b["episode_id"]:
-        return True
-    if a.get("youtube_id") and a.get("youtube_id") == b.get("youtube_id"):
-        return True
-    if different_youtube_videos(a["episode_id"], b["episode_id"], a.get("youtube_id"), b.get("youtube_id")):
-        return False
-    da, db = parse_date(a["published"]), parse_date(b["published"])
-    if not da or not db or abs((da - db).total_seconds()) > DATE_SLACK_DAYS * 86400:
-        return False
-    return title_match(a["title"], b["title"]) >= 0.8
 
 
 def candidate(ep: Episode, finder: str, person: ppl.Person | None = None, query: str | None = None) -> dict:
@@ -52,7 +36,7 @@ def merge_candidates(found: list[dict]) -> list[dict]:
     """Collapse the same episode found by several searches; a copy with audio goes first so its id and links lead."""
     out: list[dict] = []
     for c in sorted(found, key=lambda c: not c["audio_url"]):
-        dup = next((o for o in out if same_episode(o, c)), None)
+        dup = next((o for o in out if same_episode(to_episode(o), to_episode(c))), None)
         if not dup:
             out.append(c)
             continue
@@ -171,7 +155,7 @@ def build_run(run_dir: Path, picks: list[dict], note: str | None = None, sources
     prior = json.loads(path.read_text()) if path.exists() else None
     if prior and prior.get("kind") != "custom":
         sys.exit(f"[custom-run] {run_dir} is a {prior.get('kind') or 'daily/weekly'} run, not a custom run; pick another name")
-    have = [{"episode_id": e["episode_id"], "youtube_id": e.get("youtube_id"), "title": e["title"], "published": e["published"]} for e in (prior or {}).get("episodes", [])]
+    have = [to_episode({**e, "show": e["source"]}) for e in (prior or {}).get("episodes", [])]
     run_dir.mkdir(parents=True, exist_ok=True)
     reuse = ReuseIndex(run_dir.parent, exclude=run_dir)
     tiers = None
@@ -186,14 +170,14 @@ def build_run(run_dir: Path, picks: list[dict], note: str | None = None, sources
         identity = reuse.identity({**pick, "source": pick["show"]})
         if identity:
             pick["episode_id"] = identity["episode_id"]
-        existing = next((h for h in have if same_episode(pick, h)), None)
+        ep = to_episode(pick)
+        existing = next((h for h in have if same_episode(ep, h)), None)
         if pick.get("user_pick"):
-            marked.add(existing["episode_id"] if existing else pick["episode_id"])
-        if any(same_episode(pick, h) for h in have):
+            marked.add(existing.id if existing else ep.id)
+        if existing:
             skipped.append(pick["episode_id"])
             print(f"[custom-run] already in run: {pick['title'][:70]}")
             continue
-        ep = to_episode(pick)
         if tiers:
             ppl.apply_source_tiers([ep], tiers)
         hit = reuse.find({"episode_id": ep.id, "youtube_id": ep.youtube_id, "audio_url": ep.audio_url, "title": ep.title, "source": ep.source_name})
@@ -211,9 +195,9 @@ def build_run(run_dir: Path, picks: list[dict], note: str | None = None, sources
         if hit:
             row["reused_from"] = hit[2]
         rows.append(row)
-        have.append({"episode_id": ep.id, "youtube_id": ep.youtube_id, "title": ep.title, "published": pick["published"]})
+        have.append(ep)
 
-    oldest = min([parse_date(h["published"]) for h in have if parse_date(h["published"])] or [now])
+    oldest = min([h.published_at for h in have] or [now])
     entry = {"at": now.isoformat(timespec="seconds"), "added": len(rows), "reused": reused}
 
     def apply(m):

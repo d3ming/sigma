@@ -92,11 +92,13 @@ def test_itunes_hits_and_the_same_episode_found_twice(tmp_path, monkeypatch):
     assert from_itunes(JH, NOW, 7, get=apple)[0].show_image_url is None
     collection["collectionId"] = 42
     channel = [ep("rss:1", "Jensen Huang | Does AI Revenue Justify Capex", "bg2")]
+    channel[0].duration = 3000
     people = [ep("rss:1", "x"),
               ep("yt:2", "Jensen Huang | Does AI Revenue Justify Capex"),
               ep("yt:3", "Huang and Su on stage at the summit"),
               ep("yt:3", "Huang and Su on stage at the summit", "person:Lisa Su"),
               ep("yt:4", "Huang and Su on stage at the summit (full)", "person:Lisa Su")]
+    people[1].duration = 3000
     kept = dedupe(channel, people)
-    assert [e.id for e in kept] == ["yt:3"]
+    assert [e.id for e in kept] == ["yt:3", "yt:4"]
     assert kept[0].source_id == "person:Jensen Huang,person:Lisa Su"

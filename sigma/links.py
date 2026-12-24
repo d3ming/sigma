@@ -347,22 +347,6 @@ def apple_collection_id(url: str | None) -> str | None:
     return m.group(1) if m else None
 
 
-def is_homepage(url: str | None, site: str | None = None) -> bool:
-    """True when url is no episode page: empty path (https://theringer.com/) or the show's own site address."""
-    if not url:
-        return False
-    u = urllib.parse.urlparse(url.strip())
-    if not u.netloc:
-        return False
-    host = u.netloc.lower().removeprefix("www.")
-    if u.path in ("", "/") and not u.query:
-        return True
-    if site:
-        s = urllib.parse.urlparse(site.strip())
-        return host == s.netloc.lower().removeprefix("www.") and u.path.rstrip("/") == s.path.rstrip("/") and u.query == s.query
-    return False
-
-
 def itunes_episodes(collection_id: str, get=get_json, cache: dict | None = None) -> list[dict]:
     """Episodes of one Apple collection (free iTunes Lookup, up to 200), or none when the lookup fails. An answer is cached
     per collection in `cache`; a failure is not, so each episode that needs it sees the failure."""
@@ -398,6 +382,15 @@ def audio_key(url: str | None) -> str | None:
     return "/".join(parts) or None
 
 
+def _words(t: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", t.lower()) if len(w) > 2}
+
+
+def title_match(a: str, b: str) -> float:
+    wa, wb = _words(a), _words(b)
+    return len(wa & wb) / max(1, min(len(wa), len(wb)))
+
+
 def strict_similar(a: str, b: str) -> float:
     """Title ratio without similar()'s containment shortcut: "Part 1" and "Part 1 and 2" are not the same."""
     norm = lambda t: " ".join(re.sub(r"[^a-z0-9]+", " ", t.lower()).split())
@@ -405,7 +398,7 @@ def strict_similar(a: str, b: str) -> float:
     return SequenceMatcher(None, a2, b2).ratio() if a2 and b2 else 0.0
 
 
-def _numbers(title: str) -> list[str]:
+def title_numbers(title: str) -> list[str]:
     """Digit and number-word tokens (Part 1 / Part One, Oct 23, #214), sorted."""
     toks = re.sub(r"[^a-z0-9]+", " ", title.lower()).split()
     return sorted(_NUM_WORDS.get(t, t) for t in toks if t.isdigit() or t in _NUM_WORDS)
@@ -438,7 +431,7 @@ def match_itunes_episode(title: str, published: str | None, eps: list[dict], min
         gap = _days_apart(published, e.get("releaseDate"))
         name = e.get("trackName", "")
         sim = strict_similar(title, name)
-        if gap is None or gap > max_days or sim < min_sim or _numbers(title) != _numbers(name):
+        if gap is None or gap > max_days or sim < min_sim or title_numbers(title) != title_numbers(name):
             continue
         key = (gap, -sim)
         if best_key is None or key < best_key:
@@ -485,7 +478,7 @@ def spotify_verify(title: str, published: str | None, eid: str, fetch=_spotify_p
     info = spotify_embed(eid, fetch)
     gap = _days_apart(published, info.get("released"))
     if info and gap is not None and gap <= max_days and strict_similar(title, info["title"]) >= 0.9 \
-            and _numbers(title) == _numbers(info["title"]):
+            and title_numbers(title) == title_numbers(info["title"]):
         return f"https://open.spotify.com/episode/{eid}"
     return None
 

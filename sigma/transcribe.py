@@ -116,21 +116,12 @@ def from_youtube(video_id: str) -> list[dict] | None:
     return [{"start": s.start, "speaker": None, "text": s.text.replace("\n", " ")} for s in t.snippets]
 
 
-def _words(t: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z0-9]+", t.lower()) if len(w) > 2}
-
-
-def title_match(a: str, b: str) -> float:
-    wa, wb = _words(a), _words(b)
-    return len(wa & wb) / max(1, min(len(wa), len(wb)))
-
-
 def find_youtube_mirror(source_name: str, title: str) -> str | None:
     """Many audio-first shows also post to YouTube; use its captions when the title nearly matches, or loosely matches on a
     channel that looks like the show. Clips and shorts never count (a clip's captions are not the episode)."""
     import subprocess
 
-    from .links import similar
+    from .links import similar, title_match
 
     if YT_BLOCKED.is_set():
         return None

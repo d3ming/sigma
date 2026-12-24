@@ -6,7 +6,6 @@ import os
 import re
 import sys
 import time
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -18,10 +17,9 @@ from .clock import PACIFIC
 from .config import load_sources
 from .ingest import Episode, discover
 from .people import apply_source_tiers, discover_people, load_people
-from .ingest import counterparts, different_youtube_videos, is_rerun, video_id
-from .links import is_homepage
+from .ingest import is_rerun, same_episode
 from .manifest import update as update_manifest
-from .transcribe import MIN_TRANSCRIPT_CHARS, fmt_ts, get_transcript, is_fallback, title_match, transcript_chars
+from .transcribe import MIN_TRANSCRIPT_CHARS, fmt_ts, get_transcript, is_fallback, transcript_chars
 from .transcripts import Copy, choose, copy_of, norm_audio, partial
 from .triage import DEFAULT_TOP, can_whisper
 from .whisper import Budget
@@ -31,40 +29,6 @@ DEFAULT_AUDIO_MINUTES = 3600
 
 def slug(text: str, n: int = 60) -> str:
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:n].rstrip("-")
-
-
-def shared_urls(eps) -> set[str]:
-    """Links that more than one episode of one feed carries: the show's page, not an episode's."""
-    seen = Counter((e.source_id, e.url) for e in eps if e.url)
-    return {url for (_, url), n in seen.items() if n > 1}
-
-
-def same_episode(ep, known, shared: set[str]) -> bool:
-    if ep.id == known.id:
-        return True
-    if different_youtube_videos(ep.id, known.id, video_id(ep), video_id(known)):
-        return False
-    if counterparts(ep, known):
-        return True
-    if ep.id.startswith("yt:") != known.id.startswith("yt:"):
-        return False
-    numbers = re.findall(r"\d+(?:[.,]\d+)*", ep.title)
-    old_numbers = re.findall(r"\d+(?:[.,]\d+)*", known.title)
-    if numbers != old_numbers:
-        return False
-    if ep.url and ep.url == getattr(known, "url", None) and ep.url not in shared and not is_homepage(ep.url):
-        return True
-    if title_match(known.title, ep.title) < 0.8:
-        return False
-    known_published = getattr(known, "published_at", None)
-    if isinstance(known_published, datetime):
-        old_day = known_published.date().isoformat()
-    else:
-        old_day = str(known_published or "")[:10]
-    same_day = old_day == ep.published_at.date().isoformat()
-    same_show = (getattr(known, "source_id", None) == ep.source_id
-                 or getattr(known, "source_name", None) == ep.source_name)
-    return same_day and same_show and numbers == old_numbers
 
 
 def whisper_fields(media: float | None, complete: bool | None) -> dict:
@@ -186,8 +150,7 @@ def scan(args) -> Path:
     if people is not None:
         manifest["people"] = people
     apply_source_tiers(person_eps, load_sources(args.sources)[0])
-    shared = shared_urls(eps + person_eps)
-    eps += [p for p in person_eps if not any(same_episode(p, e, shared) for e in eps)]
+    eps += [p for p in person_eps if not any(same_episode(p, e) for e in eps)]
     manifest["sources"] = health
     manifest["excluded"] = []
     keep_reruns = getattr(args, "include_reruns", False)
@@ -209,7 +172,7 @@ def scan(args) -> Path:
         if getattr(args, "youtube_mirror", False) and "youtube_mirror" not in (ep.methods or []):
             ep.methods = [m for m in (ep.methods or ["podcast_transcript", "whisper"]) if m != "whisper"] + \
                 ["youtube_mirror", "whisper"]
-        if ep.id in queued or any(same_episode(ep, k, shared) for k in todo):
+        if ep.id in queued or any(same_episode(ep, k) for k in todo):
             manifest["skipped_seen"].append(ep.id)
             print(f"[dedupe] skip {ep.id}")
             continue

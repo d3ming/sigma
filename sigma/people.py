@@ -10,11 +10,10 @@ import yaml
 
 from .feedcache import image_url
 from .paths import data_root
-from .ingest import Episode, yt_json, canonical_id, in_window, parse_date
+from .ingest import Episode, yt_json, canonical_id, in_window, parse_date, same_episode
 from .config import check
 from .creators import norm_show
 from .speakers import check_profile
-from .transcribe import title_match
 
 PEOPLE_DEFAULTS = {"preferred_source": "itunes", "fallback": [], "transcripts": ["podcast_transcript", "whisper"]}
 
@@ -261,17 +260,14 @@ def from_itunes_query(query: str, now: datetime, days: int, get=None, sleep=None
     return attach_collection_art(out, rows, get)
 
 
-def dedupe(channel_eps: list[Episode], person_eps: list[Episode], threshold: float = 0.8) -> list[Episode]:
-    kept, ids = [], {e.id for e in channel_eps}
-    titles = [e.title for e in channel_eps]
+def dedupe(channel_eps: list[Episode], person_eps: list[Episode]) -> list[Episode]:
+    kept = []
     for e in person_eps:
-        dup = next((k for k in kept if k.id == e.id or title_match(k.title, e.title) >= threshold), None)
+        dup = next((k for k in kept if same_episode(k, e)), None)
         if dup and dup.source_id != e.source_id and e.source_id not in dup.source_id.split(","):
             dup.source_id += "," + e.source_id
-        if dup or e.id in ids or any(title_match(t, e.title) >= threshold for t in titles):
-            continue
-        kept.append(e)
-        ids.add(e.id)
+        if not dup and not any(same_episode(c, e) for c in channel_eps):
+            kept.append(e)
     return kept
 
 
