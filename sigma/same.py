@@ -138,9 +138,11 @@ def compare(root: Path, rows: list[dict], only: set[str] | None = None) -> tuple
 
 
 def record(root: Path, only: set[str] | None = None) -> tuple[list[dict], list[dict]]:
-    new, near = compare(root, pairs(root), only)
+    rows = pairs(root)
+    new, near = compare(root, rows, only)
     if new:
-        update_json(root / RECORD, lambda d: d["pairs"].extend(compare(root, pairs(root), only)[0]), {"pairs": []})
+        update_json(root / RECORD, lambda d: d["pairs"].extend(
+            new if d["pairs"] == rows else compare(root, pairs(root), only)[0]), {"pairs": []})
     return new, near
 
 
