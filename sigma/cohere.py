@@ -6,6 +6,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
+from . import timing
+
 SPEAKER_MODEL = "mlx-community/Nemotron-3-Diarization"
 SENTENCE_ENDS = (".", "?", "!", "。", "？", "！")
 MAX_SEGMENT_SECONDS = 15
@@ -181,12 +183,16 @@ def recognize(stt, wav: str, language: str) -> list[dict]:
 def transcribe(wav: str, model: str, language: str, timings: dict | None = None) -> list:
     """`timings`, when given, receives seconds spent in "load", "stt" and "diarize"."""
     marks = [time.perf_counter()]
-    stt, vad = load("stt", model), load("vad", SPEAKER_MODEL)
+    with timing.span("stt_load"):
+        stt, vad = load("stt", model), load("vad", SPEAKER_MODEL)
     marks.append(time.perf_counter())
-    words = tokens(recognize(stt, wav, language), "" if language in ("ja", "zh") else " ")
+    with timing.span("stt"):
+        words = tokens(recognize(stt, wav, language), "" if language in ("ja", "zh") else " ")
     marks.append(time.perf_counter())
-    turns = vad.generate(wav).segments
+    with timing.span("diarize"):
+        turns = vad.generate(wav).segments
     marks.append(time.perf_counter())
     if timings is not None:
         timings.update(zip(("load", "stt", "diarize"), (end - start for start, end in zip(marks, marks[1:]))))
-    return segments(words, turns)
+    with timing.span("merge"):
+        return segments(words, turns)

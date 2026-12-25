@@ -9,6 +9,9 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import contextmanager
+
+from . import timing
 
 YTDLP_PACE = ["--sleep-requests", "2", "--sleep-interval", "10", "--max-sleep-interval", "30"]
 DOWNLOAD_SECONDS = int(os.environ.get("SIGMA_DOWNLOAD_SECONDS", "900"))  # a trickling server must not hold the queue
@@ -125,8 +128,9 @@ def trim_audio(path: str, limit: float) -> str | None:
     fd, out = tempfile.mkstemp(suffix=".wav", prefix="pa-trim-")
     os.close(fd)
     try:
-        r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", path, "-t", str(limit), "-ac", "1", "-ar", "16000", out],
-                           capture_output=True, timeout=1800)
+        with timing.span("ffmpeg"):
+            r = subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", path, "-t", str(limit), "-ac", "1", "-ar", "16000", out],
+                               capture_output=True, timeout=1800)
         if r.returncode == 0 and os.path.getsize(out) > 0:
             return out
     except (OSError, subprocess.TimeoutExpired):
@@ -177,13 +181,23 @@ def run_faster(path: str, *, task: str = "transcribe") -> tuple[list, float]:
     return segs, info.duration
 
 
+@contextmanager
+def _locked(what: str):
+    from . import heavy
+
+    with timing.span("lock_wait"):
+        fd = heavy.take(what)
+    try:
+        yield
+    finally:
+        heavy.release(fd)
+
+
 def transcribe_file(path: str, budget: Budget, converted: bool = False) -> tuple[list[dict] | None, float, float]:
     """Whisper a downloaded file under Sigma's whisper lock, held for this file only so other Sigma runs get in between.
     Returns (segments, seconds transcribed, media seconds): fewer seconds than the media means the budget cut it short."""
-    from . import heavy
-
     limit = budget.take()
-    with heavy.held(f"sigma whisper ({round(limit / 60)} min budget)"):
+    with _locked(f"sigma whisper ({round(limit / 60)} min budget)"):
         if backend() == "mlx":
             segs, duration = run_mlx(path, limit, converted=True) if converted else run_mlx(path, limit)
         else:
@@ -195,12 +209,10 @@ def transcribe_file(path: str, budget: Budget, converted: bool = False) -> tuple
 
 
 def translate_file(path: str) -> tuple[list[dict], float]:
-    from . import heavy
-
     name = short_model()
     if "turbo" in name or "cohere" in name or name.endswith(".en"):
         raise ValueError("English translation requires a multilingual non-turbo Whisper model")
-    with heavy.held("sigma whisper English translation"):
+    with _locked("sigma whisper English translation"):
         segs, duration = run_mlx(path, task="translate") if backend() == "mlx" else run_faster(path, task="translate")
         return segments_until(segs, duration), duration
 
@@ -249,23 +261,24 @@ def download(audio_url: str, dest, retries: int | None = None, backoff: float | 
     backoff = BACKOFF if backoff is None else backoff
     sleep, get = sleep or time.sleep, get or requests.get
     errors = []
-    for attempt in range(1, retries + 2):
-        dest.seek(0), dest.truncate()
-        deadline = time.monotonic() + DOWNLOAD_SECONDS
-        try:
-            with get(audio_url, stream=True, timeout=60, headers=UA) as r:
-                r.raise_for_status()
-                for chunk in r.iter_content(1 << 20):
-                    dest.write(chunk)
-                    if time.monotonic() > deadline:
-                        raise TimeoutError(f"download over {DOWNLOAD_SECONDS}s")
-            dest.flush()
-            return attempt
-        except Exception as exc:
-            errors.append(describe(exc))
-            if not transient(exc) or attempt > retries:
-                raise DownloadError(errors[-1], attempt, errors, transient(exc)) from exc
-            sleep(backoff * 2 ** (attempt - 1))
+    with timing.span("download"):
+        for attempt in range(1, retries + 2):
+            dest.seek(0), dest.truncate()
+            deadline = time.monotonic() + DOWNLOAD_SECONDS
+            try:
+                with get(audio_url, stream=True, timeout=60, headers=UA) as r:
+                    r.raise_for_status()
+                    for chunk in r.iter_content(1 << 20):
+                        dest.write(chunk)
+                        if time.monotonic() > deadline:
+                            raise TimeoutError(f"download over {DOWNLOAD_SECONDS}s")
+                dest.flush()
+                return attempt
+            except Exception as exc:
+                errors.append(describe(exc))
+                if not transient(exc) or attempt > retries:
+                    raise DownloadError(errors[-1], attempt, errors, transient(exc)) from exc
+                sleep(backoff * 2 ** (attempt - 1))
     raise AssertionError("unreachable")
 
 
@@ -279,10 +292,15 @@ class Prefetch:
 
         self.url, self.video_id, self.error, self.path, self.converted = audio_url, video_id, None, None, False
         self.dir = tempfile.mkdtemp(prefix="pa-prefetch-")
+        self.spans = timing.Collector()
         self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
     def _run(self) -> None:
+        with timing.use(self.spans):
+            self._fetch()
+
+    def _fetch(self) -> None:
         try:
             if self.url:
                 path = os.path.join(self.dir, "a.audio")
@@ -311,12 +329,16 @@ class Prefetch:
 
 def transcribe_prefetched(pf: Prefetch, budget: Budget | None) -> tuple[list[dict] | None, float, float | None]:
     try:
-        path = pf.result()
+        with timing.span("download_wait"):
+            path = pf.result()
         if not budget or budget.take() < 60:
             return None, 0.0, None
         return transcribe_file(path, budget, converted=True) if pf.converted else transcribe_file(path, budget)
     finally:
         pf.cleanup()
+        if spans := timing.current():
+            for name, seconds in pf.spans.sums.items():
+                spans.add(name, seconds)
 
 
 def transcribe(audio_url: str | None, budget: Budget | None) -> tuple[list[dict] | None, float, float | None]:
@@ -339,7 +361,7 @@ class YouTubeBlocked(Exception):
 def download_youtube(video_id: str, folder: str) -> str:
     """Download a video's audio into folder. One yt-dlp at a time, so its pacing holds; a 403 is often passing."""
     cmd = ytdlp_audio_cmd(video_id, os.path.join(folder, "a.%(ext)s"))
-    with _youtube_lock:
+    with _youtube_lock, timing.span("download"):
         for wait in (*YT_403_BACKOFF, None):
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
             if not r.returncode:

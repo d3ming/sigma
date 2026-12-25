@@ -24,13 +24,13 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import clock
+from . import clock, timing
 from .paths import data_root
 
 VERSION = 1
 STATUSES = ("ok", "warn", "fail", "skip", "start")
 LONG = {"scan", "transcribe"}  # also write a `start` line: a start with no end was interrupted
-QUIET = {"status", "doctor", "find", "library_query", "library_stats", "score_audit", "transcript", "site", "timing"}  # polling, reads and site builds: logged only on failure
+QUIET = {"status", "doctor", "find", "library_query", "library_stats", "score_audit", "transcript", "site", "timing"}  # polling, reads and site builds: logged only on failure or with timed spans
 # A problem line as the commands print it: "[command] warning: ...", "[command] invalid: ...", "[transcribe] 12:00:00 FAILED ...".
 # Anchored at the start of the line so data a command prints (a claim, a title) never marks the run as warn.
 PROBLEM = re.compile(r"^\[[\w-]+\] (?:\d\d:\d\d:\d\d )?(?:warning:|invalid:|FAILED\b)")
@@ -97,6 +97,12 @@ def read_events(data_root=None, run=None, last_days=14) -> list[dict]:
             if isinstance(rec, dict) and rec.get("ts") and rec.get("step") and (run is None or rec.get("run") == run):
                 out.append(rec)
     return out
+
+
+def name_run(run: str) -> None:
+    """For a command that picks its run folder itself, so its event is counted with that run."""
+    if _active:
+        _active["run"] = run
 
 
 def note(**counts) -> None:
@@ -195,16 +201,17 @@ def run_command(fn, argv=None):
         _active.clear()
     if tee is None:
         return fn(argv)
-    try:
-        result = fn(argv)
-    except BaseException as exc:
-        _finish(argv, tee, exc=exc)
-        raise
-    _finish(argv, tee, result=result)
+    with timing.collect() as spans:
+        try:
+            result = fn(argv)
+        except BaseException as exc:
+            _finish(argv, tee, exc=exc, t=spans.sums)
+            raise
+    _finish(argv, tee, result=result, t=spans.sums)
     return result
 
 
-def _finish(argv, tee, exc=None, result=None) -> None:
+def _finish(argv, tee, exc=None, result=None, t=None) -> None:
     try:
         ctx = dict(_active)
         _active.clear()
@@ -225,12 +232,12 @@ def _finish(argv, tee, exc=None, result=None) -> None:
         elif tee.lines:
             status = "warn"
         step = ctx.get("step") or next((a for a in (argv if argv is not None else sys.argv[1:]) if not a.startswith("-")), "sigma")
-        if ctx.get("skip") or (ctx.get("quiet") and status != "fail"):
+        if ctx.get("skip") or (ctx.get("quiet") and status != "fail" and not t):
             return
         n = dict(ctx.get("notes") or {})
         if tee.count:
             n["warnings"] = tee.count
-        emit(step, ctx.get("run"), status, time.monotonic() - ctx["t0"], n=n, warn=tee.lines, err=err)
+        emit(step, ctx.get("run"), status, time.monotonic() - ctx["t0"], n=n, warn=tee.lines, err=err, t=t)
     except Exception:
         pass
 

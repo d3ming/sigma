@@ -339,7 +339,8 @@ def custom_run_cmd(args) -> None:
 
     run_dir = Path(args.runs) / args.name
     if url := args.url or args.notes_only:
-        pick = custom.from_url(url, Path(args.runs), user_pick=bool(args.url))
+        pick = custom.from_url(url, Path(args.runs), user_pick=bool(args.url),
+                               sources=Path(args.sources) if args.sources else None)
         picks = [pick]
     else:
         picks = custom.load_picks(args.picks)
