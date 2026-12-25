@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import re
+import threading
+import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -190,16 +192,27 @@ def parse_itunes(person: Person, results: list[dict], now: datetime, days: int, 
 
 
 ITUNES_RETRIES, ITUNES_BACKOFF = 4, 2.0
+ITUNES_INTERVAL = 3.0
+_itunes_lock, _itunes_next = threading.Lock(), 0.0
+
+
+def _itunes_turn() -> None:
+    """Hold each real search until its slot, across threads: iTunes refuses more than about 20 a minute."""
+    global _itunes_next
+    with _itunes_lock:
+        time.sleep(max(0.0, _itunes_next - time.monotonic()))
+        _itunes_next = time.monotonic() + ITUNES_INTERVAL
 
 
 def itunes_search(term: str, get=None, sleep=None) -> list[dict]:
-    """iTunes Search allows ~20 requests/min; searches run a few at a time, and 403/429/5xx wait (Retry-After, else doubling) and retry."""
-    import time
-
+    """iTunes Search allows ~20 requests/min; searches take turns, and 403/429/5xx wait (Retry-After, else doubling) and retry."""
     import requests
 
+    paced = get is None
     get, sleep = get or requests.get, sleep or time.sleep
     for attempt in range(ITUNES_RETRIES):
+        if paced:
+            _itunes_turn()
         r = get("https://itunes.apple.com/search", timeout=30,
                 params={"term": term, "media": "podcast", "entity": "podcastEpisode", "limit": 50})
         if r.status_code in (403, 429) or r.status_code >= 500:

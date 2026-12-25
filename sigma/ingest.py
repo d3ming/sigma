@@ -156,29 +156,53 @@ def yt_json(args: list[str]) -> list[dict]:
     res = subprocess.run([sys.executable, "-m", "yt_dlp", "-j", "--skip-download", "--no-warnings", "--sleep-requests", "1", *args],
                          capture_output=True, text=True, timeout=300)
     if getattr(res, "returncode", 0):
-        raise RuntimeError(f"yt-dlp failed: {res.stderr.strip()[-300:]}")
+        why = "not a bot: " if "not a bot" in res.stderr else ""  # the phrase sits before the tail kept here
+        raise RuntimeError(f"yt-dlp failed: {why}{res.stderr.strip()[-300:]}")
     return [json.loads(l) for l in res.stdout.splitlines() if l.strip()]
 
 
 UNWATCHABLE = ("live event will begin", "Premieres in", "members-only content", "Private video", "This video is private")
 
 
+class Listing(list):
+    """A channel listing that may be partial: `error` says what stopped it from being whole."""
+
+    error: str | None = None
+
+
 def from_youtube(src: Source, now: datetime, days: int, max_items: int = 8) -> list[Episode]:
     from .youtube_art import channel_image
 
     show_image = channel_image(src)
-    out = []
-    start = 1
+    out = Listing()
+    start, failure = 1, None
+
+    def partial(exc: Exception) -> None:
+        out.error = f"ytdlp: partial listing: {type(exc).__name__}: {str(exc)[-200:]}"
+        print(f"[youtube] {src.id}: {out.error}")
+
     while True:
-        uploads = yt_json(["--flat-playlist", "-I", f"{start}:{start + max_items - 1}", src.youtube])
+        try:
+            uploads = yt_json(["--flat-playlist", "-I", f"{start}:{start + max_items - 1}", src.youtube])
+        except (RuntimeError, subprocess.TimeoutExpired) as exc:
+            if not out:
+                raise
+            partial(exc)
+            return out
         for v in uploads:
             try:
                 info = yt_json([f"https://www.youtube.com/watch?v={v['id']}"])
-            except RuntimeError as exc:
+            except (RuntimeError, subprocess.TimeoutExpired) as exc:
                 if any(m in str(exc) for m in UNWATCHABLE):
                     print(f"[youtube] {src.id}: skip {v['id']}, not watchable: {str(exc)[-120:]}")
                     continue
-                raise
+                failure = exc
+                partial(exc)
+                if "not a bot" not in str(exc):
+                    continue
+                if not out:
+                    raise
+                return out
             if not info:
                 continue
             info = info[0]
@@ -191,6 +215,8 @@ def from_youtube(src: Source, now: datetime, days: int, max_items: int = 8) -> l
                 continue
             if not in_window(dt, now, days):
                 if dt < now - timedelta(days=days):
+                    if failure and not out:
+                        raise failure  # nothing listed: let the next finder try
                     return out
                 continue
             if (info.get("duration") or 0) < 300:
@@ -202,6 +228,8 @@ def from_youtube(src: Source, now: datetime, days: int, max_items: int = 8) -> l
                 duration=int(info["duration"]) if info.get("duration") else None,
                 image_url=image_url(info.get("thumbnail")), show_image_url=show_image,
             ))
+        if failure and not out:
+            raise failure
         if len(uploads) < max_items or (out and not src.discover_youtube):
             return out
         start += max_items
@@ -328,6 +356,22 @@ def candidate_counterparts(episode, videos: list[Episode]) -> list[Episode]:
             and durations_agree(episode.duration, video.duration) is True]
 
 
+def add_podcast_media(videos: list[Episode], src: Source, now: datetime, days: int) -> None:
+    """Give each video that matches exactly one feed episode that episode's audio and transcripts, so nothing is downloaded
+    from YouTube. The video keeps its id and link."""
+    try:
+        feed = FINDERS["rss"](src, now, days + 4)  # the audio may be out a few days before the video
+    except Exception as exc:
+        print(f"[ingest] {src.id}: podcast audio lookup ERROR {type(exc).__name__}: {str(exc)[:120]}")
+        return
+    pairs = [(video, [e for e in feed if same_episode(video, e)]) for video in videos]
+    claimed = [matches[0].id for _, matches in pairs if len(matches) == 1]
+    for video, matches in pairs:
+        if len(matches) == 1 and claimed.count(matches[0].id) == 1:
+            video.audio_url, video.transcript_urls = matches[0].audio_url, matches[0].transcript_urls
+            video.duration = matches[0].duration or video.duration
+
+
 def find(src: Source, now: datetime, days: int, health: dict | None = None) -> tuple[list[Episode], str]:
     errors, tried = [], set()
     found, via = None, None
@@ -339,6 +383,10 @@ def find(src: Source, now: datetime, days: int, health: dict | None = None) -> t
         except Exception as exc:
             errors.append(f"{how}: {type(exc).__name__}: {str(exc)[:200]}")
             continue
+        if health is not None and getattr(eps, "error", None):
+            health["error"] = eps.error
+        if how == "ytdlp" and src.rss and eps and "rss" not in tried:  # a feed that just failed is not asked twice
+            add_podcast_media(eps, src, now, days)
         for e in eps:
             e.via, e.methods = e.via or how, src.transcripts or None
         found, via = eps, how
@@ -356,6 +404,8 @@ def find(src: Source, now: datetime, days: int, health: dict | None = None) -> t
                 health["error"] = error
             print(f"[ingest] {src.id}: supplemental ERROR {error}")
         else:
+            if health is not None and getattr(videos, "error", None):
+                health["error"] = videos.error
             pending = []
             for episode in found:
                 if video_id(episode) or not candidate_counterparts(episode, videos):
@@ -404,7 +454,7 @@ def discover(sources: list[Source], now: datetime, days: int, t3_cap: int, per_s
     def look(src):
         try:
             coverage = {}
-            result = find(src, now, days, health=coverage) if src.discover_youtube else find(src, now, days)
+            result = find(src, now, days, health=coverage) if src.youtube else find(src, now, days)
             return result, None, coverage
         except Exception as exc:
             return None, exc, {}

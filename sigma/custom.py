@@ -19,6 +19,8 @@ from . import people as ppl
 from .fetch import ReuseIndex, write_episode
 from .ingest import Episode, parse_date, same_episode
 from .manifest import update as update_manifest
+from .paths import data_root
+from .transcribe import from_rss_tag, is_fallback
 
 REQUIRED = ("episode_id", "title", "show", "published")
 MEDIA = ("episode_id", "title", "published", "url", "audio_url", "youtube_id", "duration")
@@ -113,7 +115,7 @@ def load_picks(path: str | Path) -> list[dict]:
     return picks
 
 
-def from_url(url: str, runs: Path | None = None, *, user_pick: bool = True) -> dict:
+def from_url(url: str, runs: Path | None = None, *, user_pick: bool = True, sources: Path | None = None) -> dict:
     from . import xlinks
 
     resolved = xlinks.resolve(url)
@@ -128,6 +130,8 @@ def from_url(url: str, runs: Path | None = None, *, user_pick: bool = True) -> d
             pick = xlinks.lookup_candidate(*key, resolved)
         except xlinks.AppleLookupError as exc:
             sys.exit(f"[custom-run] {exc}")
+        if key[0] == "youtube":
+            xlinks.attach_podcast(pick, sources or data_root() / "sources.yaml")
     if not all(pick.get(k) for k in REQUIRED) or not parse_date(pick.get("published")):
         sys.exit("[custom-run] URL lookup did not return a title, show and publication date")
     if not (pick.get("youtube_id") or pick.get("audio_url")):
@@ -142,6 +146,7 @@ def to_episode(pick: dict) -> Episode:
                    url=pick.get("url") or "", published_at=parse_date(pick["published"]), youtube_id=pick.get("youtube_id"),
                    audio_url=pick.get("audio_url"), feed_url=pick.get("feed_url"), description=pick.get("description") or "",
                    via="+".join(pick.get("via") or []) or "custom", duration=pick.get("duration"),
+                   transcript_urls=pick.get("transcript_urls"),
                    style=pick.get("style") or "interview")
 
 
@@ -202,6 +207,15 @@ def build_run(run_dir: Path, picks: list[dict], note: str | None = None, sources
             ep.media_seconds, ep.transcript_complete = hit[4].get("media_seconds"), hit[4].get("transcript_complete")
             reused += 1
             print(f"[custom-run] reuse transcript from {hit[2]}")
+        elif ep.transcript_urls:
+            used: list = []
+            try:
+                found = from_rss_tag(ep.transcript_urls, used)
+            except (ValueError, AttributeError, TypeError) as exc:  # a malformed publisher file leaves the audio to transcribe
+                found = None
+                print(f"[custom-run] publisher transcript unreadable: {type(exc).__name__}")
+            if found and not is_fallback(found):
+                segs, tsrc, ep.transcript_url = found, "podcast:transcript", used[0]
         row = write_episode(run_dir, ep, segs, tsrc)
         # The agent chose it on purpose, so a "replay" in the title is not a reason to drop it.
         if pick.get("user_pick"):

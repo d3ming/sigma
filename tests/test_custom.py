@@ -202,38 +202,27 @@ def test_a_failed_download_is_not_ready_until_a_rerun_transcribes_it_and_search_
     assert [e["episode_id"] for e in json.loads(capsys.readouterr().out)["episodes"]] == ["rss:friar"]
 
 
-def test_a_youtube_bot_check_waits_then_retries_once_then_gives_up_for_the_run(monkeypatch, tmp_path):
-    run = custom_run(tmp_path, [pick(episode_id="yt:xyz", audio_url=None, youtube_id="xyz", title="Altman, staying human"),
-                                pick(title="Friar on compute")])
+def test_a_blocked_youtube_download_takes_captions_and_never_waits(monkeypatch, tmp_path):
+    """failure-seen: a bot check idled a run for 20 minutes and eight videos with 403s ended with no transcript. stated-rule:
+    captions come first, then the failure is recorded; after two bot checks yt-dlp is not asked again."""
+    run = custom_run(tmp_path, [pick(episode_id=f"yt:{v}", audio_url=None, youtube_id=v, title=f"Talk {v}") for v in "abcd"])
     calls, waits = [], []
-    transcript = [{"start": 0, "speaker": None, "text": "word " * 1000}]
+    captions = [{"start": 0, "speaker": None, "text": "word " * 1500}]
     monkeypatch.setattr(whisper, "available", lambda: True)
     monkeypatch.setattr(fetch_mod.time, "sleep", waits.append)
-
-    def youtube(vid, budget):
-        calls.append(vid)
-        if calls.count(vid) == 1:
-            raise whisper.YouTubeBlocked("bot check")
-        return budget.spend(180) or transcript, 180.0, 180.0
-
-    monkeypatch.setattr(whisper, "transcribe_youtube", youtube)
-    monkeypatch.setattr(whisper, "transcribe", lambda url, budget: calls.append(url) or (budget.spend(180) or transcript, 180.0, 180.0))
-    fetch_mod.transcribe_run(targs(run, people=None))
-    assert calls.count("xyz") == 2 and calls[-1] == "xyz" and len(waits) == 1
-    assert all(e["has_transcript"] for e in manifest(run)["episodes"]) and not (run / "transcribe.failed.log").exists()
-    # a second bot check in the same run: YouTube is left alone until the next run
-    run = custom_run(tmp_path, [pick(episode_id="yt:a", audio_url=None, youtube_id="a", title="One talk"),
-                                pick(episode_id="yt:b", audio_url=None, youtube_id="b", title="Another talk")], "blocked-twice")
-    calls.clear()
 
     def blocked(vid, budget):
         calls.append(vid)
         raise whisper.YouTubeBlocked("bot check")
 
     monkeypatch.setattr(whisper, "transcribe_youtube", blocked)
+    monkeypatch.setattr(fetch_mod, "from_youtube", lambda vid: captions if vid in "ad" else None)
     fetch_mod.transcribe_run(targs(run, people=None))
-    assert len(calls) == 2  # one before the wait, one after; then YouTube is left alone
-    assert not any(e["has_transcript"] or e.get("whisper_error") for e in manifest(run)["episodes"])
+    rows = {e["youtube_id"]: e for e in manifest(run)["episodes"]}
+    assert calls == ["a", "b"] and not waits
+    assert rows["a"]["transcript_source"] == rows["d"]["transcript_source"] == "youtube-captions"
+    assert rows["b"]["whisper_error"] == "YouTubeBlocked"
+    assert not rows["c"]["has_transcript"] and "whisper_error" not in rows["c"] and "bot check" in rows["c"]["transcribe_skip"]
 
 
 def test_transcribe_youtube_names_a_bot_check(monkeypatch):
@@ -249,6 +238,14 @@ def test_transcribe_youtube_names_a_bot_check(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a[0], 1, "", "ERROR: Video unavailable"))
     with pytest.raises(subprocess.CalledProcessError):
         whisper.transcribe_youtube("xyz", whisper.Budget(600))
+    # failure-seen: one 403 on the media download lost the episode; it is asked three times, then given up
+    tries, waits = [], []
+    monkeypatch.setattr(whisper.time, "sleep", waits.append)
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: tries.append(1) or subprocess.CompletedProcess(
+        a[0], 1, "", "ERROR: unable to download video data: HTTP Error 403: Forbidden"))
+    with pytest.raises(subprocess.CalledProcessError):
+        whisper.transcribe_youtube("xyz", whisper.Budget(600))
+    assert len(tries) == 3 and waits == [3, 8]
 
 
 @pytest.mark.parametrize("style", ["interview", "influencer"])

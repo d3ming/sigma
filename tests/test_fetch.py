@@ -183,7 +183,14 @@ def test_transcribe_is_resumable_prefetches_and_records_failures(tmp_path, monke
     calls, files = [], []
     monkeypatch.setattr(whisper, "PREFETCH", True)  # download the next episode while the current one transcribes
     monkeypatch.setattr(whisper, "available", lambda: True)
-    monkeypatch.setattr(whisper, "transcribe_youtube", lambda vid, budget: calls.append("youtube") or (budget.spend(60) or SEGS, 60.0, 60.0))
+
+    def download_youtube(vid, folder):
+        calls.append("youtube")
+        path = os.path.join(folder, "a.webm")
+        open(path, "w").close()
+        return path
+
+    monkeypatch.setattr(whisper, "download_youtube", download_youtube)
 
     def download(url, f, **kw):
         calls.append(url)
@@ -205,7 +212,7 @@ def test_transcribe_is_resumable_prefetches_and_records_failures(tmp_path, monke
     assert d["has_transcript"] and d["transcript_source"] == "whisper base.en (2 min)" and d["fallback_from"] == "podcast:transcript"
     assert b["whisper_error"] == "HTTPError 404" and not b["has_transcript"]
     assert [f["episode_id"] for f in man["failures"]] == ["rss:b"] and man["failures"][0]["transient"] is False
-    assert "rss:b" in (run / "transcribe.failed.log").read_text() and man["whisper_minutes"] == 5.0
+    assert "rss:b" in (run / "transcribe.failed.log").read_text() and man["whisper_minutes"] == 6.0
     assert fetch_mod.transcriber(run) is None and not any(os.path.exists(f) for f in files)  # downloaded audio is removed
     text = (run / a["file"]).read_text()
     assert "transcript_source: whisper base.en (2 min)" in text and "[0:10:00] bye b" in text and "_No transcript" not in text
@@ -367,3 +374,49 @@ def test_rss_and_supplemental_youtube_keep_rss_and_skip_verified_copies_across_r
     extended.youtube_id, extended.duration = "zyxwvutsrqp", 5400
     assert not fetch_mod.same_episode(extended, rss)
     assert not fetch_mod.same_episode(exclusive, video)
+
+
+def test_a_video_takes_podcast_audio_only_from_the_one_feed_episode_that_is_it(monkeypatch):
+    """stated-rule: only a unique match lends its audio, since another episode's audio would publish wrong quotes."""
+    from dataclasses import replace
+
+    from sigma import ingest
+
+    def video(v, title):
+        return replace(ep(f"yt:{v}", title), audio_url=None, youtube_id=v, duration=1800)
+
+    def feed(i, title):
+        return replace(ep(f"rss:{i}", title), duration=1800)
+
+    one, two = video("one11111111", "Nvidia earnings deep dive"), video("two22222222", "Broadcom custom silicon outlook")
+    monkeypatch.setitem(ingest.FINDERS, "ytdlp", lambda *a: [one, two])
+    monkeypatch.setitem(ingest.FINDERS, "rss", lambda *a: [feed("n", "Nvidia earnings deep dive"), feed("b1", "Broadcom custom silicon outlook"),
+                                                           feed("b2", "Broadcom custom silicon outlook")])
+    src = ingest.Source("s", "Show", 2, rss="x", youtube="https://youtube.com/@s", preferred_source="ytdlp", fallback=["rss"])
+    found, _ = ingest.find(src, one.published_at, 7)
+    assert [(e.id, e.audio_url) for e in found] == [(one.id, "https://cdn.example/rss:n.mp3"), (two.id, None)]
+
+
+def test_a_bot_check_partway_through_a_channel_keeps_the_episodes_already_listed(monkeypatch):
+    """failure-seen: one video's bot check threw away the whole show; yt-dlp says "not a bot" early in a long message."""
+    import subprocess
+
+    from sigma import ingest, youtube_art
+
+    asked = []
+
+    def run(cmd, **kw):
+        if "--flat-playlist" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, "".join(json.dumps({"id": v}) + "\n" for v in ("aaa", "bbb", "ccc")), "")
+        asked.append(cmd[-1][-3:])
+        if cmd[-1].endswith("aaa"):
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"title": "First", "timestamp": NOW.timestamp(), "duration": 900}), "")
+        return subprocess.CompletedProcess(cmd, 1, "", "ERROR: Sign in to confirm you're not a bot." + " see the wiki" * 40)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(youtube_art, "channel_image", lambda src: None)
+    health = {}
+    src = ingest.Source("s", "Show", 2, youtube="https://youtube.com/@s", preferred_source="ytdlp")
+    found, _ = ingest.find(src, NOW, 7, health=health)
+    assert [e.title for e in found] == ["First"] and asked == ["aaa", "bbb"] and "partial" in health["error"]
+

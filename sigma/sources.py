@@ -53,7 +53,7 @@ def _ytdlp(url: str) -> tuple[str, str]:
     return cid, channel
 
 
-def _itunes_by_name(name: str, get) -> dict:
+def itunes_by_name(name: str, get) -> dict:
     q = urllib.parse.urlencode({"term": name, "media": "podcast", "entity": "podcast", "limit": 10})
     for h in get(f"https://itunes.apple.com/search?{q}").get("results", []):
         if h.get("feedUrl") and name_like(name, h.get("collectionName", "")) and similar(name, h["collectionName"]) >= 0.8:
@@ -70,14 +70,14 @@ def resolve(url: str, get=get_json, ytdlp=_ytdlp, parse=None) -> dict:
     elif YOUTUBE.search(url):
         out["youtube_channel_id"], out["name"] = ytdlp(url)
         # a podcast that only shares the channel's name may be someone else's or long dead: suggest it, never attach it
-        if h := _itunes_by_name(out["name"], get):
+        if h := itunes_by_name(out["name"], get):
             out["apple_hint"] = f'{h.get("collectionName")} (https://podcasts.apple.com/podcast/id{h.get("collectionId")})'
     else:
         import feedparser
 
         feed = (parse or feedparser.parse)(url)
         out["name"], out["rss"] = (feed.feed.get("title") or "").strip(), url
-        hit = _itunes_by_name(out["name"], get) if out["name"] else {}
+        hit = itunes_by_name(out["name"], get) if out["name"] else {}
         hit = hit if hit.get("feedUrl", "").rstrip("/") == url.rstrip("/") else {}
     if hit:
         out["name"] = out["name"] or hit.get("collectionName", "")

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -20,7 +21,7 @@ from .ingest import Episode, discover
 from .people import apply_source_tiers, discover_people, load_people
 from .ingest import is_rerun, same_episode
 from .manifest import update as update_manifest
-from .transcribe import MIN_TRANSCRIPT_CHARS, fmt_ts, get_transcript, is_fallback, transcript_chars
+from .transcribe import MIN_TRANSCRIPT_CHARS, fmt_ts, from_youtube, get_transcript, is_fallback, transcript_chars
 from .transcripts import Copy, choose, copy_of, norm_audio, partial
 from .triage import DEFAULT_TOP, can_whisper
 from .whisper import Budget
@@ -73,7 +74,8 @@ def write_episode(run_dir: Path, ep: Episode, segs, tsrc, min_chars: int = MIN_T
 
 
 FAILED = "lookup-failed"
-YT_COOLDOWN = float(os.environ.get("SIGMA_YT_COOLDOWN", "1200"))  # seconds; a YouTube bot check has cleared within ~20 min
+YT_BLOCKS = 2  # bot checks after which a run stops asking yt-dlp for audio: more requests only prolong the block
+PREFETCH_AHEAD = 2  # podcast episodes downloaded ahead; YouTube gets one
 
 
 def safe_transcript(ep, budget):
@@ -340,10 +342,11 @@ def transcribe_run(args) -> Path:
             log(f"triage: whisper {len(picked)} of {m['triage']['candidates']} " + ("(no cap; clips and off-domain set aside)" if scan else
                 f"(top {top} + core people{' + tier-1 floor' if floor else ''})"))
 
-    prefetched: dict[str, whisper.Prefetch] = {}  # one episode ahead: audio downloads while the current one transcribes
-    # A YouTube bot check holds YouTube-only episodes back until the podcast audio is done and YT_COOLDOWN has passed,
-    # then retries them once. A second check leaves them untried for the next transcribe run.
-    yt_blocked, yt_waited, done_ok, done_fail = None, False, 0, 0
+    prefetched: dict[str, whisper.Prefetch] = {}  # audio downloads while the current episode transcribes
+    first = getattr(args, "first", None) or []
+    first = [i.strip() for i in first.split(",")] if isinstance(first, str) else list(first)
+    # After a bot check, YouTube-only episodes go behind the podcast audio; after YT_BLOCKS of them, only captions are tried.
+    yt_blocks, yt_left, done_ok, done_fail = 0, set(), 0, 0
     log(f"backend {whisper.backend()} model {model} language {whisper.language()}")
     try:
         update_manifest(path, start)
@@ -355,16 +358,9 @@ def transcribe_run(args) -> Path:
                     and (not (top or scan) or verdict(e) is True)]
             todo.sort(key=lambda e: (is_news(e), -e.get("triage", {}).get("score", 0),
                                      not e.get("source_tag", "").startswith("person:"), e["episode_id"]))
-            if yt_blocked is not None:
-                yt_left, todo = [x for x in todo if not x.get("audio_url")], [x for x in todo if x.get("audio_url")]
-                if yt_left and not todo and not yt_waited and budget.take() >= 60:
-                    wait = yt_blocked + YT_COOLDOWN - time.monotonic()
-                    log(f"YouTube bot check: waiting {max(0, round(wait / 60))} min, then retrying {len(yt_left)} YouTube episode(s) once")
-                    if wait > 0:
-                        time.sleep(wait)
-                    yt_blocked, yt_waited, todo = None, True, yt_left
-                elif yt_left and not todo:
-                    log(f"YouTube still asks for a bot check; {len(yt_left)} YouTube episode(s) left for the next transcribe run")
+            if yt_blocks:
+                todo.sort(key=lambda e: not e.get("audio_url"))
+            todo.sort(key=lambda e: first.index(e["episode_id"]) if e["episode_id"] in first else len(first))
             if not todo or budget.take() < 60:
                 break
             e = todo[0]
@@ -374,10 +370,9 @@ def transcribe_run(args) -> Path:
             log(f"start {e['episode_id']} ({len(todo)} left, {round(budget.left / 60)} min budget) {e['title'][:60]}")
             hit = reuse.find(e)
             pf = prefetched.pop(e["episode_id"], None)
-            if whisper.PREFETCH and len(todo) > 1 and todo[1].get("audio_url") and todo[1]["episode_id"] not in prefetched \
-                    and budget.left >= 120 and not reuse.find(todo[1]):
-                nxt = todo[1]
-                prefetched[nxt["episode_id"]] = whisper.Prefetch(nxt["audio_url"])
+            if whisper.PREFETCH and budget.left >= 120:
+                prefetch_ahead(prefetched, todo[1:], reuse, youtube=not yt_blocks)
+            asked = True
             try:
                 if hit:
                     segs, tsrc, used = hit[0], hit[1], 0.0
@@ -392,20 +387,32 @@ def transcribe_run(args) -> Path:
                     if e.get("audio_url"):
                         segs, used, media = whisper.transcribe_prefetched(pf, budget) if pf else whisper.transcribe(e["audio_url"], budget)
                         tsrc = whisper.label(used)
+                        fields = whisper_fields(media, whisper.complete(used, media))
                     else:  # YouTube-only: same label get_transcript's youtube_audio path writes
-                        segs, used, media = whisper.transcribe_youtube(e["youtube_id"], budget)
-                        tsrc = whisper.label(used, ", youtube audio")
-                    fields = whisper_fields(media, whisper.complete(used, media))
-                    log(f"whispered {round(used / 60)} of {round((media or 0) / 60)} audio min in {round(time.monotonic() - t0)} s wall")
-            except whisper.YouTubeBlocked:
-                yt_blocked = time.monotonic()
-                events.emit("transcribe_episode", run_dir.name, "skip", time.monotonic() - t_ep, err="YouTube bot check",
-                            ref={"episode": e["episode_id"]})
-                if not yt_waited:
-                    tried.discard(e["episode_id"])
-                    log(f"YouTube bot check on {e['episode_id']}; YouTube episodes wait until the podcast audio is done")
-                continue
+                        try:
+                            if not pf and yt_blocks >= YT_BLOCKS:
+                                asked = False
+                                raise whisper.YouTubeBlocked(f"YouTube bot check; audio of {e['youtube_id']} not requested")
+                            segs, used, media = (whisper.transcribe_prefetched(pf, budget) if pf
+                                                 else whisper.transcribe_youtube(e["youtube_id"], budget))
+                            tsrc = whisper.label(used, ", youtube audio")
+                            fields = whisper_fields(media, whisper.complete(used, media))
+                        except (subprocess.CalledProcessError, whisper.YouTubeBlocked) as exc:
+                            yt_blocks += asked and isinstance(exc, whisper.YouTubeBlocked)
+                            segs, used, media = from_youtube(e["youtube_id"]), 0.0, None
+                            if not segs or is_fallback(segs, min_chars):
+                                raise
+                            tsrc, fields = "youtube-captions", {}
+                            e["transcript_url"] = f"https://www.youtube.com/watch?v={e['youtube_id']}"
+                            log(f"YouTube audio failed for {e['episode_id']} ({type(exc).__name__}); using captions")
+                    log(f"transcribed {round(used / 60)} of {round((media or 0) / 60)} audio min in {round(time.monotonic() - t0)} s wall")
             except Exception as exc:
+                if not asked:
+                    yt_left.add(e["episode_id"])
+                    events.emit("transcribe_episode", run_dir.name, "skip", time.monotonic() - t_ep, err="YouTube bot check",
+                                ref={"episode": e["episode_id"]})
+                    log(f"YouTube bot check: {e['episode_id']} left for the next transcribe run")
+                    continue
                 segs, tsrc, used, fields = None, None, 0.0, {}
                 e["whisper_error"] = str(exc) if isinstance(exc, whisper.DownloadError) else type(exc).__name__
                 rec = record_failure(run_dir, fails, e, exc)
@@ -447,7 +454,6 @@ def transcribe_run(args) -> Path:
                 timing_restore(m, "transcribe", prior_timing)
             else:
                 timing_apply(m, "transcribe", "end")
-            yt_left = {e["episode_id"] for e in m["episodes"] if yt_blocked is not None and not e.get("audio_url")}
             for row in m["episodes"]:
                 why = skip_reason(row, top=top, skip_news=skip_news, reruns=reruns, retry=retry, tried=tried, yt_left=yt_left, budget=budget)
                 row.pop("transcribe_skip", None)
@@ -462,6 +468,19 @@ def transcribe_run(args) -> Path:
     events.note(transcribed=done_ok, failed=done_fail, whisper_min=round(budget.used / 60, 1))
     log(f"finished, {round(budget.used / 60, 1)} min used")
     return run_dir
+
+
+def prefetch_ahead(prefetched: dict, upcoming: list[dict], reuse: ReuseIndex, youtube: bool) -> None:
+    from . import whisper
+
+    for e in upcoming[:PREFETCH_AHEAD + 1]:
+        if e["episode_id"] in prefetched or reuse.find(e):
+            continue
+        same_kind = sum(bool(pf.url) == bool(e.get("audio_url")) for pf in prefetched.values())
+        if e.get("audio_url") and same_kind < PREFETCH_AHEAD:
+            prefetched[e["episode_id"]] = whisper.Prefetch(e["audio_url"])
+        elif not e.get("audio_url") and youtube and not same_kind:
+            prefetched[e["episode_id"]] = whisper.Prefetch(video_id=e["youtube_id"])
 
 
 NEWS = re.compile(r"halftime|squawk|power lunch|closing bell|fast money|mad money|news briefing|morning briefing|"

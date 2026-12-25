@@ -3,13 +3,18 @@ from __future__ import annotations
 import glob
 import os
 import platform
+import shutil
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 
 YTDLP_PACE = ["--sleep-requests", "2", "--sleep-interval", "10", "--max-sleep-interval", "30"]
 DOWNLOAD_SECONDS = int(os.environ.get("SIGMA_DOWNLOAD_SECONDS", "900"))  # a trickling server must not hold the queue
 DEFAULT_THREADS = 4  # faster-whisper CPU threads; SIGMA_WHISPER_THREADS overrides
+YT_403_BACKOFF = (3, 8)
+_youtube_lock = threading.Lock()
 _model = None
 
 
@@ -133,7 +138,7 @@ def trim_audio(path: str, limit: float) -> str | None:
     return None
 
 
-def run_mlx(path: str, limit: float | None = None, *, task: str = "transcribe") -> tuple[list, float]:
+def run_mlx(path: str, limit: float | None = None, *, task: str = "transcribe", converted: bool = False) -> tuple[list, float]:
     """Cohere with speaker labels, or an mlx-whisper model, on the Apple GPU. Returns (segments, audio seconds)."""
     from types import SimpleNamespace
 
@@ -144,7 +149,7 @@ def run_mlx(path: str, limit: float | None = None, *, task: str = "transcribe") 
     duration = audio_seconds(path)
     src, trimmed = path, None
     cut = limit is not None and duration and limit < duration
-    if cut or use_cohere:
+    if cut or (use_cohere and not converted):
         trimmed = trim_audio(path, limit if cut else duration or 86400)  # MLX reads the whole file; cut first so the budget bounds GPU time
         src = trimmed or path
     try:
@@ -172,14 +177,17 @@ def run_faster(path: str, *, task: str = "transcribe") -> tuple[list, float]:
     return segs, info.duration
 
 
-def transcribe_file(path: str, budget: Budget) -> tuple[list[dict] | None, float, float]:
+def transcribe_file(path: str, budget: Budget, converted: bool = False) -> tuple[list[dict] | None, float, float]:
     """Whisper a downloaded file under Sigma's whisper lock, held for this file only so other Sigma runs get in between.
     Returns (segments, seconds transcribed, media seconds): fewer seconds than the media means the budget cut it short."""
     from . import heavy
 
     limit = budget.take()
     with heavy.held(f"sigma whisper ({round(limit / 60)} min budget)"):
-        segs, duration = run_mlx(path, limit) if backend() == "mlx" else run_faster(path)
+        if backend() == "mlx":
+            segs, duration = run_mlx(path, limit, converted=True) if converted else run_mlx(path, limit)
+        else:
+            segs, duration = run_faster(path)
         out = segments_until(segs, limit)
     used = min(limit, duration)
     budget.spend(used)
@@ -262,21 +270,31 @@ def download(audio_url: str, dest, retries: int | None = None, backoff: float | 
 
 
 class Prefetch:
-    """Download audio_url to a temp file in a background thread. result() joins and re-raises the download's own
-    DownloadError, so a failed prefetch is handled exactly like a failed inline download."""
+    """Download an episode's audio, from its enclosure or its YouTube video, in a background thread, and for MLX convert it
+    to 16 kHz WAV there too. result() joins and re-raises the download's own error, so a failed prefetch is handled exactly
+    like a failed inline download."""
 
-    def __init__(self, audio_url: str):
+    def __init__(self, audio_url: str | None = None, video_id: str | None = None):
         import threading
 
-        f = tempfile.NamedTemporaryFile(suffix=".audio", delete=False)
-        self.url, self.path, self.error = audio_url, f.name, None
-        self._thread = threading.Thread(target=self._run, args=(f,), daemon=True)
+        self.url, self.video_id, self.error, self.path, self.converted = audio_url, video_id, None, None, False
+        self.dir = tempfile.mkdtemp(prefix="pa-prefetch-")
+        self._thread = threading.Thread(target=self._run, daemon=True)
         self._thread.start()
 
-    def _run(self, f) -> None:
+    def _run(self) -> None:
         try:
-            with f:
-                download(self.url, f)
+            if self.url:
+                path = os.path.join(self.dir, "a.audio")
+                with open(path, "wb") as f:
+                    download(self.url, f)
+            else:
+                path = download_youtube(self.video_id, self.dir)
+            if backend() == "mlx" and (wav := trim_audio(path, audio_seconds(path) or 86400)):
+                os.unlink(path)
+                path = shutil.move(wav, os.path.join(self.dir, "a.wav"))
+                self.converted = True
+            self.path = path
         except BaseException as exc:  # surfaced by result(), in the transcribe loop's own error handling
             self.error = exc
 
@@ -287,10 +305,8 @@ class Prefetch:
         return self.path
 
     def cleanup(self) -> None:
-        try:
-            os.unlink(self.path)
-        except OSError:
-            pass
+        self._thread.join()  # or the thread could write its file after the folder is gone
+        shutil.rmtree(self.dir, ignore_errors=True)
 
 
 def transcribe_prefetched(pf: Prefetch, budget: Budget | None) -> tuple[list[dict] | None, float, float | None]:
@@ -298,7 +314,7 @@ def transcribe_prefetched(pf: Prefetch, budget: Budget | None) -> tuple[list[dic
         path = pf.result()
         if not budget or budget.take() < 60:
             return None, 0.0, None
-        return transcribe_file(path, budget)
+        return transcribe_file(path, budget, converted=True) if pf.converted else transcribe_file(path, budget)
     finally:
         pf.cleanup()
 
@@ -317,18 +333,27 @@ def ytdlp_audio_cmd(video_id: str, out: str) -> list[str]:
 
 
 class YouTubeBlocked(Exception):
-    """YouTube asked this IP to prove it is not a bot. It usually clears within minutes, so transcribe waits and retries."""
+    """YouTube asked this IP to prove it is not a bot."""
+
+
+def download_youtube(video_id: str, folder: str) -> str:
+    """Download a video's audio into folder. One yt-dlp at a time, so its pacing holds; a 403 is often passing."""
+    cmd = ytdlp_audio_cmd(video_id, os.path.join(folder, "a.%(ext)s"))
+    with _youtube_lock:
+        for wait in (*YT_403_BACKOFF, None):
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
+            if not r.returncode:
+                return glob.glob(os.path.join(folder, "a.*"))[0]
+            sys.stderr.write(r.stderr)
+            if "not a bot" in r.stderr:
+                raise YouTubeBlocked(f"YouTube bot check on {video_id}")
+            if wait is None or not ("403" in r.stderr or "Forbidden" in r.stderr):
+                raise subprocess.CalledProcessError(r.returncode, cmd, r.stdout, r.stderr)
+            time.sleep(wait)
 
 
 def transcribe_youtube(video_id: str, budget: Budget | None) -> tuple[list[dict] | None, float, float | None]:
     if not budget or budget.take() < 60 or not available():
         return None, 0.0, None
     with tempfile.TemporaryDirectory() as d:
-        cmd = ytdlp_audio_cmd(video_id, os.path.join(d, "a.%(ext)s"))
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=3600)
-        if r.returncode:
-            sys.stderr.write(r.stderr)
-            if "not a bot" in r.stderr:
-                raise YouTubeBlocked(f"YouTube bot check on {video_id}")
-            raise subprocess.CalledProcessError(r.returncode, cmd, r.stdout, r.stderr)
-        return transcribe_file(glob.glob(os.path.join(d, "a.*"))[0], budget)
+        return transcribe_file(download_youtube(video_id, d), budget)

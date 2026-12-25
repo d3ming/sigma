@@ -3,7 +3,7 @@ episode up as a `custom-run` candidate."""
 from __future__ import annotations
 
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlparse
 
 from .links import apple_collection_id
@@ -124,4 +124,35 @@ def lookup_candidate(kind: str, key: str, url: str, yt=None, apple=None) -> dict
     if c["duration"]:
         c["minutes"] = round(c["duration"] / 60)
     return c
+
+
+def attach_podcast(pick: dict, sources_path=None) -> None:
+    """Give a YouTube pick the audio and transcripts of the one feed episode that is the same episode: from the followed show
+    on that channel, else from the Apple podcast named like the channel. No unique match leaves the pick as it was."""
+    from .config import Source, load_sources
+    from .ingest import Episode, from_rss, parse_date, same_episode
+    from .links import get_json
+    from .sources import itunes_by_name
+
+    published = parse_date(pick.get("published"))
+    if not published or not pick.get("show"):
+        return
+    try:
+        followed = load_sources(sources_path)[0] if sources_path and sources_path.exists() else []
+        src = next((s for s in followed if s.rss and pick.get("channel_id") and s.youtube_channel_id == pick["channel_id"]), None)
+        if not src:
+            hit = itunes_by_name(pick["show"], get_json)
+            src = hit and Source(id="custom", name=hit.get("collectionName", ""), tier=2, rss=hit["feedUrl"])
+        if not src:
+            return
+        video = Episode(id=pick["episode_id"], source_id=src.id, source_name=src.name, tier=2, title=pick["title"], url=pick["url"],
+                        published_at=published, youtube_id=pick["youtube_id"], description=pick.get("description") or "",
+                        duration=pick.get("duration"))
+        matches = [e for e in from_rss(src, published + timedelta(days=4), 8) if same_episode(video, e)]
+    except Exception as exc:
+        print(f"[custom-run] podcast lookup ERROR {type(exc).__name__}: {str(exc)[:120]}")
+        return
+    if len(matches) == 1 and matches[0].audio_url:
+        pick.update(audio_url=matches[0].audio_url, transcript_urls=matches[0].transcript_urls, feed_url=src.rss)
+        print(f"[custom-run] podcast audio found: {src.name} | {matches[0].title[:70]}")
 
