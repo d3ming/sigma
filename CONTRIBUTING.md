@@ -33,7 +33,7 @@ in the commit message.
   newsletter text. Real-world test fixtures are synthetic or rephrased.
 - **Code is the documentation.** Say what a command or flag does in its `--help`, and why in the commit message; code carries no comments.
   Docs hold only what code cannot: [AGENTS.md](AGENTS.md) for a rule the operator would otherwise get wrong,
-  [docs/architecture.md](docs/architecture.md) when a part is added or moves.
+  [ARCHITECTURE.html](ARCHITECTURE.html) when a part is added or moves.
 
 ## Proposing a change
 

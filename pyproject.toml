@@ -12,7 +12,7 @@ dependencies = ["feedparser>=6", "youtube-transcript-api>=1.0", "yt-dlp", "pyyam
 
 [project.urls]
 Homepage = "https://github.com/d3ming/sigma"
-Documentation = "https://github.com/d3ming/sigma/blob/develop/docs/architecture.md"
+Documentation = "https://github.com/d3ming/sigma/blob/develop/ARCHITECTURE.html"
 
 [project.optional-dependencies]
 whisper = ["faster-whisper>=1.2", "av<16"]

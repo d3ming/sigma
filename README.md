@@ -57,7 +57,7 @@ The site is built locally from private data and uploaded prebuilt by `make publi
 
 ## Contribute
 
-Read [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [REVIEW.md](REVIEW.md). [Architecture](docs/architecture.md) explains the ownership boundaries; [the agent guide](docs/agent-guide.md) explains how to use the evidence.
+Read [AGENTS.md](AGENTS.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [REVIEW.md](REVIEW.md). [Architecture](ARCHITECTURE.html) explains the ownership boundaries; [the agent guide](docs/agent-guide.md) explains how to use the evidence.
 
 ## License
 

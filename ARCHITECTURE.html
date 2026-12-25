@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sigma · Architecture</title>
+<style>
+:root {
+  color-scheme:light dark;
+  --paper:light-dark(#faf8f6,#0d0b10); --ink:light-dark(#151217,#faf6fa);
+  --soft:light-dark(#615866,#c3bac9); --line:light-dark(#d9d3dc,#3d3645);
+  --card:light-dark(#fff,#19151f); --accent:light-dark(#a92724,#ff5c52);
+  --tint:light-dark(#ffebea,#3e171d); --sky:#2c1016; --ray:#ff7774;
+  --warn:light-dark(#a92724,#ff928b); --good:light-dark(#176657,#83d8bc);
+  --mono:ui-monospace,"SF Mono",Menlo,monospace; --serif:Georgia,"Times New Roman",serif;
+}
+:root:has(#light:checked){color-scheme:light}
+:root:has(#dark:checked){color-scheme:dark}
+:root:has(#royal:checked){
+  --paper:light-dark(#f8f7ff,#100c1b); --card:light-dark(#fff,#1b152e);
+  --accent:light-dark(#5224b4,#c5aaff); --tint:light-dark(#eae4ff,#332655); --sky:#240c64; --ray:#ccaaff
+}
+:root:has(#jade:checked){
+  --paper:light-dark(#f8f6ee,#061913); --card:light-dark(#fffdf6,#0e2e24);
+  --accent:light-dark(#006344,#79dfad); --tint:light-dark(#cde9d8,#18543f); --sky:#071a13; --ray:#e6c47a
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.48 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-wrap:anywhere}
+main,header,footer,nav{width:min(1160px,92%);margin:auto}
+::selection{background:var(--accent);color:var(--paper)}
+a{color:var(--accent);text-underline-offset:.21em;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}
+:focus-visible,label:has(:focus-visible){outline:3px solid var(--accent);outline-offset:3px}
+code,.path{font:.88em/1.55 var(--mono);overflow-wrap:anywhere}
+.path{display:block;color:var(--soft);font-size:12px;margin-top:.45rem}
+h1,h2,h3,p,figure,fieldset,ol,ul{margin:0}
+h1,h2{font-family:var(--serif);font-weight:400;letter-spacing:-.04em;line-height:1.08;text-wrap:balance}
+h1{font-size:clamp(42px,6.2vw,76px)}
+h2{font-size:clamp(32px,4vw,46px)}
+h3{font-size:1.06rem;line-height:1.3;letter-spacing:-.015em}
+small,figcaption,.note{font-size:14px;color:var(--soft)}
+.eyebrow,th,.tag{font:600 12px/1.45 var(--mono);text-transform:uppercase;letter-spacing:.075em}
+.eyebrow{color:var(--accent)}
+header,.brand,.controls,fieldset,nav,.heading,footer,.legend{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,footer,.heading{justify-content:space-between}
+header{padding:20px 0}
+.brand{font-size:18px;font-weight:650;letter-spacing:-.035em}
+.brand svg{width:34px}
+fieldset{min-width:0;gap:0;font-size:13px;background:var(--card);border:1px solid var(--line);border-radius:30px;padding:3px}
+label{cursor:pointer;padding:5px 12px;border-radius:24px;position:relative}
+label:has(:checked){background:var(--tint);color:var(--accent);font-weight:650;box-shadow:inset 0 0 0 1px currentColor}
+input,legend,.skip:not(:focus){position:absolute;width:1px;height:1px;clip-path:inset(50%);overflow:hidden;margin:0}
+nav{padding:12px 0;border-top:1px solid var(--line);gap:8px 22px;font-size:14px;font-weight:550}
+nav a{color:var(--soft);text-decoration:none}
+nav a:hover,nav a:focus-visible{color:var(--accent);text-decoration:underline}
+nav a:first-child{color:var(--accent)}
+.hero{position:relative;isolation:isolate;overflow:hidden;background:var(--sky);color:white;padding:clamp(22px,3.4vw,44px);border-radius:20px}
+.hero .eyebrow{color:#fff;opacity:.86;margin-bottom:10px}
+.hero p{max-width:66%;margin-top:14px;font-size:clamp(15px,1.6vw,19px);line-height:1.55}
+.hero p span{display:block}
+.glyph{position:absolute;right:2%;top:50%;transform:translateY(-50%);width:28%;color:var(--ray);z-index:-1}
+section{padding:42px 0;border-top:1px solid var(--line);scroll-margin-top:8px}
+#brief{padding:0 0 32px;border:0}
+.stripe,.trio,.pairs{display:grid;gap:16px}
+.stripe{grid-template-columns:repeat(4,1fr);padding:20px 0 0}
+.stripe p{font-size:14px;color:var(--soft);padding-left:13px;border-left:2px solid var(--accent)}
+.stripe strong{display:block;color:var(--ink);font-size:15px;margin-bottom:3px}
+.trio{grid-template-columns:repeat(3,1fr)}
+.pairs{grid-template-columns:1fr 1fr}
+.layer,.flow,details{border:1px solid var(--line);background:var(--card);border-radius:14px;padding:20px;min-width:0}
+.layer h3{font-size:19px;margin:6px 0 10px}
+.layer ul,.flow ol{padding:0;list-style:none}
+.layer li{margin-top:10px;font-size:14.5px;padding-left:14px;position:relative}
+.layer li:before{content:"";position:absolute;left:0;top:.66em;width:6px;height:6px;border-radius:50%;background:var(--accent)}
+.layer .path,.flow .path{padding-top:10px;margin-top:16px;border-top:1px solid var(--line)}
+.flow{padding:22px}
+.flow h3{font-size:20px;margin:7px 0 6px}
+.flow ol{counter-reset:item}
+.flow li{counter-increment:item;position:relative;padding-left:30px;margin-top:12px;font-size:14.5px}
+.flow li:before{content:counter(item,decimal-leading-zero);position:absolute;left:0;top:2px;color:var(--accent);font:12px/1.5 var(--mono)}
+.heading{align-items:baseline;margin-bottom:18px}
+.heading>div{flex:1;min-width:min(100%,245px)}
+.heading .eyebrow{margin-bottom:8px}
+.heading a,footer a{font-size:14px}
+.note{margin:0 0 18px;max-width:84ch}
+figure{border-radius:16px;background:var(--card);border:1px solid var(--line);padding:clamp(10px,2.3vw,26px)}
+.map{display:block;width:100%;height:auto}
+.map text{font:13px var(--mono);fill:var(--soft)}
+.map .name{font:650 17px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;fill:var(--ink)}
+.node rect{fill:var(--paper);stroke:var(--line);stroke-width:1.4}
+.node.hot rect{fill:var(--tint);stroke:var(--accent)}
+.node.side rect{stroke-dasharray:5 4;stroke:var(--soft)}
+.map .wire{fill:none;stroke:var(--accent);stroke-width:1.8}
+.map .rail{font:600 12px var(--mono);fill:var(--accent);letter-spacing:.09em}
+.narrow{display:none}
+figcaption{padding-top:16px;margin-top:14px;border-top:1px solid var(--line)}
+details{margin-top:14px;padding:14px 18px;font-size:15px}
+summary{font-weight:650;cursor:pointer;color:var(--accent)}
+details p,details ul,details pre{margin:12px 0 2px}
+details ul{padding-left:20px}details li+li{margin-top:7px}
+table{border-collapse:collapse;width:100%;text-align:left;font-size:14.5px;table-layout:fixed}
+th,td{padding:14px 12px;vertical-align:top;border-bottom:1px solid var(--line)}
+th{color:var(--soft);background:var(--tint)}
+td:first-child{font-weight:650}
+td .path{font-weight:400}
+tbody tr:hover{background:color-mix(in srgb,var(--tint) 42%,transparent)}
+.tag{display:inline-block;letter-spacing:.02em;color:var(--good);font-size:11px;line-height:1.7}
+.tag.read{color:var(--accent)}.tag.gap{color:var(--warn)}
+.legend{margin:0 0 12px;font-size:13px;color:var(--soft);gap:8px 18px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.6 var(--mono);background:var(--paper);padding:14px;border-radius:8px}
+footer{border-top:1px solid var(--line);padding:20px 0 34px}
+@media(max-width:960px){
+  .stripe{grid-template-columns:1fr 1fr}
+  .trio{grid-template-columns:1fr 1fr}
+  .glyph{right:-3%;width:26%}
+  .hero p{max-width:74%}
+}
+@media(max-width:830px){
+  .wide{display:none}.narrow{display:block;max-width:430px;margin:auto}
+  .trio,.pairs{grid-template-columns:1fr}
+  table,tbody,tr,td{display:block}
+  thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  tr{background:var(--card);border:1px solid var(--line);border-radius:12px;margin-bottom:12px;padding:15px}
+  td{border:0;padding:0}
+  td:first-child{font-size:17px}
+  td+td{padding-top:10px}
+  td[data-label]:before{content:attr(data-label);display:block;font:600 11px/1.5 var(--mono);text-transform:uppercase;letter-spacing:.07em;color:var(--soft);margin-bottom:2px}
+}
+@media(max-width:620px){
+  header{padding:14px 0;gap:10px}.controls{gap:6px}
+  label{padding:6px 9px}fieldset{font-size:12px}
+  nav{gap:8px 16px;font-size:13px}
+  .glyph{width:110px;top:14px;right:8px;transform:none;opacity:.5}
+  .hero{padding:20px;border-radius:14px}
+  .hero p{max-width:100%}.hero p span+span{margin-top:7px}
+  h1{font-size:clamp(34px,9.8vw,46px);max-width:80%}
+  .stripe{gap:15px 10px}.stripe p{padding-left:8px}
+  section{padding:28px 0}
+  .layer,.flow,details{padding:16px}
+  .heading{display:block}
+}
+@media(max-width:370px){.stripe{grid-template-columns:1fr}}
+@media print{.controls,nav,.heading a,footer a{display:none}section{padding:16px 0}tr,.layer,.flow,figure{break-inside:avoid}body{font-size:11pt}}
+</style>
+</head>
+<body id="top">
+<a class="skip" href="#brief">Skip to the brief</a>
+<header>
+  <div class="brand"><svg viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" rx="24" fill="#a92724"/><path d="M72 30V22H28L52 50 28 78h44v-8" fill="none" stroke="#fff" stroke-width="9" stroke-linejoin="round"/></svg> Sigma</div>
+  <div class="controls">
+    <fieldset><legend>Theme</legend>
+      <label><input type="radio" id="eclipse" name="theme" checked>Eclipse</label>
+      <label><input type="radio" id="royal" name="theme">Royal</label>
+      <label><input type="radio" id="jade" name="theme">Jade</label>
+    </fieldset>
+    <fieldset><legend>Appearance</legend>
+      <label><input type="radio" id="system" name="appearance" checked>System</label>
+      <label><input type="radio" id="light" name="appearance">Light</label>
+      <label><input type="radio" id="dark" name="appearance">Dark</label>
+    </fieldset>
+  </div>
+</header>
+<nav aria-label="Sections">
+  <a href="#brief">30-second brief</a><a href="#map">System map</a><a href="#layers">Layers</a><a href="#owners">Modules</a>
+  <a href="#flows">Flows</a><a href="#perf">Performance</a><a href="#invariants">Invariants</a><a href="#limits">Limits</a><a href="#proof">Evidence</a>
+</nav>
+<main>
+<section id="brief" aria-label="30-second executive brief">
+  <div class="hero">
+    <svg class="glyph" viewBox="0 0 200 200" aria-hidden="true">
+      <g fill="none" stroke="currentColor">
+        <path d="M150 52V30H45l62 70-62 70h105v-22" stroke-width="11" stroke-linejoin="round"/>
+        <circle cx="100" cy="100" r="92" stroke-width="1" opacity=".7"/><circle cx="100" cy="100" r="82" stroke-width="1" opacity=".4"/>
+      </g>
+    </svg>
+    <div class="eyebrow">Architecture · source at d294b9f</div>
+    <h1>Sigma architecture</h1>
+    <p><span>Sigma ingests sources, transcribes them, keeps claims tied to their evidence, and builds a static site.</span>
+    <span>Code collects, checks and publishes. Agents make editorial judgments by following files in <code>prompts/</code>.</span>
+    <span>The open-source repo holds tooling only. Every follow list, transcript, score and draft lives in a private data root.</span></p>
+  </div>
+  <div class="stripe">
+    <p><strong>Two repositories</strong>Public code and a private <code>SIGMA_DATA_ROOT</code>. A clone cannot silently read another checkout's state.</p>
+    <p><strong>Grounding gates</strong>Claims carry speaker, timestamp and link. A failed check stops the step; nothing publishes around it.</p>
+    <p><strong>Local audio</strong>Publisher transcripts first, then Cohere Transcribe on Apple silicon or faster-whisper on CPU.</p>
+    <p><strong>Prebuilt deploy</strong>The operator's machine builds, checks and uploads one frozen output. Automatic Git deploys are off.</p>
+  </div>
+</section>
+
+<section id="map">
+  <div class="heading"><div><div class="eyebrow">01 · System map</div><h2>Sources in, checked pages out</h2></div></div>
+  <figure>
+    <svg class="map wide" viewBox="0 0 1100 540" role="img" aria-label="Sources feed discovery, transcription, scoring and editing, grounding gates and site publication. All stages read and write the private data root. Agents sit beside scoring and editing.">
+      <defs><marker id="a1" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker></defs>
+      <text class="rail" x="20" y="24">PUBLIC SOURCES</text>
+      <g class="node"><rect x="20" y="38" width="170" height="62" rx="10"/><text class="name" x="36" y="65">Feeds &amp; Apple</text><text x="36" y="86">RSS · iTunes</text></g>
+      <g class="node"><rect x="20" y="112" width="170" height="62" rx="10"/><text class="name" x="36" y="139">YouTube</text><text x="36" y="160">yt-dlp · captions</text></g>
+      <g class="node"><rect x="20" y="186" width="170" height="62" rx="10"/><text class="name" x="36" y="213">Pasted link</text><text x="36" y="234">custom-run</text></g>
+      <g class="node"><rect x="20" y="260" width="170" height="62" rx="10"/><text class="name" x="36" y="287">X accounts</text><text x="36" y="308">read-only scan</text></g>
+      <text class="rail" x="240" y="24">PIPELINE (PUBLIC CODE)</text>
+      <g class="node hot"><rect x="240" y="38" width="180" height="90" rx="12"/><text class="name" x="258" y="68">Discovery</text><text x="258" y="90">ingest · sources</text><text x="258" y="108">people · matching</text></g>
+      <g class="node hot"><rect x="240" y="152" width="180" height="90" rx="12"/><text class="name" x="258" y="182">Transcripts</text><text x="258" y="204">publisher file or</text><text x="258" y="222">MLX / faster-whisper</text></g>
+      <g class="node hot"><rect x="460" y="152" width="180" height="90" rx="12"/><text class="name" x="478" y="182">Score &amp; edit</text><text x="478" y="204">rank · status</text><text x="478" y="222">editor · stance</text></g>
+      <g class="node hot"><rect x="680" y="152" width="180" height="90" rx="12"/><text class="name" x="698" y="182">Grounding gates</text><text x="698" y="204">export · freeze</text><text x="698" y="222">private-text scan</text></g>
+      <g class="node hot"><rect x="900" y="152" width="180" height="90" rx="12"/><text class="name" x="918" y="182">Static site</text><text x="918" y="204">site · coverage</text><text x="918" y="222">make publish</text></g>
+      <g class="node side"><rect x="460" y="38" width="180" height="78" rx="12"/><text class="name" x="478" y="68">Agents</text><text x="478" y="90">prompts/ + schema/</text></g>
+      <path class="wire" marker-end="url(#a1)" d="M190 69H240"/>
+      <path class="wire" marker-end="url(#a1)" d="M190 143H215V88H240"/>
+      <path class="wire" marker-end="url(#a1)" d="M190 217H215V110H240"/>
+      <path class="wire" marker-end="url(#a1)" d="M190 291H450V230H460"/>
+      <path class="wire" marker-end="url(#a1)" d="M330 128V152"/>
+      <path class="wire" marker-end="url(#a1)" d="M420 197H460"/>
+      <path class="wire" marker-end="url(#a1)" d="M550 116V152"/>
+      <path class="wire" marker-end="url(#a1)" d="M640 197H680"/>
+      <path class="wire" marker-end="url(#a1)" d="M860 197H900"/>
+      <g class="node"><rect x="240" y="370" width="620" height="120" rx="14"/><text class="name" x="260" y="400">Private data root · SIGMA_DATA_ROOT</text>
+        <text x="260" y="426">follow lists · runs/ (transcripts, rank/, editor.json) · published/</text>
+        <text x="260" y="448">library.sqlite · same-episodes.json · transcript-withheld.json</text>
+        <text x="260" y="470">feed_cache/ · events/ · research/ · x/ · operator.json · site.json</text></g>
+      <g class="node side"><rect x="20" y="398" width="170" height="78" rx="12"/><text class="name" x="36" y="428">External vaults</text><text x="36" y="450">read via CLI</text></g>
+      <path class="wire" marker-end="url(#a1)" marker-start="url(#a1)" d="M330 242V370"/>
+      <path class="wire" marker-end="url(#a1)" marker-start="url(#a1)" d="M550 242V370"/>
+      <path class="wire" marker-end="url(#a1)" marker-start="url(#a1)" d="M770 242V370"/>
+      <path class="wire" marker-end="url(#a1)" d="M190 437H240"/>
+      <g class="node"><rect x="900" y="300" width="180" height="70" rx="12"/><text class="name" x="918" y="330">Hosting</text><text x="918" y="352">prebuilt upload</text></g>
+      <path class="wire" marker-end="url(#a1)" d="M990 242V300"/>
+    </svg>
+    <svg class="map narrow" viewBox="0 0 430 760" role="img" aria-label="Vertical map: sources, discovery, transcripts, scoring and editing with agents, grounding gates, static site and hosting, above the private data root.">
+      <defs><marker id="a2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" fill="var(--accent)"/></marker></defs>
+      <g class="node"><rect x="30" y="10" width="370" height="60" rx="10"/><text class="name" x="46" y="36">Public sources</text><text x="46" y="58">feeds · Apple · YouTube · X · pasted link</text></g>
+      <g class="node hot"><rect x="30" y="100" width="370" height="60" rx="10"/><text class="name" x="46" y="126">Discovery</text><text x="46" y="148">ingest · sources · people</text></g>
+      <g class="node hot"><rect x="30" y="190" width="370" height="60" rx="10"/><text class="name" x="46" y="216">Transcripts</text><text x="46" y="238">publisher file or local speech-to-text</text></g>
+      <g class="node hot"><rect x="30" y="280" width="245" height="60" rx="10"/><text class="name" x="46" y="306">Score &amp; edit</text><text x="46" y="328">rank · editor · stance</text></g>
+      <g class="node side"><rect x="295" y="280" width="105" height="60" rx="10"/><text class="name" x="311" y="306">Agents</text><text x="311" y="328">prompts/</text></g>
+      <g class="node hot"><rect x="30" y="370" width="370" height="60" rx="10"/><text class="name" x="46" y="396">Grounding gates</text><text x="46" y="418">export · freeze · private-text scan</text></g>
+      <g class="node hot"><rect x="30" y="460" width="370" height="60" rx="10"/><text class="name" x="46" y="486">Static site</text><text x="46" y="508">site · coverage · make publish</text></g>
+      <g class="node"><rect x="30" y="550" width="370" height="50" rx="10"/><text class="name" x="46" y="581">Hosting (prebuilt upload)</text></g>
+      <path class="wire" marker-end="url(#a2)" d="M215 70V100"/><path class="wire" marker-end="url(#a2)" d="M215 160V190"/>
+      <path class="wire" marker-end="url(#a2)" d="M152 250V280"/><path class="wire" marker-end="url(#a2)" d="M295 310H275"/>
+      <path class="wire" marker-end="url(#a2)" d="M152 340V370"/><path class="wire" marker-end="url(#a2)" d="M215 430V460"/><path class="wire" marker-end="url(#a2)" d="M215 520V550"/>
+      <g class="node"><rect x="30" y="630" width="370" height="115" rx="10"/><text class="name" x="46" y="658">Private data root</text><text x="46" y="684">every stage reads and writes here</text><text x="46" y="706">runs/ · published/ · library.sqlite</text><text x="46" y="728">external vaults read it via the CLI</text></g>
+    </svg>
+    <figcaption>Solid boxes are code and files in this repository or its data root. Dashed boxes run outside the pipeline process: agents, and external consumers that Sigma does not import.</figcaption>
+  </figure>
+</section>
+
+<section id="layers">
+  <div class="heading"><div><div class="eyebrow">02 · Layers</div><h2>How each layer works</h2></div></div>
+  <div class="trio">
+    <article class="layer"><div class="eyebrow">Boundary</div><h3>Public code, private data</h3><ul>
+      <li><code>paths.data_root()</code> resolves <code>SIGMA_DATA_ROOT</code>, else the ignored <code>data/</code> link.</li>
+      <li>Follows, runs, caches, transcripts, drafts, scores and publication records stay with the operator. Code resources (<code>prompts/</code>, <code>schema/</code>) ship with the package.</li>
+      <li><code>make setup</code> rewrites only the <code>runtime</code> paths in <code>operator.json</code>.</li>
+      <li>Commit and push hooks scan staged files, messages and new blobs against a salted hashed word list, plus email and phone patterns. A missing list fails closed.</li>
+      <li>CI repeats the word scan (including PR title, body and branch) and runs a checksum-pinned gitleaks over history.</li>
+      <li>Holdings and position sizes never enter any repo. A poster's own public positions are attributed evidence.</li>
+      <li>One publisher pushes to <code>develop</code> and publishes; contributors open PRs from separate clones.</li>
+    </ul><span class="path">sigma/paths.py · sigma/private_words.py · scripts/private_words.py · .githooks/ · .github/workflows/tests.yml</span></article>
+
+    <article class="layer"><div class="eyebrow">Intake</div><h3>Discovery and podcast-first routing</h3><ul>
+      <li>Each source tries its preferred finder, then fallbacks: <code>rss</code>, <code>itunes</code> (Apple keeps the feed guid, so IDs match), <code>ytdlp</code>. A feed with nothing newer than 45 days counts as stale.</li>
+      <li><code>feedcache</code> sends conditional GETs, reuses a parse on 304 or equal body hash, parses in a process pool, and never serves a cache for a failed request.</li>
+      <li><code>discover_youtube: true</code> with a <code>youtube</code> channel URL also finds videos absent from the feed. A confirmed counterpart keeps the RSS episode, its audio and transcript tags; ambiguous matches go to source health, not the queue.</li>
+      <li>A YouTube-listed show takes the audio and transcripts of the one feed episode that <code>same_episode</code> matches. No unique match leaves the video as it was.</li>
+      <li>A bot check while listing a channel keeps the part already listed and records the error.</li>
+      <li>People search adds appearances by followed people. iTunes searches take turns 3 s apart and honour <code>Retry-After</code>.</li>
+      <li>Per-source and tier-3 caps are recorded by title, so a cap never drops an episode silently.</li>
+    </ul><span class="path">sigma/ingest.py · sources.py · people.py · feedcache.py · links.py · youtube_art.py</span></article>
+
+    <article class="layer"><div class="eyebrow">Audio to text</div><h3>Transcription</h3><ul>
+      <li>Order: publisher <code>podcast:transcript</code>, local speech-to-text on podcast audio, YouTube captions, a YouTube mirror, YouTube audio.</li>
+      <li>Under 5,000 characters is a fallback, not a transcript.</li>
+      <li><code>Prefetch</code> downloads up to two podcast episodes and one YouTube episode ahead, and converts them to 16 kHz mono WAV for MLX. One <code>yt-dlp</code> at a time.</li>
+      <li>MLX default is Cohere Transcribe 2.0, decoded 16 chunks per batch (<code>SIGMA_COHERE_BATCH</code>; 1 or a batching error uses upstream decoding), with Nemotron-3-Diarization speaker turns.</li>
+      <li>A YouTube 403 is retried after 3 s and 8 s. A blocked or refused audio download takes captions; after two bot checks a run stops requesting audio.</li>
+      <li><code>transcribe --first</code> moves named episodes to the front. An audio-minute budget, not wall time, bounds a run.</li>
+      <li>A machine-wide Sigma whisper lock runs one speech model at a time at lowered priority.</li>
+    </ul><span class="path">sigma/fetch.py · transcribe.py · whisper.py · cohere.py · heavy.py · triage.py</span></article>
+
+    <article class="layer"><div class="eyebrow">Identity</div><h3>Deduplication</h3><ul>
+      <li>At ingest, <code>same_episode</code> compares IDs, video IDs, titles, dates and lengths. It leans to "no": a false merge loses an episode, a false split costs one transcription.</li>
+      <li>A video and a feed episode also match on similar length plus shared title words within four days, or show and named person within 18 hours.</li>
+      <li><code>ReuseIndex</code> reuses a complete transcript by episode, video, enclosure (tracking redirects stripped) or Apple page.</li>
+      <li>After transcription, <code>same.record</code> compares what was said: 5-word phrases, at least 50% of the shorter shared, 85% length ratio, 1,500 words minimum. Decisions persist in <code>same-episodes.json</code> and search, reuse and site all read it.</li>
+      <li>A copy keeps its own transcript, claims and timestamps. <code>sigma same-episodes --not-same</code> undoes a merge for good.</li>
+    </ul><span class="path">sigma/same.py · transcripts.py · fetch.py · links.py</span></article>
+
+    <article class="layer"><div class="eyebrow">Judgment</div><h3>Scoring and editing</h3><ul>
+      <li>An episode is scored once, by the first run that transcribes it. Stored scores are reused within one rubric version.</li>
+      <li><code>rank-prep</code> is additive: dealt batches and their reader output stay; new transcripts get new batch numbers, so scoring runs while transcription continues.</li>
+      <li>Influencer sources are scored apart with their own rubric. A weekly run re-scores a blind sample to measure drift.</li>
+      <li><code>sigma status</code> names the single next command or reader action.</li>
+      <li><code>sigma edit</code> writes one <code>editor.json</code> entry per owner pick, else per episode scoring 7+, through <code>codex exec</code>; each is checked alone, then merged.</li>
+      <li>Each entry is bound to the SHA-256 of its whole source transcript. <code>key_insights</code> is importance ordered and needs no ticker; <code>dense_summary</code> is chronological.</li>
+      <li>Ticker stance labels are retained, so yesterday's judgment does not shift when a prompt changes.</li>
+    </ul><span class="path">sigma/rank.py · status.py · editor.py · edit.py · stance.py · prompts/</span></article>
+
+    <article class="layer"><div class="eyebrow">Publication</div><h3>Static site</h3><ul>
+      <li>The exporter projects editorial fields into episode metadata without rewriting scores, claims or stance. App JSON and episode Markdown keep both fields.</li>
+      <li><code>/episodes.json</code> holds interviews; <code>/social/episodes.json</code> holds eligible creator episodes with their own rating and <code>style: influencer</code>.</li>
+      <li>A homepage card expands to key insights; the episode page adds the dense summary. Unedited episodes keep the claim view.</li>
+      <li>Show artwork is cached as one compact PNG per source URL before the offline render; cards without it share a placeholder. Neither artwork nor editing changes the source timeline.</li>
+      <li>Full timestamped transcripts are hosted for published episodes with a public source link, only after a private-text check. The verdict is cached by content, salt, word list and scanner code.</li>
+      <li>Copy for LLM gives the episode ID and prefers the Sigma transcript URL, then the publisher's, then <code>sigma transcript</code>.</li>
+      <li>Posts need a separate opt-in in <code>research/index.json</code>; an invalid listed post stops the build.</li>
+      <li>Takedown: add the episode ID and reason to <code>transcript-withheld.json</code> and release. The canonical transcript stays for grounding; old deployment archives and caches may need separate removal.</li>
+    </ul><span class="path">sigma/site.py · catalog.py · published.py · transcript_publication.py · show_art.py · vercel.json</span></article>
+
+    <article class="layer"><div class="eyebrow">X and Signals</div><h3>Daily public-post layer</h3><ul>
+      <li>A scanner reads followed accounts read-only and delivers a schema-checked day.</li>
+      <li><code>sigma x</code> preps, checks and publishes an edition that stores post IDs and Sigma's sentences; cited numbers must appear in the cited text.</li>
+      <li>Deleted or protected posts are pruned from editions, stances and scans.</li>
+      <li>The Signals index never waits for a missing source; it names what is missing.</li>
+    </ul><span class="path">sigma/xdaily.py · xprune.py · signals_index.py · signals_site.py · schema/x-*.json</span></article>
+
+    <article class="layer"><div class="eyebrow">Library and search</div><h3>Recorded evidence</h3><ul>
+      <li><code>library.sqlite</code> (FTS5) indexes claims, scores and canonical transcripts from the runs.</li>
+      <li><code>sigma search</code> returns one result per episode, with published summaries and local or hosted transcripts.</li>
+      <li><code>sigma transcript</code> picks the fullest complete copy of the same media and lists what it skipped.</li>
+      <li>Read commands open the database read-only.</li>
+    </ul><span class="path">sigma/library.py · episode_search.py · transcripts.py · docs/agent-guide.md</span></article>
+
+    <article class="layer"><div class="eyebrow">Observability</div><h3>Instrumentation</h3><ul>
+      <li>Each command writes one JSON line to <code>events/&lt;Pacific date&gt;.jsonl</code>; polling commands log only failures. Logging never changes output or exit code.</li>
+      <li><code>sigma timing</code> reports per-stage totals, p50, p95, share of wall time, real-time factor and slowest episodes. Wall time is the union of event intervals.</li>
+      <li><code>timing.Collector</code> and <code>span()</code> (a ContextVar) feed a <code>t</code> sub-stage map on events. <b>No command records sub-stages yet.</b></li>
+      <li>Stage start and end times in <code>manifest.json</code> are what <code>status</code> uses to tell a live run from a dead one.</li>
+    </ul><span class="path">sigma/timing.py · events.py · status.py</span></article>
+  </div>
+  <details><summary>Data root contents</summary>
+  <pre>sources.yaml  people.yaml  creators.json  entities.json  show_links.yaml  x-accounts.json
+operator.json  site.json
+runs/&lt;run&gt;/   manifest.json  *.md (transcripts)  rank/  ranked.json  scores*.json
+              themes.json  editor.json  edits/
+published/    research/  x/  requests/
+library.sqlite  same-episodes.json  transcript-withheld.json  withheld.json
+feed_cache/   (conditional-GET cache, private-words verdicts, show art)
+events/       &lt;Pacific date&gt;.jsonl</pre></details>
+</section>
+
+<section id="owners">
+  <div class="heading"><div><div class="eyebrow">03 · Ownership</div><h2>One owner per fact and decision</h2></div></div>
+  <p class="note">Change the owner and update its callers; do not add a second path beside it. Modules are in <code>sigma/</code>.</p>
+  <table>
+    <thead><tr><th style="width:22%">Concern</th><th style="width:40%">Modules</th><th>Owns</th></tr></thead>
+    <tbody>
+      <tr><td>Command surface</td><td data-label="Modules"><code>cli · config · paths · clock · doctor · site_config · verify · markup</code></td><td data-label="Owns">Subcommands, data root, Pacific-day clock, environment and live checks.</td></tr>
+      <tr><td>Discovery</td><td data-label="Modules"><code>ingest · sources · people · creators · custom · xlinks · feedcache · showlinks · links</code></td><td data-label="Owns">Finders, episode IDs, ingest-time matching, onboarding, listen links.</td></tr>
+      <tr><td>Fetch and audio</td><td data-label="Modules"><code>fetch · transcribe · whisper · cohere · heavy · triage</code></td><td data-label="Owns">Run folders, transcript order, budgets, prefetch, decoding, the speech lock.</td></tr>
+      <tr><td>Identity and copies</td><td data-label="Modules"><code>same · transcripts · claimdedupe · manifest</code></td><td data-label="Owns">Same-recording decisions, best-copy choice, repeated claims, locked manifest writes.</td></tr>
+      <tr><td>Judgment plumbing</td><td data-label="Modules"><code>rank · ranked · status · report · speakers · themes · stance · scoreeval · scoreaudit</code></td><td data-label="Owns">Batches, merges, next action, score validation and audits.</td></tr>
+      <tr><td>Editing</td><td data-label="Modules"><code>edit · editor · eval_editor · article · board</code></td><td data-label="Owns">Editor drafts and their checks, editor evaluation, posts.</td></tr>
+      <tr><td>Grounding and privacy</td><td data-label="Modules"><code>grounding · private_words · publication_policy · transcript_publication · published · coverage</code></td><td data-label="Owns">Evidence checks, export, freeze, withholding, no-dropped-data check.</td></tr>
+      <tr><td>Site</td><td data-label="Modules"><code>site · catalog · entities · tickers · trading · research · show_art · apple_art · youtube_art</code></td><td data-label="Owns">Rendering, registries, public JSON and Markdown.</td></tr>
+      <tr><td>X and Signals</td><td data-label="Modules"><code>xdaily · xprune · signals_index · signals_sentiment · signals_site</code></td><td data-label="Owns">Daily edition, deletions, signal index and pages.</td></tr>
+      <tr><td>Library</td><td data-label="Modules"><code>library · episode_search</code></td><td data-label="Owns">SQLite index and search.</td></tr>
+      <tr><td>Instrumentation</td><td data-label="Modules"><code>timing · events</code></td><td data-label="Owns">Event log, stage timings, summaries.</td></tr>
+      <tr><td>Judgment rules</td><td data-label="Modules"><code>prompts/ · schema/ · skills/</code></td><td data-label="Owns">What agents decide, the shape of each handoff, operating procedure.</td></tr>
+      <tr><td>Operations</td><td data-label="Modules"><code>deploy/mac/ · scripts/</code></td><td data-label="Owns">Weekly launchd job, private-data save, build and deploy, release.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="flows">
+  <div class="heading"><div><div class="eyebrow">04 · Data and control</div><h2>Four end-to-end flows</h2></div></div>
+  <div class="pairs">
+    <article class="flow"><div class="eyebrow">A · Batch</div><h3>Weekly scan</h3><ol>
+      <li>launchd runs <code>run-weekly.sh</code>: <code>sigma scan --weekly --no-transcribe</code>, then <code>transcribe</code>. A second run resumes.</li>
+      <li>Feeds and the people search run side by side; reruns and out-of-window episodes are recorded as excluded.</li>
+      <li>Free transcripts are fetched in parallel and each episode gets a manifest row and Markdown file.</li>
+      <li><code>transcribe</code> holds a per-run lock, reuses saved copies, prefetches, decodes, and records a reason for every gap. It then records copies and indexes the library.</li>
+      <li>An agent follows <code>sigma status &lt;run&gt; --weekly</code>: <code>rank-prep</code>, readers, <code>rank-merge</code>, <code>sigma edit</code>, independent source review, <code>export</code>.</li>
+    </ol><span class="path">deploy/mac/run-weekly.sh · prompts/weekly.md</span></article>
+
+    <article class="flow"><div class="eyebrow">B · One link</div><h3>Single pasted link</h3><ol>
+      <li>A shared link goes to the operator's private source intake. Publishing from it needs an explicit request.</li>
+      <li><code>sigma custom-run NAME --url URL</code> records a Pick; <code>--notes-only URL</code> ingests privately.</li>
+      <li>A shortener is followed with one HEAD request. A saved episode with a matching listing is reused (<code>--new</code> keeps them apart).</li>
+      <li>A YouTube link takes podcast audio from the followed show on that channel, else the Apple podcast named like it, only on a unique match.</li>
+      <li>Transcription is queued and status prints the Picks stages; the editor may run in parallel with scoring.</li>
+      <li>A duplicate keeps its Pick flag and the editorial's source timestamps.</li>
+    </ol><span class="path">sigma/custom.py · xlinks.py · skills/ingest-request/SKILL.md</span></article>
+
+    <article class="flow"><div class="eyebrow">C · Release</div><h3>Site publication</h3><ol>
+      <li><code>make publish</code> requires <code>origin/develop</code>'s head, no tracked changes, passed CI and a no-reply tagger.</li>
+      <li>The preflight archives that commit and freezes publication inputs into a temporary snapshot, re-checking claims against source transcripts.</li>
+      <li><code>vercel build</code> runs <code>sigma.site</code> locally; the output is audited for private paths and identified by a content tree hash, because data can change without a commit.</li>
+      <li><code>coverage</code> refuses a build that drops a served or scored episode unless <code>withheld.json</code> names why.</li>
+      <li>Private data is saved (<code>data-commit.sh</code>, no force-push), <code>main</code> fast-forwards, a version is tagged.</li>
+      <li>The same frozen bytes are uploaded once, retried once, then compared live byte for byte.</li>
+    </ol><span class="path">scripts/release.sh · deploy/mac/site-deploy.sh · sigma/coverage.py</span></article>
+
+    <article class="flow"><div class="eyebrow">D · Outside consumers</div><h3>External vault sync</h3><ol>
+      <li>A private knowledge vault is a separate system. Sigma does not import its code.</li>
+      <li>It points <code>SIGMA_DATA_ROOT</code> at the private root and calls the CLI: <code>sigma search --json</code>, <code>sigma transcript ID --json</code>, <code>sigma library</code>.</li>
+      <li>It syncs reviewed write-ups and links back by episode ID; raw transcripts stay canonical in Sigma's runs, not copied.</li>
+      <li>This contract is the boundary; the consumer lives outside this repository and was not inspected here.</li>
+    </ol><span class="path">docs/agent-guide.md · sigma/episode_search.py</span></article>
+  </div>
+</section>
+
+<section id="perf">
+  <div class="heading"><div><div class="eyebrow">05 · Performance</div><h2>Measured on an Apple M5 Ultra</h2></div></div>
+  <p class="note">Figures other than throughput come from the measuring commits' messages and were not re-run for this page; only the speech measurement names its hardware. They are single-machine results under other load, not guarantees.</p>
+  <table>
+    <thead><tr><th style="width:30%">Path</th><th style="width:30%">Before → after</th><th>Conditions and checks</th></tr></thead>
+    <tbody>
+      <tr><td>Batched speech decoding<span class="path">58d75ab · sigma/cohere.py</span></td><td data-label="Before → after">28.6–37.9 s → 7.7–7.8 s wall<br>MLX peak 5.1 → 6.9 GB</td><td data-label="Conditions">47.9 min episode, batch 1 vs 16. 99.99% word similarity; word timestamps p95 0.000 s (max 1.24 s); 589/589 matched segments kept the speaker. Batch 32 was no faster. Japanese, Chinese and auto language not run batched.</td></tr>
+      <tr><td>Same-recording record<span class="path">3ac382c · sigma/same.py</span></td><td data-label="Before → after">9.7 s → 4.1 s</td><td data-label="Conditions">Transcripts compared once, repeated only if the record changed. Identical 18 new pairs.</td></tr>
+      <tr><td>Site build<span class="path">738022b · private_words.py</span></td><td data-label="Before → after">10.4 s → 2.7 s warm (9.7 s cold)</td><td data-label="Conditions">Cached private-text verdicts, 514 transcript reads. Built sites identical; same transcripts refused; a newly listed word is caught on a warm cache.</td></tr>
+      <tr><td>Incremental rank-prep<span class="path">a5b7671 · sigma/rank.py</span></td><td data-label="Before → after">2 of 6 → 6 of 6 reader outputs kept</td><td data-label="Conditions">After three more transcripts arrived.</td></tr>
+      <tr><td>Download and convert overlap<span class="path">d294b9f · whisper.Prefetch</span></td><td data-label="Before → after">runs ahead of decoding</td><td data-label="Conditions">773 s episode prepared to 16 kHz mono WAV in 1.1 s.</td></tr>
+      <tr><td>Recorded run throughput<span class="path">sigma timing</span></td><td data-label="Before → after">74.2× real time</td><td data-label="Conditions">233,820 audio s over 87 ok episodes; per-episode p50 31.6 s, p95 66.9 s. Recorded before batched decoding landed, so it is not a current ceiling.</td></tr>
+    </tbody>
+  </table>
+  <p class="note" style="margin-top:14px">A publisher transcript is one HTTP fetch and skips the model entirely; its latency was not measured here.</p>
+</section>
+
+<section id="invariants">
+  <div class="heading"><div><div class="eyebrow">06 · Invariants</div><h2>What must stay true</h2></div></div>
+  <table>
+    <thead><tr><th style="width:18%">Area</th><th style="width:52%">Rule</th><th>Enforced by</th></tr></thead>
+    <tbody>
+      <tr><td>Grounding</td><td data-label="Rule">A claim timestamp may run at most 30 s past the transcript; a named speaker must match an explicit label at that time; numbers must be found in the source; export treats grounding warnings as failures. "Speaker 1" labels mark turns and name nobody, so attribution from them needs editorial review.</td><td data-label="Enforced by"><code>report.ranked_check</code>, <code>published.validate_claim_inputs</code></td></tr>
+      <tr><td>Copied text</td><td data-label="Rule">12 or more consecutive transcript words in written prose fail.</td><td data-label="Enforced by"><code>grounding.longest_copy</code></td></tr>
+      <tr><td>Editorial binding</td><td data-label="Rule">Edits match the source hash; intervals lie inside the transcript, summary intervals are chronological, key-insight numbers are spoken within the cited interval (±5 s). Inference is kept apart from the attributed account.</td><td data-label="Enforced by"><code>editor.validate</code>, <code>schema/editor.schema.json</code></td></tr>
+      <tr><td>Speaker names</td><td data-label="Rule">Only a reader names speakers; the full name must occur in the episode's own text.</td><td data-label="Enforced by"><code>speakers.speakers_of</code></td></tr>
+      <tr><td>Privacy</td><td data-label="Rule">No private words, contact details, credentials, local paths or holdings ledgers in public output or the repo.</td><td data-label="Enforced by"><code>ranked.private_hits</code>, <code>private_words</code>, hooks, CI, publication audit</td></tr>
+      <tr><td>Deduplication</td><td data-label="Rule">A recorded decision is never re-decided; a copy keeps its transcript and timestamps.</td><td data-label="Enforced by"><code>same.py</code></td></tr>
+      <tr><td>Concurrency</td><td data-label="Rule">Manifest updates are locked read-modify-writes with atomic replace; one transcribe and one edit per run; export swaps a staged folder.</td><td data-label="Enforced by"><code>manifest.update</code>, <code>transcribe.lock</code>, <code>edit.lock</code></td></tr>
+      <tr><td>Deployment</td><td data-label="Rule">The checked bytes are the uploaded bytes.</td><td data-label="Enforced by"><code>site-deploy.sh</code> tree hash, live comparison</td></tr>
+    </tbody>
+  </table>
+  <p class="note" style="margin-top:14px">These checks establish that text is tied to its source, not that a speaker's statement is true or that an unlabelled voice was identified correctly. <a href="docs/editor-evaluation.md">Editor evaluation</a> defines the separate prompt and model comparison.</p>
+</section>
+
+<section id="limits">
+  <div class="heading"><div><div class="eyebrow">07 · Open trade-offs</div><h2>Known limits</h2></div></div>
+  <table>
+    <thead><tr><th style="width:30%">Limit</th><th>Effect and trade-off</th></tr></thead>
+    <tbody>
+      <tr><td>CPU word alignment</td><td data-label="Effect">CTC alignment is Python under the GIL (about 5 s for a 47.9 min file) and now bounds a batched run; more alignment threads did not help.</td></tr>
+      <tr><td>Podcast and video timelines</td><td data-label="Effect">A video that takes podcast audio is timestamped on the podcast cut. Ad insertion can shift it, so a YouTube deep link may land early or late. Matching video identity does not prove aligned timelines.</td></tr>
+      <tr><td>No audio fallback after podcast routing</td><td data-label="Effect">If the podcast host fails, such a video does not fall back to YouTube audio; the next run retries.</td></tr>
+      <tr><td>Scoring and editing time</td><td data-label="Effect">Reader and editor wall time depends on LLM agents. Additive batches overlap scoring with transcription but each status poll can add small batches, and a changed transcript re-reads its batch.</td></tr>
+      <tr><td>YouTube IP blocks</td><td data-label="Effect">A block can refuse captions and audio for the whole IP. Sigma stops asking rather than prolonging it, leaving episodes for a later run.</td></tr>
+      <tr><td>Sub-stage timing</td><td data-label="Effect">The collector exists but nothing records spans yet, and <code>timing --last</code> only sees the last 14 days.</td></tr>
+      <tr><td>Same-recording candidate screen</td><td data-label="Effect">The sampled phrase index uses Python's per-process string hash, so borderline candidates can differ between runs. The final share is computed on full transcripts.</td></tr>
+      <tr><td>Article and filing claims</td><td data-label="Effect">No publish check exists for them yet, so they stay out of public output.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section id="proof">
+  <div class="heading"><div><div class="eyebrow">08 · Evidence</div><h2>What was checked</h2></div></div>
+  <p class="legend"><span><b class="tag">PROBED</b> run for this page</span><span><b class="tag read">READ-ONLY</b> source or commit record read</span><span><b class="tag gap">UNCHECKED</b> not verified</span></p>
+  <table>
+    <thead><tr><th style="width:52%">Statement</th><th style="width:14%">Status</th><th>Where</th></tr></thead>
+    <tbody>
+      <tr><td>Layer behaviour, thresholds, locks, gates</td><td data-label="Status"><span class="tag read">READ-ONLY</span></td><td data-label="Where"><code>sigma/</code>, <code>deploy/mac/</code>, <code>scripts/</code> at d294b9f</td></tr>
+      <tr><td>Stage throughput and "no sub-stages recorded"</td><td data-label="Status"><span class="tag">PROBED</span></td><td data-label="Where"><code>sigma timing</code> on an operator data root</td></tr>
+      <tr><td>No command calls <code>span()</code></td><td data-label="Status"><span class="tag">PROBED</span></td><td data-label="Where">search of <code>sigma/*.py</code></td></tr>
+      <tr><td>Test hardware is an Apple M5 Ultra, 96 GB</td><td data-label="Status"><span class="tag">PROBED</span></td><td data-label="Where"><code>sysctl</code> on this machine; 58d75ab names an M5 Ultra</td></tr>
+      <tr><td>Speech, dedup, site and prefetch timings</td><td data-label="Status"><span class="tag read">READ-ONLY</span></td><td data-label="Where">commit messages 58d75ab, 3ac382c, 738022b, a5b7671, d294b9f</td></tr>
+      <tr><td>Captions fallback after a blocked audio download, live</td><td data-label="Status"><span class="tag gap">UNCHECKED</span></td><td data-label="Where">YouTube had blocked the test IP when it was built</td></tr>
+      <tr><td>Publisher-transcript latency</td><td data-label="Status"><span class="tag gap">UNCHECKED</span></td><td data-label="Where">not timed</td></tr>
+      <tr><td>Hosting behaviour, scheduled jobs, external vault consumer</td><td data-label="Status"><span class="tag gap">UNCHECKED</span></td><td data-label="Where">outside this review</td></tr>
+    </tbody>
+  </table>
+</section>
+</main>
+<footer><small>Updated 2026-12-24 · describes d294b9f. Update when a part is added or moves. Rules: <a href="AGENTS.md">AGENTS.md</a> · <a href="SECURITY.md">SECURITY.md</a></small><a href="#top">Back to top</a></footer>
+</body>
+</html>

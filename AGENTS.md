@@ -18,7 +18,7 @@ disabled. Private migration notes never enter this repository or its history.
 - [SECURITY.md](SECURITY.md): what counts as private, and how to report a problem.
 - [CONTRIBUTING.md](CONTRIBUTING.md): how to propose a change and what stays out of the repo.
 - [REVIEW.md](REVIEW.md): how to review a change.
-- [docs/architecture.md](docs/architecture.md): how the pipeline, data root and site fit together.
+- [ARCHITECTURE.html](ARCHITECTURE.html): how the pipeline, data root and site fit together.
 - [deploy/mac/README.md](deploy/mac/README.md): the publisher's macOS setup.
 - [skills/test-audit](skills/test-audit/SKILL.md): whether a test earns its place; apply it to every added or changed test.
 - [prompts/](prompts/): the prompts the scheduled agents follow word for word.
