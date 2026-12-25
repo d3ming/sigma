@@ -348,13 +348,29 @@ def custom_run_cmd(args) -> None:
     print(f"[custom-run] {run_dir}: +{r['added']} new ({r['reused']} reused a transcript from another run, "
           f"{len(r['skipped'])} already there), {n} episodes in total")
     info = st.inspect_run(run_dir)
-    if url and info["stage"] == "transcribe" and info["next"]["type"] == "command":
+    if info["stage"] == "transcribe" and info["next"]["type"] == "command":
         from .fetch import queue_transcribe
 
         pid = queue_transcribe(run_dir, DEFAULT_AUDIO_MINUTES)
         print(f"[custom-run] transcribe queued pid={pid} log={run_dir / 'transcribe.log'}")
         info = st.inspect_run(run_dir)
     print(st.render_text(info))
+
+
+def timing_cmd(args) -> None:
+    from . import timing
+
+    if args.run:
+        name = Path(args.run).name
+        records, runs = events.read_events(run=name, last_days=None), [name]
+    else:
+        records = events.read_events()
+        runs = timing.recent_runs(records, args.last)
+        records = [r for r in records if r.get("run") in runs]
+    if not records:
+        sys.exit(f"[timing] no events for {args.run or 'any run in the last 14 days'} in {events.events_dir()}")
+    summary = {"runs": runs, **timing.summarize(records)}
+    print(json.dumps(summary, indent=2) if args.json else timing.render(summary))
 
 
 def status_cmd(args) -> None:
@@ -596,6 +612,8 @@ def _main(argv=None):
     t.add_argument("--minutes", type=float, default=DEFAULT_AUDIO_MINUTES,
                    help="source-audio minutes to transcribe (default: 3600; not wall-clock time)")
     t.add_argument("--language", help="source language code for all new audio in this run, for example zh (default en)")
+    t.add_argument("--first", action="extend", type=lambda value: [i.strip() for i in value.split(",") if i.strip()],
+                   metavar="EPISODE_ID", help="episode IDs to transcribe before the rest; comma-separated or repeatable")
     ta = sub.add_parser("translate-audio", help="translate a local audio file into timestamped English JSON")
     ta.add_argument("audio")
     ta.add_argument("--language", required=True, help="source language code, for example zh")
@@ -622,7 +640,7 @@ def _main(argv=None):
     fd.add_argument("--json", action="store_true", help="a list of candidates that `custom-run --picks` reads as is")
     fd.add_argument("--people", default=str(people_file()))
     fd.add_argument("--runs", default=str(data_root() / "runs"), help="run folders searched for transcripts already made")
-    cr = sub.add_parser("custom-run", help="build a one-off run from an episode URL or chosen candidates; queues transcription for a URL (set SIGMA_WHISPER_LANGUAGE for non-English audio), not for --picks")
+    cr = sub.add_parser("custom-run", help="build a one-off run from an episode URL or chosen candidates; queues transcription (set SIGMA_WHISPER_LANGUAGE for non-English audio)")
     cr.add_argument("name", help="run folder name under --runs")
     cr_input = cr.add_mutually_exclusive_group(required=True)
     cr_input.add_argument("--url", help="one YouTube or Apple episode URL, recorded as a user pick")
@@ -723,6 +741,11 @@ def _main(argv=None):
     stp.add_argument("run")
     stp.add_argument("--json", action="store_true", help="machine-readable output (schema/status.schema.json)")
     stp.add_argument("--weekly", action="store_true", help="force the weekly (rank) flow instead of auto-detecting")
+    tg = sub.add_parser("timing", help="where the time went: per-stage and sub-stage seconds, throughput and slowest episodes, from the event log (read-only)")
+    tg_which = tg.add_mutually_exclusive_group()
+    tg_which.add_argument("run", nargs="?", help="run folder or its name (default: the --last recent runs)")
+    tg_which.add_argument("--last", type=int, default=1, metavar="N", help="the N runs with the newest events in the last 14 days (default 1)")
+    tg.add_argument("--json", action="store_true")
     sa = sub.add_parser("score-audit", help="list stored scores whose transcript is partial, short of the media, superseded by a fuller copy, missing or changed since scoring; changes nothing")
     sa.add_argument("--json", action="store_true")
     es = sub.add_parser("search", help="find recorded episodes, published summaries and full transcripts")
@@ -817,7 +840,8 @@ def _main(argv=None):
            "entities": entities_cmd,
            "source": source_cmd,
            "x": x_cmd,
-           "verify": verify.verify_cmd}
+           "verify": verify.verify_cmd,
+           "timing": timing_cmd}
     if args.cmd == "search":
         from . import episode_search
 

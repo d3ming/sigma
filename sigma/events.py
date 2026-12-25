@@ -10,7 +10,8 @@ A line (keys with no value are left out; `v` is VERSION):
 ("x_prune", "library_ingest"), or the name a script passes to `sigma event`. `run` is the run folder, or the date for
 `x` commands. `status` is warn when the command printed problem lines, fail on a non-zero exit or an exception. `by` is
 SIGMA_BY (launchd, agent:<task>, manual). `n` holds counts a command adds with note(). `warn` holds up to MAX_WARN problem lines
-(`n.warnings` is the true count), `err` the exit message or the exception's last ERR_CHARS characters.
+(`n.warnings` is the true count), `err` the exit message or the exception's last ERR_CHARS characters, `t` seconds per
+sub-stage (timing.Collector).
 """
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ import os
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import clock
@@ -29,7 +30,7 @@ from .paths import data_root
 VERSION = 1
 STATUSES = ("ok", "warn", "fail", "skip", "start")
 LONG = {"scan", "transcribe"}  # also write a `start` line: a start with no end was interrupted
-QUIET = {"status", "doctor", "find", "library_query", "library_stats", "score_audit", "transcript", "site"}  # polling, reads and site builds: logged only on failure
+QUIET = {"status", "doctor", "find", "library_query", "library_stats", "score_audit", "transcript", "site", "timing"}  # polling, reads and site builds: logged only on failure
 # A problem line as the commands print it: "[command] warning: ...", "[command] invalid: ...", "[transcribe] 12:00:00 FAILED ...".
 # Anchored at the start of the line so data a command prints (a claim, a title) never marks the run as warn.
 PROBLEM = re.compile(r"^\[[\w-]+\] (?:\d\d:\d\d:\d\d )?(?:warning:|invalid:|FAILED\b)")
@@ -47,7 +48,7 @@ def events_dir() -> Path:
     return Path(os.environ.get("SIGMA_EVENTS_DIR") or data_root() / "events")
 
 
-def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, by=None, ref=None) -> None:
+def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, by=None, ref=None, t=None) -> None:
     """Append one event line, stamped now. Never raises and prints nothing."""
     try:
         if not enabled():
@@ -62,7 +63,8 @@ def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, b
         by = by or os.environ.get("SIGMA_BY")
         rec = {"v": VERSION, "ts": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "run": run, "step": step, "status": status,
                "dur_s": None if dur_s is None else round(dur_s, 1), "by": by, "n": n or None, "warn": warn or None,
-               "err": str(err)[:ERR_CHARS] if err else None, "ref": ref}
+               "err": str(err)[:ERR_CHARS] if err else None, "ref": ref,
+               "t": {k: round(v, 3) for k, v in t.items()} if t else None}
         line = (json.dumps({k: v for k, v in rec.items() if v is not None}, ensure_ascii=False, separators=(",", ":"),
                            default=str) + "\n").encode()
         d = events_dir()
@@ -76,6 +78,25 @@ def emit(step, run=None, status="ok", dur_s=None, n=None, warn=None, err=None, b
             os.close(fd)  # closing releases the lock
     except Exception:
         pass
+
+
+def read_events(data_root=None, run=None, last_days=14) -> list[dict]:
+    """Event lines, oldest day first, from <data_root>/events (default: where emit() writes). `last_days` counts Pacific
+    days including today; None reads every day. A line that is not a JSON object with `ts` and `step` is skipped."""
+    d = Path(data_root) / "events" if data_root else events_dir()
+    since = None if last_days is None else (clock.pacific_today() - timedelta(days=last_days - 1)).isoformat()
+    out = []
+    for path in sorted(d.glob("*.jsonl")):
+        if since and path.stem < since:
+            continue
+        for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                rec = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(rec, dict) and rec.get("ts") and rec.get("step") and (run is None or rec.get("run") == run):
+                out.append(rec)
+    return out
 
 
 def note(**counts) -> None:

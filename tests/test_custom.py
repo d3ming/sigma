@@ -93,6 +93,13 @@ def test_itunes_query_needs_every_word_a_long_episode_and_the_window():
     assert got[0].source_id == "query:OpenAI CFO" and got[0].audio_url.startswith("https://cdn/")
 
 
+@pytest.fixture(autouse=True)
+def queued(monkeypatch):
+    runs = []
+    monkeypatch.setattr(fetch_mod, "queue_transcribe", lambda run_dir, *a, **kw: runs.append(run_dir) or 0)
+    return runs
+
+
 def pick(**kw):
     c = custom.candidate(itunes_ep(), "itunes", people.Person("Sarah Friar", "OpenAI CFO", "watch"))
     return {**c, **kw}
@@ -136,10 +143,11 @@ def test_recurring_youtube_titles_keep_their_own_video_and_transcript(tmp_path):
     assert not fetch_mod.same_episode(old, yt_ep("yt:new-video", title, "Market Desk", days_ago=6))
 
 
-def test_transcribe_a_custom_run_and_follow_it_with_status(monkeypatch, tmp_path):
+def test_transcribe_a_custom_run_and_follow_it_with_status(monkeypatch, tmp_path, queued):
     """A custom run whispers every pick (no triage), YouTube-only picks from the video's audio; a failed download is recorded."""
     run = custom_run(tmp_path, [pick(episode_id="yt:xyz", audio_url=None, youtube_id="xyz", title="Altman, staying human"),
                                 pick(title="Replay: Friar best of 2026")])
+    assert queued == [run]
     d = status.inspect_run(run)
     STATUS_SHAPE.validate(d)
     assert d["kind"] == "custom" and d["stage"] == "transcribe" and d["next"]["type"] == "command"
