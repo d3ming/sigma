@@ -1,3 +1,4 @@
+import re
 from datetime import datetime, timezone
 
 import pytest
@@ -8,6 +9,19 @@ from sigma.people import Person, dedupe, is_clip, load_people, mentions, parse_i
 NOW = datetime(2026, 10, 21, 12, tzinfo=timezone.utc)
 JH = Person("Jensen Huang", "NVIDIA CEO", "core")
 CC = Person("C.C. Wei", "TSMC CEO", "core", ["CC Wei"])
+
+
+def test_person_slug_keeps_ascii_and_hashes_names_it_would_strip():
+    """Outside failure: a CJK show name slugged to '' (an unreachable /shows/.html) and a mixed name collided with its digits."""
+    from sigma.catalog import person_slug
+    assert person_slug("How I Built This") == "how-i-built-this"
+    assert person_slug("The Daily") == "the-daily"
+    assert person_slug("101") == "101"
+    assert person_slug("") == ""
+    cjk = person_slug("跨国串门儿计划")
+    assert cjk and re.fullmatch(r"[a-z0-9-]+", cjk) and cjk == person_slug("跨国串门儿计划")
+    assert person_slug("硅谷101") != person_slug("101")
+    assert person_slug("硅谷101").startswith("101-")
 
 
 def ep(id, title, src="person:Jensen Huang"):

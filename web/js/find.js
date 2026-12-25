@@ -1,4 +1,4 @@
-(async()=>{const $=id=>document.getElementById(id),P=new URLSearchParams(location.search),L=()=>window.sigmaLens?sigmaLens.get():'';
+(async()=>{const $=id=>document.getElementById(id),P=new URLSearchParams(location.search);
 let D;try{D=await(await fetch('/find-index.json')).json()}catch(e){$('f-count').textContent='The index did not load. Try again later.';return}
 const E=D.eps;E.forEach(e=>{e.h=[e.t,e.s,...e.p.map(p=>D.people[p]||''),...e.c.map(c=>D.companies[c]||''),e.x].join(' ').toLowerCase()});
 const MO=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];const byName=m=>Object.entries(m).sort((a,b)=>a[1].localeCompare(b[1]));
@@ -13,11 +13,16 @@ const showFilters = () => {
     const value = $(F[key]).value;
     return value && value !== '0';
   });
-  $('f-filters').open = !narrow.matches || Boolean(L()) || active;
+  $('f-filters').open = !narrow.matches || active;
 };
 showFilters();
 narrow.addEventListener('change', showFilters);
 const STEP=50;let hits=[],n=0;
+let saved={};try{saved=history.state||{}}catch(e){}
+const restoreShown=+saved.shown||0,restoreScroll=+saved.scroll||0;
+if('scrollRestoration' in history)history.scrollRestoration='manual';
+const saveState=()=>{try{history.replaceState({shown:n,scroll:Math.round(window.scrollY)},'',location.href)}catch(e){}};
+function pacCut(days){if(!+days)return'';const parts=Object.fromEntries(new Intl.DateTimeFormat('en',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));return new Date(Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T00:00:00Z')-(days-1)*864e5).toISOString().slice(0,10)}
 function row(e) {
   const li = document.createElement('li');
   li.className = 'entry';
@@ -83,12 +88,18 @@ function row(e) {
   }
   return li;
 }
-function more(){const out=$('f-out');hits.slice(n,n+STEP).forEach(e=>out.append(row(e)));n=Math.min(n+STEP,hits.length);$('f-more').hidden=n>=hits.length}
-function run(){const v=k=>$(F[k]).value,q=v('q').trim().toLowerCase().split(/\s+/).filter(Boolean),l=L(),
-cut=+v('days')?new Date(Date.now()-v('days')*864e5).toISOString().slice(0,10):'',min=+v('min');
+function more(){const out=$('f-out');hits.slice(n,n+STEP).forEach(e=>out.append(row(e)));n=Math.min(n+STEP,hits.length);$('f-more').hidden=n>=hits.length;saveState()}
+function run(){const v=k=>$(F[k]).value,q=v('q').trim().toLowerCase().split(/\s+/).filter(Boolean),
+cut=pacCut(v('days')),min=+v('min');
 hits=E.filter(e=>(!v('topic')||e.o.includes(v('topic')))&&(!v('company')||e.c.includes(v('company')))&&(!v('person')||e.p.includes(v('person')))&&
-(!v('picks')||e.user_pick)&&(!v('show')||e.s===v('show'))&&(!l||e.l.includes(l))&&e.d>=cut&&(e.r||0)>=min&&q.every(w=>e.h.includes(w)));
+(!v('picks')||e.user_pick)&&(!v('show')||e.s===v('show'))&&e.d>=cut&&(e.r||0)>=min&&q.every(w=>e.h.includes(w)));
 $('f-empty').hidden=hits.length>0;
 n=0;$('f-out').textContent='';more();$('f-count').textContent=hits.length+(hits.length===1?' episode':' episodes');
-const u=new URL(location);u.search='';for(const k of Object.keys(F)){const x=v(k);if(x&&x!=='0')u.searchParams.set(k,x)}if(l)u.searchParams.set('lens',l);history.replaceState(null,'',u)}
-Object.values(F).forEach(id=>$(id).addEventListener('input',run));$('f-more').addEventListener('click',more);document.addEventListener('sigma-lens',run);run()})()
+const u=new URL(location);u.search='';for(const k of Object.keys(F)){const x=v(k);if(x&&x!=='0')u.searchParams.set(k,x)}history.replaceState({shown:n,scroll:Math.round(window.scrollY)},'',u)}
+Object.values(F).forEach(id=>$(id).addEventListener('input',run));$('f-more').addEventListener('click',more);
+$('f-out').addEventListener('click',e=>{if(e.target.closest('a'))saveState()});
+let ticking=false;addEventListener('scroll',()=>{if(ticking)return;ticking=true;requestAnimationFrame(()=>{ticking=false;saveState()})},{passive:true});
+addEventListener('pageshow',()=>{const s=history.state;if(!s)return;while(+s.shown>n&&n<hits.length)more();if(+s.scroll>0){window.scrollTo(0,+s.scroll);requestAnimationFrame(()=>window.scrollTo(0,+s.scroll))}});
+run();
+while(restoreShown>n&&n<hits.length)more();
+if(restoreScroll>0){window.scrollTo(0,restoreScroll);requestAnimationFrame(()=>window.scrollTo(0,restoreScroll))}})()

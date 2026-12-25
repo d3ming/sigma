@@ -3,6 +3,7 @@ YouTube copies of one episode merged, and the episode registry the site, coverag
 nothing; sigma.site turns it into pages."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import unicodedata
@@ -236,7 +237,15 @@ def parse_speaker(speaker) -> tuple:
 
 def person_slug(name: str) -> str:
     a = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode("ascii").lower()
-    return re.sub(r"[^a-z0-9]+", "-", a).strip("-")
+    s = re.sub(r"[^a-z0-9]+", "-", a).strip("-")
+    if not name.strip():
+        return s
+    dropped = any(c.isalnum() and ord(c) > 127
+                  and not re.search(r"[A-Za-z0-9]", unicodedata.normalize("NFKD", c)) for c in name)
+    if s and not dropped:
+        return s
+    h = hashlib.sha1(name.lower().encode("utf-8")).hexdigest()
+    return f"{s}-{h[:6]}" if s else f"show-{h[:8]}"
 
 
 def claim_date(c: dict) -> str:
