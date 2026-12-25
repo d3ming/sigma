@@ -6,6 +6,8 @@ The one owner of this decision for the release scanner (scripts/private_words.py
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
 import sys
 from pathlib import Path
@@ -16,6 +18,7 @@ LIST_NAME = ".private-words.sha256"
 LOCAL_NAME = ".private-words"
 MAX_WORDS = 4  # the longest phrase the list can hold
 TOKEN = re.compile(r"[a-z0-9_]+")
+KINDS = ("private word", "email address", "phone number")
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 PHONE = re.compile(r"(?<![\w.:/-])(?:\+\d{1,3}[ .-]?)?(?:\(\d{3}\)\s?|\d{3}[ .-])\d{3}[ .-]\d{4}(?![\w-])|(?<![\w.])\+\d{10,14}(?!\d)")
 COMPACT_PHONE = re.compile(r"(?i)(?<!\w)(?:(?:phone|mobile|telephone|tel)(?:[_ -]?number)?|call(?:\s+me)?(?:\s+at)?)\s*[\"']?\s*[:=]?\s*[\"']?(?:1)?[2-9]\d{9}(?!\d)")
@@ -120,12 +123,36 @@ def public_origin_pattern(value: str) -> re.Pattern[str]:
     return re.compile(re.escape(prefix) + boundary, re.IGNORECASE)
 
 
-def kinds(text: str, salt: str, hashes: set[str]) -> list[str]:
-    """The kinds of unpublishable text in text, in a fixed order, never the values."""
+def kinds(text: str, salt: str, hashes: set[str], cache: Path | None = None) -> list[str]:
+    """The kinds of unpublishable text in text, in a fixed order, never the values. With `cache`, the answer is kept
+    there under the text, the salt, the list and this file, so a change to any of them scans again."""
+    if cache is None:
+        return _kinds(text, salt, hashes)
+    key = hashlib.sha256(Path(__file__).read_bytes())
+    key.update(json.dumps([salt, sorted(hashes), hashlib.sha256(text.encode()).hexdigest()]).encode())
+    entry = cache / key.hexdigest()
+    try:
+        known = json.loads(entry.read_bytes())
+        if isinstance(known, list) and all(kind in KINDS for kind in known):
+            return known
+    except (OSError, ValueError):
+        pass
+    found = _kinds(text, salt, hashes)
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        partial = entry.with_name(f"{entry.name}.{os.getpid()}.tmp")
+        partial.write_text(json.dumps(found))
+        partial.replace(entry)
+    except OSError:
+        pass
+    return found
+
+
+def _kinds(text: str, salt: str, hashes: set[str]) -> list[str]:
     found = {kind for line in text.splitlines() for kind in contact_kinds(line)}
     if hit_lines(text, salt, hashes):
         found.add("private word")
-    return [kind for kind in ("private word", "email address", "phone number") if kind in found]
+    return [kind for kind in KINDS if kind in found]
 
 
 def scan_text(text: str, name: str, salt: str, hashes: set[str], origin: re.Pattern[str] | None = None) -> list[str]:

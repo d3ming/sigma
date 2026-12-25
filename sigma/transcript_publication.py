@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -62,7 +63,8 @@ def read(root: Path, run_name: str, eid: str) -> tuple[str, str] | None:
     if LOCAL_PATH.search(transcript) or PEM_PRIVATE_KEY.search(transcript) or SECRET_VALUE.search(transcript.lower()):
         print(f"[site] transcript of {eid} in {run_name} not hosted: it holds a credential or a local path")
         return None
-    if kinds := private_words.kinds(transcript, *private_words.load()):
+    cache = Path(os.environ.get("SIGMA_SCAN_CACHE") or root / "feed_cache" / "private-words")
+    if kinds := private_words.kinds(transcript, *private_words.load(), cache=cache):
         print(f"[site] transcript of {eid} in {run_name} not hosted: it holds {', '.join(kinds)}")
         return None
     return hashlib.sha256(content).hexdigest(), transcript + "\n"

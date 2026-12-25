@@ -9,6 +9,7 @@ export SIGMA_DATA_ROOT="$DATA_ROOT"
 SHOW_ART_CACHE="${SIGMA_SHOW_ART_CACHE:-$DATA_ROOT/feed_cache/show-art}"
 [[ $SHOW_ART_CACHE == /* ]] || SHOW_ART_CACHE="$CALLER_PWD/$SHOW_ART_CACHE"
 export SIGMA_SHOW_ART_CACHE="$SHOW_ART_CACHE"
+export SIGMA_SCAN_CACHE="$DATA_ROOT/feed_cache/private-words"
 PYTHON=${SIGMA_PYTHON:-}
 if [[ -z $PYTHON ]]; then
   COMMON_DIR=$(git -C "$SIGMA" rev-parse --git-common-dir)

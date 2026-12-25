@@ -1,6 +1,6 @@
 import json
 
-from sigma import transcript_publication
+from sigma import private_words, transcript_publication
 
 AT = "@"
 
@@ -30,3 +30,22 @@ def test_a_transcript_the_release_scanner_refuses_is_not_hosted(tmp_path, capsys
     out = capsys.readouterr().out
     assert clean is not None and clean[1] == "[00:01] Rates fell this week.\n"
     assert "corp.org" not in out and "867" not in out
+
+
+def test_a_cached_verdict_never_outlives_the_word_list_or_the_transcript(tmp_path, monkeypatch):
+    """Stated rule: the private-word verdict is cached per transcript and word list, and either one changing scans again."""
+    run = tmp_path / "runs" / "2026-12-01"
+    run.mkdir(parents=True)
+    row = {"episode_id": "rss:a", "has_transcript": True, "url": "https://podcast.example/e", "file": "a.md"}
+    (run / "manifest.json").write_text(json.dumps({"episodes": [row]}))
+    (run / "a.md").write_text("## Transcript\n[00:01] We met the zebrafish team.\n")
+    listed = {private_words.digest("salt", "quokka")}
+    monkeypatch.setattr(private_words, "load", lambda: ("salt", set(listed)))
+    read = lambda: transcript_publication.read(tmp_path, "2026-12-01", "rss:a")
+    assert read() and read()
+    listed.add(private_words.digest("salt", "zebrafish"))
+    assert read() is None and read() is None
+    listed.remove(private_words.digest("salt", "zebrafish"))
+    assert read()
+    (run / "a.md").write_text("## Transcript\n[00:01] We met the quokka team.\n")
+    assert read() is None
