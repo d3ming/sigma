@@ -324,7 +324,7 @@ footer{border-top:1px solid var(--line);padding:20px 0 34px}
     <article class="layer"><div class="eyebrow">Observability</div><h3>Instrumentation</h3><ul>
       <li>Each command writes one JSON line to <code>events/&lt;Pacific date&gt;.jsonl</code>; polling commands log only failures. Logging never changes output or exit code.</li>
       <li><code>sigma timing</code> reports per-stage totals, p50, p95, share of wall time, real-time factor and slowest episodes. Wall time is the union of event intervals.</li>
-      <li><code>timing.Collector</code> and <code>span()</code> (a ContextVar) feed a <code>t</code> sub-stage map on events. <b>No command records sub-stages yet.</b></li>
+      <li><code>timing.Collector</code> and <code>span()</code> (a ContextVar) feed a <code>t</code> sub-stage map on events across <code>scan</code>, <code>transcribe_run</code>, <code>whisper</code>, <code>cohere</code> and <code>transcript_publication</code> (proved at 214.9&times; real time on a two-episode live run with <code>download_wait: 0.0 s</code>).</li>
       <li>Stage start and end times in <code>manifest.json</code> are what <code>status</code> uses to tell a live run from a dead one.</li>
     </ul><span class="path">sigma/timing.py · events.py · status.py</span></article>
   </div>
@@ -445,7 +445,7 @@ events/       &lt;Pacific date&gt;.jsonl</pre></details>
       <tr><td>No audio fallback after podcast routing</td><td data-label="Effect">If the podcast host fails, such a video does not fall back to YouTube audio; the next run retries.</td></tr>
       <tr><td>Scoring and editing time</td><td data-label="Effect">Reader and editor wall time depends on LLM agents. Additive batches overlap scoring with transcription but each status poll can add small batches, and a changed transcript re-reads its batch.</td></tr>
       <tr><td>YouTube IP blocks</td><td data-label="Effect">A block can refuse captions and audio for the whole IP. Sigma stops asking rather than prolonging it, leaving episodes for a later run.</td></tr>
-      <tr><td>Sub-stage timing</td><td data-label="Effect">The collector exists but nothing records spans yet, and <code>timing --last</code> only sees the last 14 days.</td></tr>
+      <tr><td>Sub-stage timing</td><td data-label="Effect"><code>timing --last</code> only scans the last 14 days, and standalone <code>site</code> events have no run ID so they appear in <code>events/*.jsonl</code> rather than the per-run table.</td></tr>
       <tr><td>Same-recording candidate screen</td><td data-label="Effect">The sampled phrase index uses Python's per-process string hash, so borderline candidates can differ between runs. The final share is computed on full transcripts.</td></tr>
       <tr><td>Article and filing claims</td><td data-label="Effect">No publish check exists for them yet, so they stay out of public output.</td></tr>
     </tbody>
@@ -458,9 +458,8 @@ events/       &lt;Pacific date&gt;.jsonl</pre></details>
   <table>
     <thead><tr><th style="width:52%">Statement</th><th style="width:14%">Status</th><th>Where</th></tr></thead>
     <tbody>
-      <tr><td>Layer behaviour, thresholds, locks, gates</td><td data-label="Status"><span class="tag read">READ-ONLY</span></td><td data-label="Where"><code>sigma/</code>, <code>deploy/mac/</code>, <code>scripts/</code> at d294b9f</td></tr>
-      <tr><td>Stage throughput and "no sub-stages recorded"</td><td data-label="Status"><span class="tag">PROBED</span></td><td data-label="Where"><code>sigma timing</code> on an operator data root</td></tr>
-      <tr><td>No command calls <code>span()</code></td><td data-label="Status"><span class="tag">PROBED</span></td><td data-label="Where">search of <code>sigma/*.py</code></td></tr>
+      <tr><td>Layer behaviour, thresholds, locks, gates</td><td data-label="Status"><span class="tag read">READ-ONLY</span></td><td data-label="Where"><code>sigma/</code>, <code>deploy/mac/</code>, <code>scripts/</code> at 7f393a4</td></tr>
+      <tr><td>Stage &amp; sub-stage throughput (214.9&times; live)</td><td data-label="Status"><span class="tag">PROBED</span></td><td data-label="Where"><code>sigma timing</code> on historical &amp; isolated live runs (7f393a4)</td></tr>
       <tr><td>Test hardware is an Apple M5 Ultra, 96 GB</td><td data-label="Status"><span class="tag">PROBED</span></td><td data-label="Where"><code>sysctl</code> on this machine; 58d75ab names an M5 Ultra</td></tr>
       <tr><td>Speech, dedup, site and prefetch timings</td><td data-label="Status"><span class="tag read">READ-ONLY</span></td><td data-label="Where">commit messages 58d75ab, 3ac382c, 738022b, a5b7671, d294b9f</td></tr>
       <tr><td>Captions fallback after a blocked audio download, live</td><td data-label="Status"><span class="tag gap">UNCHECKED</span></td><td data-label="Where">YouTube had blocked the test IP when it was built</td></tr>

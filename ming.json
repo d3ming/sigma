@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "relics": [
+    {
+      "id": "sigma-architecture",
+      "title": "Sigma Architecture",
+      "kind": "html",
+      "target": "ARCHITECTURE.html"
+    }
+  ]
+}
