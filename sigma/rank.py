@@ -85,12 +85,14 @@ def _write_in(out: Path, name: str, items: list[dict]) -> None:
     target.write_text(text)
 
 
-def _drop_unused(out: Path, prefix: str, used: int) -> None:
-    for f in out.glob(f"{prefix}-*-in.json"):
-        k = f.name[len(prefix) + 1:-len("-in.json")]
-        if k.isdigit() and int(k) > used:
-            f.unlink()
-            (out / f"{prefix}-{k}-out.json").unlink(missing_ok=True)
+def _numbered(out: Path, prefix: str) -> dict[int, Path]:
+    found = ((f.name[len(prefix) + 1:-len("-in.json")], f) for f in out.glob(f"{prefix}-*-in.json"))
+    return dict(sorted((int(k), f) for k, f in found if k.isdigit()))
+
+
+def _drop(out: Path, name: str) -> None:
+    (out / f"{name}-in.json").unlink(missing_ok=True)
+    (out / f"{name}-out.json").unlink(missing_ok=True)
 
 
 def scorable(run_dir: Path, e: dict) -> bool:
@@ -128,6 +130,50 @@ def _deal(todo: list[dict], n: int) -> list[list[dict]]:
     return groups
 
 
+def _refresh(run_dir: Path, out: Path, prefix: str, rows: list[dict]) -> set[str]:
+    """Keep each batch already dealt, and so its reader output, unless a transcript in it changed or an episode left the
+    run. Returns the ids the batches hold."""
+    by_id = {e["episode_id"]: e for e in rows}
+    held: set[str] = set()
+    for k, path in _numbered(out, prefix).items():
+        before, now = json.loads(path.read_text()), []
+        for old in before:
+            if e := by_id.get(old["episode_id"]):
+                new = _item(run_dir, out, e)
+                now.append(old if all(old.get(key) == new[key] for key in ("file", "source_sha256")) else new)
+        if not now:
+            _drop(out, f"{prefix}-{k}")
+        elif now != before:
+            _write_in(out, f"{prefix}-{k}", now)
+        held |= {i["episode_id"] for i in now}
+    return held
+
+
+def _write_batches(run_dir: Path, out: Path, prefix: str, todo: list[dict], batches: int, fresh: bool) -> tuple[int, int]:
+    """Deal `todo` into batches numbered after the existing ones, or with `fresh` over them from 1. Returns how many batch
+    files there are and how many episodes they hold."""
+    first = 1 if fresh else max(_numbered(out, prefix), default=0) + 1
+    groups = _deal(todo, batches)
+    for k, group in enumerate(groups, first):
+        _write_in(out, f"{prefix}-{k}", [_item(run_dir, out, e) for e in group])
+    if fresh:
+        for k in _numbered(out, prefix):
+            if k > len(groups):
+                _drop(out, f"{prefix}-{k}")
+    paths = _numbered(out, prefix).values()
+    return len(paths), sum(len(json.loads(p.read_text())) for p in paths)
+
+
+def _eval_sample(out: Path, reuse: list[dict], eval_n: int, seed: str) -> list[str]:
+    """The ids to re-score blind: those already sampled stay, so a later prep does not discard the re-score, topped up
+    to `eval_n` as more stored episodes appear."""
+    stored = [r["episode_id"] for r in reuse]
+    before = json.loads((out / "eval-in.json").read_text()) if (out / "eval-in.json").exists() else []
+    kept = [i["episode_id"] for i in before if i["episode_id"] in stored]
+    rest = [i for i in stored if i not in kept]
+    return kept + random.Random(seed).sample(rest, max(0, min(eval_n - len(kept), len(rest))))
+
+
 def transcript_record(run_dir: Path, row: dict) -> dict | None:
     return transcripts.record(run_dir / row["file"], row)
 
@@ -150,7 +196,8 @@ def _reuse(run_dir: Path, rows: list[dict], stored: dict) -> list[dict]:
 def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0, db=None, influencer_batches: int = 2) -> dict:
     """Write rank/cond/<episode>.md and rank/batch-N-in.json for transcribed episodes the library has not scored
     (balanced by size), rank/stored.json for the ones it has, and with `eval_n` rank/eval-in.json: a blind sample of
-    stored episodes to re-score. `rescore` ignores stored scores and batches everything. Influencer episodes
+    stored episodes to re-score. Batches already dealt stay, with their reader output; episodes transcribed since go into
+    new numbers. `rescore` ignores stored scores and deals everything afresh. Influencer episodes
     go the same way into rank/influencer-N-in.json and rank/influencer-stored.json, checked against the stored scores made under
     the influencer rubric, and are left out of the interview batches, the stored list and the eval sample."""
     from . import library
@@ -161,35 +208,31 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
     irows = [e for e in all_rows if is_influencer(e)]
     out = run_dir / RANK_DIR
     (out / "cond").mkdir(parents=True, exist_ok=True)
-    stored = {} if rescore else library.stored_scores([e["episode_id"] for e in rows if not e.get("user_pick")],
-                                                     db, rubric=rubric_version())
+    held = set() if rescore else _refresh(run_dir, out, "batch", rows)
+    stored = {} if rescore else library.stored_scores(
+        [e["episode_id"] for e in rows if not e.get("user_pick") and e["episode_id"] not in held], db, rubric=rubric_version())
     reuse = _reuse(run_dir, rows, stored)
     (out / "stored.json").write_text(json.dumps(reuse, indent=1, ensure_ascii=False) + "\n")
-    todo = [e for e in rows if e["episode_id"] not in stored]
-    groups = _deal(todo, batches)
-    for k, group in enumerate(groups, 1):
-        _write_in(out, f"batch-{k}", [_item(run_dir, out, e) for e in group])
-    _drop_unused(out, "batch", len(groups))
-    istored = {} if rescore else library.stored_scores([e["episode_id"] for e in irows if not e.get("user_pick")], db,
-                                                       rubric=rubric_version(INFLUENCER_RUBRIC), style="influencer")
+    todo = [e for e in rows if e["episode_id"] not in stored and e["episode_id"] not in held]
+    n_batches, to_score = _write_batches(run_dir, out, "batch", todo, batches, rescore)
+    iheld = set() if rescore else _refresh(run_dir, out, "influencer", irows)
+    istored = {} if rescore else library.stored_scores(
+        [e["episode_id"] for e in irows if not e.get("user_pick") and e["episode_id"] not in iheld], db,
+        rubric=rubric_version(INFLUENCER_RUBRIC), style="influencer")
     ireuse = _reuse(run_dir, irows, istored)
-    itodo = [e for e in irows if e["episode_id"] not in istored]
-    igroups = _deal(itodo, influencer_batches)
+    itodo = [e for e in irows if e["episode_id"] not in istored and e["episode_id"] not in iheld]
     if irows:
         (out / "influencer-stored.json").write_text(json.dumps(ireuse, indent=1, ensure_ascii=False) + "\n")
-    for k, group in enumerate(igroups, 1):
-        _write_in(out, f"influencer-{k}", [_item(run_dir, out, e) for e in group])
-    _drop_unused(out, "influencer", len(igroups))
+    in_batches, in_to_score = _write_batches(run_dir, out, "influencer", itodo, influencer_batches, rescore)
     sample = []
     if eval_n and reuse:
         by_id = {e["episode_id"]: e for e in rows}
-        picks = random.Random(run_dir.name).sample(reuse, min(eval_n, len(reuse)))
-        sample = [_item(run_dir, out, by_id[r["episode_id"]]) for r in picks]
-        (out / "eval-in.json").write_text(json.dumps(sample, indent=1, ensure_ascii=False) + "\n")
-    return {"transcribed": len(rows), "without_transcript": len(man["episodes"]) - len(all_rows), "batches": len(groups),
-            "to_score": len(todo), "stored": len(reuse), "eval": len(sample),
+        sample = [_item(run_dir, out, by_id[i]) for i in _eval_sample(out, reuse, eval_n, run_dir.name)]
+        _write_in(out, "eval", sample)
+    return {"transcribed": len(rows), "without_transcript": len(man["episodes"]) - len(all_rows), "batches": n_batches,
+            "to_score": to_score, "stored": len(reuse), "eval": len(sample),
             **{c: sum(r.get("score_check") == c for r in reuse + ireuse) for c in ("unverifiable", "mismatch")},
-            "influencer": len(irows), "influencer_batches": len(igroups), "influencer_to_score": len(itodo), "influencer_stored": len(ireuse)}
+            "influencer": len(irows), "influencer_batches": in_batches, "influencer_to_score": in_to_score, "influencer_stored": len(ireuse)}
 
 
 def apply_tier3(ranked: list[dict], picks: set[str]) -> tuple[list[dict], list[str]]:

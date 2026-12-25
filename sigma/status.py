@@ -349,16 +349,37 @@ def _score(run, arg, out, finish, target, eval_n=0, *, rescore=False):
     return True
 
 
+def _score_early(run, q, manifest, out, finish, eval_n):
+    """While transcribe runs, what can already be prepared or read. None when there is nothing to do but wait."""
+    from .rank import unprepped
+
+    prep_cmd = f"sigma rank-prep {q}" + (f" --eval {eval_n}" if eval_n else "")
+    if late := unprepped(run, manifest):
+        return finish("rank_prep", "command", f"Transcribe is still running; prepare reader batches for the {len(late)} "
+                      "transcribed episode(s) that have none, so scoring can start now.", prep_cmd)
+    waiting = [p.name for p in sorted((run / "rank").glob("*-in.json"))
+               if not p.with_name(p.name.replace("-in.json", "-out.json")).exists()]
+    if waiting:
+        return finish("readers", "agent", f"Transcribe is still running; {len(waiting)} reader file(s) can be scored now. Give "
+                      f"each to a reader (one per file): {', '.join(waiting)}; save as rank/<name>-out.json."
+                      + (" The influencer-N-in.json files follow prompts/rank-influencer.md, not rank.md."
+                         if any(n.startswith("influencer-") for n in waiting) else ""), prompt="prompts/rank.md")
+    return None
+
+
 def _ranked(run, arg, manifest, out, finish, kind):
     """A scan or weekly run: transcribe, score, edit, export."""
     st = out["stages"]
     tr = transcribe_state(run, manifest)
     out["transcribe"] = tr
     q = shlex.quote(arg)
-    if tr["state"] in ("running", "starting"):  # scoring now would miss the episodes still in the queue
+    eval_n = EVAL_SAMPLE if kind == "weekly" else 0
+    if tr["state"] in ("running", "starting"):
         st["transcribe"] = "running"
         out["blockers"].append(f"transcribe still running, {tr['transcribed']}/{tr['total']} transcribed, "
                                f"{tr['whisper_pending']} queued, ~{tr['audio_minutes_pending']} min of audio left")
+        if early := _score_early(run, q, manifest, out, finish, eval_n):
+            return early
         return finish("transcribe", "wait", f"Wait for transcribe to finish (log: {arg}/transcribe.log), then run status again.",
                       f"sigma status {q}")
     if tr["state"] in ("not_started", "interrupted"):
@@ -381,7 +402,7 @@ def _ranked(run, arg, manifest, out, finish, kind):
     if tr["skipped_fixable"]:
         out["notes"].append(f"{tr['skipped_fixable']} episode(s) have no transcript for a fixable reason (see transcribe_skip in manifest.json); "
                             "they cannot be scored until `sigma transcribe --top 0` runs")
-    if (done := _score(run, arg, out, finish, "ranked.json", EVAL_SAMPLE if kind == "weekly" else 0)) is not True:
+    if (done := _score(run, arg, out, finish, "ranked.json", eval_n)) is not True:
         return done
     ranked_p = run / "ranked.json"
     from . import editor, ranked
