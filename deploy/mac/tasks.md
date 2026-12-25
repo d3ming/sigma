@@ -20,9 +20,9 @@ Paused until the owner's word, with the scanner below.
 >
 > Finish with 3 lines: X edition written or skipped and its headline, the private data save status, and its path.
 
-## Weekly digest (once a week, after the weekly fetch job)
+## Weekly edition (once a week, after the weekly fetch job)
 
-> You own Sigma, at <repo>. Prepare this week's weekly digest with themes: cd to the repo, read AGENTS.md, then follow
+> You own Sigma, at <repo>. Prepare this week's weekly edition with themes: cd to the repo, read AGENTS.md, then follow
 > prompts/weekly.md exactly. That file is the single source of truth for this run.
 
 ## The scanner (another agent, paused with the X edition)

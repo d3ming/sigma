@@ -4,7 +4,7 @@ Only our own writing and public metadata go there: the agent's JSON outputs, the
 list and a claims.jsonl. Transcripts and show descriptions stay in the run folders.
 
 What a published/<run>/ folder holds, for the programs and agents that read it (the site and `sigma stance-prep`):
-  FILES and digest-*.md   the run's outputs as the agent wrote them, in the schemas under schema/; one over MAX_BYTES is skipped
+  FILES                   the run's outputs as the agent wrote them, in the schemas under schema/; one over MAX_BYTES is skipped
   episodes.json           one row per episode with EPISODE_KEYS (metadata and `speakers` only; `style` is "influencer" for creators who pick
                           stocks) and the listen links LINK_KEYS the run's manifest holds (resolve_links)
   claims.jsonl            one claim per line, the shape of `library export` (schema/library-claim.schema.json) with `run` and
@@ -655,16 +655,15 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
            top: int | None = None) -> tuple[Path, list[str]]:
     """Write published/<name>/ from the run folder (replacing what was there). Returns the folder and the files written.
     episodes.json and claims.jsonl also carry per-episode listen links (see resolve_links for `resolver`).
-    A run with a themes.json also gets the resolved themes.json (themes.py); `top` is the digest's top N that its
-    evidence must sit in. An invalid themes.json raises ThemesError before anything is replaced."""
+    A run with a themes.json also gets the resolved themes.json (themes.py); `top` limits its evidence to the top N
+    ranked episodes. An invalid themes.json raises ThemesError before anything is replaced."""
     from . import editor, themes
 
     run_dir = Path(run_dir).resolve()
     dest = Path(root or data_root() / "published") / (name or run_dir.name)
-    srcs = [run_dir / f for f in FILES] + sorted(run_dir.glob("digest-*.md"))
-    srcs = [p for p in srcs if p.is_file()]
+    srcs = [p for f in FILES if (p := run_dir / f).is_file()]
     if not srcs:
-        raise FileNotFoundError(f"nothing published in {run_dir} yet (no report.json, ranked.json or digest)")
+        raise FileNotFoundError(f"nothing published in {run_dir} yet (no report.json or ranked.json)")
     man = run_dir / "manifest.json"
     manifest = json.loads(man.read_text()) if man.exists() else {}
     try:

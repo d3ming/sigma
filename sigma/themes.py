@@ -40,12 +40,12 @@ def _manifest(run_dir: Path) -> dict | None:
 
 
 def check(themes: dict, ranked: dict, run_dir: str | Path, top: int | None = None) -> tuple[list[str], list[str]]:
-    """(errors, warnings) for a themes.json against the run's ranked.json and transcripts. `top` is how many ranked
-    episodes the digest publishes (None: all of them). Rules, in order:
+    """(errors, warnings) for a themes.json against the run's ranked.json and transcripts. `top` limits evidence to the
+    top N ranked episodes (None: all of them). Rules, in order:
 
     - schema/themes.schema.json; `week_of` is a date equal to ranked.json's; `run` is the run folder's name
     - every theme `episode_ids` entry is an episode in ranked.json
-    - every evidence item is an episode of that theme, inside the published top N, with an existing claim_index
+    - every evidence item is an episode of that theme, inside the top N, with an existing claim_index
     - evidence spans at least 2 distinct `source` (show) values
     - every cited claim passes the claim checks `publish` runs (report.ranked_check); one that fails invalidates the theme
     - theme `tickers` are all on the cited claims
@@ -109,7 +109,7 @@ def check(themes: dict, ranked: dict, run_dir: str | Path, top: int | None = Non
                 errors.append(f"{at}: {eid} is not in ranked.json")
                 continue
             if eid not in in_top:
-                errors.append(f"{at}: episode is rank {eps[eid]['rank']}, outside the published top {limit}")
+                errors.append(f"{at}: episode is rank {eps[eid]['rank']}, outside the top {limit}")
             if eid not in t["episode_ids"]:
                 errors.append(f"{at}: episode is not in this theme's episode_ids")
             cited_ids.append(eid)

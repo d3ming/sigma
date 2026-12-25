@@ -19,7 +19,7 @@ who agreed, and where to look. You read `ranked.json`: every episode's `reason` 
 - **Name both sides of a split.** `stance: "split"` means speakers disagreed: the summary says who holds each view.
   `consensus` means they agreed, `emerging` means a few early voices on something new and not yet widely discussed.
 - **Any ranked episode can be a source of the theme** (`episode_ids`), also those below the top 15. The cited
-  `evidence` must sit in the top N the digest publishes, so a reader can find it on the page.
+  `evidence` must sit in the top N ranked episodes (`--top`).
 
 ## 2. Fields
 

@@ -404,7 +404,7 @@ def _ranked(run, arg, manifest, out, finish, kind):
         command = f"sigma export {q} --top 15"
         if (run / editor.FILE).exists():
             return _review_export(finish, "publish", command)
-        return finish("publish", "command", "Render the digest and export into data/published/.", command)
+        return finish("publish", "command", "Export into data/published/.", command)
     st["publish"] = "done"
     return finish("done", "done", f"Finished. Exported to {exported}")
 

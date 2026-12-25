@@ -222,7 +222,7 @@ def test_an_episode_is_scored_once_and_a_blind_re_score_never_replaces_it(week, 
     assert library.stored_scores(["rss:k"], rubric=1, style="influencer")["rss:k"]["score"] == 10
 
     later = root / "runs" / "2026-10-26-weekly"
-    shutil.copytree(first, later, ignore=shutil.ignore_patterns("rank", "ranked.json", "digest*"))
+    shutil.copytree(first, later, ignore=shutil.ignore_patterns("rank", "ranked.json"))
     capsys.readouterr()
     main(["rank-prep", str(later), "--eval", "2"])
     assert "8 of 10 transcribed episodes to score" in capsys.readouterr().out
@@ -310,7 +310,7 @@ def test_publish_refuses_ungrounded_rankings(ranked_week, tmp_path, monkeypatch)
     (run / "ranked.json").write_text(json.dumps(private))
     with pytest.raises(SystemExit, match="private text"):
         main(["export", str(run), "--top", "5"])
-    assert not list(run.glob("digest-*.md")) and not (root / "data" / "published").exists()
+    assert not (root / "data" / "published").exists()
     bad_claims = json.loads(ranked)
     ep_row(bad_claims, "a")["claims"][0].update(timestamp=4000, claim=said)
     ep_row(bad_claims, "b")["episode_id"] = "rss:nope"
@@ -318,36 +318,38 @@ def test_publish_refuses_ungrounded_rankings(ranked_week, tmp_path, monkeypatch)
     with pytest.raises(SystemExit) as refusal:
         main(["export", str(run), "--top", "5"])
     assert all(msg in str(refusal.value) for msg in ("not in manifest.json", "past the end of the transcript", "copied verbatim"))
-    assert not list(run.glob("digest-*.md")) and not (root / "data" / "published").exists()
+    assert not (root / "data" / "published").exists()
     (run / "ranked.json").write_text(ranked)
     edit(run / "manifest.json", lambda m: next(e for e in m["episodes"] if e["episode_id"] == "rss:b").update(has_transcript=False))
     with pytest.raises(SystemExit):
         main(["export", str(run), "--top", "5"])
-    assert not list(run.glob("digest-*.md"))
+    assert not (root / "data" / "published").exists()
     # eleven copied words are a paraphrase
     (run / "manifest.json").write_text(manifest)
     edit(run / "ranked.json", lambda d: ep_row(d, "a")["claims"][0].update(claim=" ".join(said.split()[:11])))
     main(["export", str(run), "--top", "5"])
-    assert list(run.glob("digest-*.md")) and (root / "data" / "published" / RUN / "ranked.json").exists()
+    assert (root / "data" / "published" / RUN / "ranked.json").exists()
 
 
-def test_ranking_with_claims_without_a_manifest_is_refused(ranked_week, capsys):
+def test_ranking_with_claims_without_a_manifest_is_refused(ranked_week, capsys, monkeypatch):
     """Claim-bearing rankings cannot be published when their manifest is unavailable."""
-    run = ranked_week
+    run, root = ranked_week, ranked_week.parent.parent
+    monkeypatch.delenv("SIGMA_NO_PUBLISHED")
     (run / "manifest.json").unlink()
     edit(run / "ranked.json", lambda d: ep_row(d, "a").update(url=""))
     capsys.readouterr()
     with pytest.raises(SystemExit, match="cannot ground claims"):
         main(["export", str(run), "--top", "5"])
-    assert not list(run.glob("digest-*.md"))
+    assert not (root / "data" / "published").exists()
 
 
-def test_number_grounding_warnings_block_digest_publication(ranked_week):
-    run = ranked_week
+def test_number_grounding_warnings_block_publication(ranked_week, monkeypatch):
+    run, root = ranked_week, ranked_week.parent.parent
+    monkeypatch.delenv("SIGMA_NO_PUBLISHED")
     edit(run / "ranked.json", lambda d: ep_row(d, "a")["claims"][0].update(claim="Revenue grew 93%."))
     with pytest.raises(SystemExit, match="number 93 not spoken"):
         main(["export", str(run), "--top", "5"])
-    assert not list(run.glob("digest-*.md"))
+    assert not (root / "data" / "published").exists()
 
 
 def test_failed_public_export_stops_before_persistent_library_ingest(tmp_path, monkeypatch):
@@ -373,7 +375,7 @@ def test_failure_seen_published_themes_are_grounded_in_source(ranked_week, monke
     with pytest.raises(SystemExit) as e:
         main(["export", str(run), "--top", "5"])
     assert "[export] invalid: themes: themes[1] 'Foundry timing': evidence[1] (rss:c claims[4])" in str(e.value)
-    assert not list(run.glob("digest-*.md")) and not (root / "data" / "published").exists()
+    assert not (root / "data" / "published").exists()
     # a good file exports; a later refusal leaves the earlier export alone
     (run / "themes.json").write_text(json.dumps(themes_json()))
     main(["export", str(run), "--top", "5"])

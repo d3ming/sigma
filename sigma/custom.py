@@ -4,7 +4,7 @@ The code supplies the mechanical steps; the agent decides which candidates are w
 `find` searches without creating anything; `custom-run` builds the run folder; `transcribe` and `status` then work on it as on any
 run. To put the set on the site as a one-off issue, rank it like a week (`rank-prep`, readers following prompts/rank.md,
 `rank-merge --week-of <issue date>`), add a "title" to ranked.json and `publish` it: the site lists it under Special issues with
-that title in place of "Week of", and the digest uses it too.
+that title in place of "Week of".
 """
 from __future__ import annotations
 

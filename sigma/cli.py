@@ -17,19 +17,15 @@ from .whisper import BACKEND_CHOICES
 ROOT = Path(__file__).resolve().parent.parent
 
 
-
 def export(args) -> None:
     run_dir = Path(args.run).resolve()
     if (run_dir / "ranked.json").exists():
-        check_ranked(run_dir, args.top, args.top_claims)
+        check_ranked(run_dir, args.top)
     after_stage(run_dir, ingest=True, top=args.top, name=args.name)
 
 
-def check_ranked(run_dir: Path, top: int | None, top_claims: int) -> None:
-    from . import ranked
-    from .digest import render
-
-    from . import links as links_mod, report
+def check_ranked(run_dir: Path, top: int | None) -> None:
+    from . import ranked, report
 
     manifest_path = run_dir / "manifest.json"
     try:
@@ -38,10 +34,6 @@ def check_ranked(run_dir: Path, top: int | None, top_claims: int) -> None:
         warnings = ranked.validate(data, picks=ranked.owner_pick_ids(manifest))
     except (OSError, ValueError) as exc:
         sys.exit(f"[export] invalid: {exc}")
-    man = {r["episode_id"]: r for r in manifest.get("episodes", [])}
-    for e in data["episodes"]:
-        if not e.get("transcript_url") and (u := links_mod.transcript_link(man.get(e["episode_id"], {}))):
-            e["transcript_url"] = u
     errors, grounding = report.ranked_verify(data, run_dir)
     for w in warnings + grounding:
         print(f"[export] warning: {w}")
@@ -64,19 +56,11 @@ def check_ranked(run_dir: Path, top: int | None, top_claims: int) -> None:
         published.validate_claim_inputs(run_dir)
     except Exception as exc:
         sys.exit(f"[export] invalid: {exc}")
-    from . import showlinks
-
-    shows = showlinks.by_name(data_root() / "show_links.yaml")
-    out = run_dir / f"digest-{data['week_of']}.md"
-    out.write_text(render(data, top_claims=top_claims, top=top, show_links=shows))
-    print(f"[export] {out}")
-
-
 
 
 def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None, name: str | None = None) -> None:
-    """Export a finished run to data/published/ and load it into the library. `top` is the weekly digest's top N, which
-    themes.json evidence must sit in."""
+    """Export a finished run to data/published/ and load it into the library. themes.json evidence must sit in the top
+    `top` ranked episodes."""
     if ingest and not os.environ.get("SIGMA_NO_PUBLISHED"):
         from . import published
 
@@ -700,7 +684,7 @@ def _main(argv=None):
     ssub.add_parser("table", parents=[sflow], help="status table over every graded variant")
     tc = sub.add_parser("themes-check", help="weekly: validate <run>/themes.json against ranked.json and the transcripts")
     tc.add_argument("run")
-    tc.add_argument("--top", type=int, default=15, help="evidence must come from the top N ranked episodes (the digest's --top)")
+    tc.add_argument("--top", type=int, default=15, help="evidence must come from the top N ranked episodes (export's --top)")
     sl = sub.add_parser("show-links", help="fill blank per-podcast links (site, YouTube, Apple, Spotify) in show_links.yaml")
     sl.add_argument("--sources", default=str(data_root() / "sources.yaml"))
     sl.add_argument("--file", default=str(data_root() / "show_links.yaml"))
@@ -730,12 +714,11 @@ def _main(argv=None):
     le.add_argument("--until")
     le.add_argument("--out", help="file (default stdout)")
     lsub.add_parser("stats", parents=[ldb], help="what the library holds")
-    p = sub.add_parser("export", help="check a run's ranked.json and themes.json, render its digest, copy its outputs into "
+    p = sub.add_parser("export", help="check a run's ranked.json and themes.json, copy its outputs into "
                                       "data/published/<run> and load it into the library (make publish deploys)")
     p.add_argument("run")
     p.add_argument("--name", help="folder name under data/published/ (default: the run folder's name)")
-    p.add_argument("--top-claims", type=int, default=3)
-    p.add_argument("--top", type=int, help="digest only the top N ranked episodes (ranked.json keeps all); themes.json evidence must sit in them")
+    p.add_argument("--top", type=int, help="themes.json evidence must come from the top N ranked episodes (default: any ranked episode)")
     stp = sub.add_parser("status", help="where is this run, and what is the single next action (read-only)")
     stp.add_argument("run")
     stp.add_argument("--json", action="store_true", help="machine-readable output (schema/status.schema.json)")

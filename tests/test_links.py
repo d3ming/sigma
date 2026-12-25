@@ -8,7 +8,6 @@ import pytest
 import yaml
 
 from sigma import links, published, ranked, showlinks, site
-from sigma.digest import render, show_line
 from sigma.ranked import RankedError
 from tests.helpers import run_manifest
 
@@ -385,18 +384,12 @@ def test_show_links_are_discovered_and_filled_without_overwriting_a_person(tmp_p
     row = showlinks.load(path)["x"]
     assert row["site"] == "https://mine" and row["youtube"] == "https://yt" and row["apple"] == ""
     assert changed == {"x": ["youtube"]} and "calls-y" not in showlinks.load(path) and showlinks.by_name(path)["show x"]["youtube"] == "https://yt"
-    assert show_line({"site": "https://s", "youtube": "", "apple": "https://a", "spotify": ""}) == "Show: [Site](https://s) · [Apple](https://a)"
-    assert show_line({}) == ""
 
 
-def test_transcript_links_prefer_the_publishers_page_then_youtube_captions(tmp_path):
+def test_transcript_links_prefer_the_publishers_page_then_youtube_captions():
     from sigma.links import transcript_link
 
     assert transcript_link({"transcript_url": "https://cdn.example.com/t/1.html"}) == "https://cdn.example.com/t/1.html"
     assert transcript_link({"transcript_url": "https://x/ep.mp3"}) is None
     assert transcript_link({"transcript_source": "youtube-captions (mirror)", "youtube_id": "abcdefghijk"}) == "https://www.youtube.com/watch?v=abcdefghijk"
     assert transcript_link({"transcript_source": "whisper (30 min)", "youtube_id": "abcdefghijk"}) is None
-    d = {"week_of": "2026-10-14", "run_dir": "runs/2026-10-21", "ranked_by": "editor", "episodes": [
-        {"rank": 1, "episode_id": "yt:1", "title": "Ep 1", "url": "https://www.youtube.com/watch?v=1", "source": "S", "tier": 1,
-         "published": "2026-10-19", "score": 9, "reason": "why", "claims": [], "transcript_url": "https://cdn.example.com/t.html"}]}
-    assert "](https://cdn.example.com/t.html)" in render(d)

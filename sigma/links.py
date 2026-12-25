@@ -637,10 +637,6 @@ def transcript_link(row: dict) -> str | None:
     return None
 
 
-def transcript_label(url: str) -> str:
-    return "YouTube captions" if "youtube.com/" in url or "youtu.be/" in url else "Publisher transcript"
-
-
 def sources_by_name(sources: Path) -> dict:
     import yaml
     data = yaml.safe_load(sources.read_text()) or {}

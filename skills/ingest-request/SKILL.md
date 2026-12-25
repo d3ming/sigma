@@ -30,7 +30,7 @@ budget the job will use. Add one line per source as it lands
 
 For an on-demand scan, take the dates from the request and ask when it gives none. Use `sigma status <run>` to track
 transcription. For a private scan, use the resulting evidence for the requested private output and leave the run out of
-publication. Status can suggest export for a scan. Proceed to checked export only for an explicitly requested public digest,
+publication. Status can suggest export for a scan. Proceed to checked export only for an explicitly requested public issue,
 with independent source review before export.
 
 For an explicit public Pick, follow `sigma status <run>` through each Picks stage. When status prints an
