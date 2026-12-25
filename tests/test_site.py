@@ -177,7 +177,7 @@ def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
     assert "https://example.invalid/tickers/" not in locs and "https://example.invalid/board/" not in locs
     for old in ("tickers", "board"):
         assert 'content="0; url=/sentiment/"' in (out / old / "index.html").read_text() and "/sentiment.md" in (out / f"{old}.md").read_text()
-    assert 'href="/sentiment/" aria-current="page">Sentiment</a>' in (out / "sentiment/index.html").read_text()
+    assert "Deprecated" in (out / "sentiment/index.html").read_text() and 'href="/sentiment/" aria-current="page">Sentiment</a>' not in (out / "sentiment/index.html").read_text()
     for path in ["/", "/index.md", "/sentiment/", "/sentiment.md", "/tickers/NVDA.html", "/people/andy-jassy.md", "/episodes/rss_eee.html",
                  "/runs/2026-01-12-daily.md", "/llms.txt"]:
         assert "https://example.invalid" + path in locs, path
@@ -260,7 +260,7 @@ def test_entities_filter_shows_companies_and_lenses(tmp_path):
     rows = {e["i"]: e for e in json.loads((out / "find-index.json").read_text())["eps"]}
     assert rows["/episodes/rss_eee.html"]["c"] == ["amazon"] and rows["/episodes/rss_eee.html"]["l"] == ["signals"]
     assert rows["/episodes/rss_aaa.html"]["l"] == ["signals"]  # a public ticker claim, no AI topic
-    assert 'data-l="signals"' in (out / "index.html").read_text() and 'data-lens="si"' not in (out / "index.html").read_text()
+    assert 'class="mark signals"' in (out / "index.html").read_text() and "lensbar" not in (out / "index.html").read_text() and 'data-lens="si"' not in (out / "index.html").read_text()
     home = (out / "index.html").read_text()
     assert "<h2>Special issues</h2>" in home and "A chosen set" in home and "Week of Jan 20" not in home
     tk = {t["symbol"]: t for t in json.loads((out / "tickers.json").read_text())["tickers"]}
@@ -268,7 +268,7 @@ def test_entities_filter_shows_companies_and_lenses(tmp_path):
 
 
 def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate(tmp_path, monkeypatch):
-    """Owner-stated rule: one newest-first podcast/video feed. Failure-seen: an editor-only interview advertised a missing expansion fragment; live cards fetched megabyte show originals; metadata-only publisher transcript links disappeared."""
+    """One podcast/video feed, written rating-first (newest inside each score: the home default, with Newest one click away). Failure-seen: an editor-only interview advertised a missing expansion fragment; live cards fetched megabyte show originals; metadata-only publisher transcript links disappeared."""
     (tmp_path / "entities.json").write_text(json.dumps(ENTITIES))
     pub = tmp_path / "published"
     for make in (make_published, make_daily, make_people, make_speakers):
@@ -373,7 +373,7 @@ def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate
     assert "Public transcript" in podcast_without_claims and "Public transcript" not in creator_without_claims
     public_episodes = {e["episode_id"]: e for e in json.loads((out / "episodes.json").read_text())["episodes"]}
     assert public_episodes["rss:pod4"]["transcript_url"] == "https://example.com/public-podcast.vtt"
-    editor_fragment = (out / markup.file_of(site.claims_path("rss:pod4"))).read_text()
+    editor_fragment = (out / markup.file_of(site.claims_path("rss:pod4") + ".html")).read_text()
     assert "Pricing limits" in editor_fragment and "The creator distinguishes usage from revenue." in editor_fragment
     assert "The discussion follows the limits on revenue conversion." not in editor_fragment
     google_page = (out / markup.file_of(catalog.episode_path("yt:google"))).read_text()
@@ -383,7 +383,7 @@ def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate
     assert catalog.episode_path(EP) in find_rows
     assert "Interview four" in feed and "Creator four" in feed
     assert "Interview three" not in feed and "Creator three" not in feed
-    assert feed.index("Boss") < feed.index("Chart week")
+    assert feed.index("Chart week") < feed.index("Boss")  # rating first: Chart week is 10/10, Boss is 8/10
     assert 'data-s="8"' in feed and 'data-s="10"' in feed
     assert 'data-s="4"' in feed
     assert "Rated 4 out of 10." in home and "worth an hour" not in home
@@ -395,14 +395,15 @@ def test_podcasts_and_youtube_share_a_timestamp_sorted_feed_and_x_stays_separate
     assert [e["id"] for e in creator_videos] == ["four"]
     assert '<option value="4">Rated 4+</option>' in (out / "find/index.html").read_text()
     nav = home.split('<nav aria-label="Main">', 1)[1].split("</nav>", 1)[0]
-    assert 'href="/"' in nav and 'href="/x/">X</a>' in nav
-    assert 'href="/sentiment/">Sentiment</a>' in nav and 'aria-label="Menu"' not in home
+    assert 'href="/"' in nav and 'href="/research/"' in nav and 'href="/find/"' in nav
+    assert 'href="/x/">X</a>' not in nav and 'href="/sentiment/">Sentiment</a>' not in nav and 'aria-label="Menu"' not in home
     social_redirect = (out / "social" / "index.html").read_text()
     assert 'content="0; url=/"' in social_redirect
     assert "Moved to [the home page](/index.md)." in (out / "social.md").read_text()
 
     x_home = (out / "x" / "index.html").read_text()
     assert "X edition" in x_home and "Chart week" not in x_home and "Boss" not in x_home
+    assert "Deprecated" in x_home and ">Today<" not in x_home
     assert '<a href="/x/" aria-current="page"><span class="mark x"' in x_home
     for path in ("x/week/index.html", "x/archive/index.html", "x/2026-01-09/index.html"):
         page = (out / path).read_text()
@@ -500,7 +501,7 @@ def test_a_home_row_opens_to_its_timestamped_summaries_loaded_from_a_small_fragm
     srcs = re.findall(r'<div class="epb"[^>]*data-src="([^"]+)"[^>]*data-page="([^"]+)"', home)
     assert srcs and len({s for s, _ in srcs}) == len(srcs)
     for src, page in srcs:
-        frag = (out / markup.file_of(src)).read_text()
+        frag = (out / markup.file_of(src + ".html")).read_text()
         assert frag.startswith('<ul class="claims') and 'class="ts"' in frag
         if src == site.claims_path("rss:inf"):
             assert frag.startswith('<ul class="claims influencer">')
@@ -517,7 +518,7 @@ def test_a_home_row_opens_to_its_timestamped_summaries_loaded_from_a_small_fragm
                                  "published": "2026-01-01", "score": 8, "show": "S", "influencer": True}, expand=True)
     assert 'class="entry fold"' in no_claims and 'aria-expanded="false"' in no_claims and "No transcript claims are available." in no_claims
     assert '<a href="/episodes/rss_z.html">No summaries</a>' in no_claims
-    assert 'class="entry fold"' in influencer and 'aria-expanded="false"' in influencer and 'data-src="/episodes/rss_y.claims.html"' in influencer
+    assert 'class="entry fold"' in influencer and 'aria-expanded="false"' in influencer and 'data-src="/episodes/rss_y.claims"' in influencer
     assert '<ul class="claims influencer">' not in influencer and '<a href="/episodes/rss_y.html">Creator video</a>' in influencer
 
 
@@ -616,7 +617,7 @@ def test_signals_sits_beside_the_podcast_home_with_at_least_three_picks_and_agen
     # the panel and its tape hold X signals only, say so with the X mark, and link each ticker to its signal on the day page
     assert 'aria-label="X signals"' in home and 'class="tape"' in home and 'href="/signals/2026-01-09/#s-AAA"' in home
     assert "ZZZ" not in home[home.index('<details class="signals-panel"'):] .split("</details>")[0] and "ZZZ" in (out / "signals" / "index.html").read_text()
-    tape = home[home.index('<span class="tape"'):].split("</summary>")[0]
+    tape = home[home.index('<span class="tape"'):].split('<div class="ap-body">')[0]
     tape = re.sub(r"<[^>]+>", " ", tape)  # the visible words only. The tape scrolls per-ticker items only: no date, count or market line
     assert "X signal" not in tape and "Jan" not in tape and "US stocks" not in tape and "@MARKET" not in tape and "▲" in tape
     assert "AAA" in tape and "Bullish" in tape and "ZZZ" not in tape

@@ -144,8 +144,6 @@ def sent_head(r: dict) -> str:
 # ---------------------------------------------------------------- pages
 
 CSS = """
-.signals-day{margin:var(--space-4) 0 var(--space-6)}
-.sig li{margin:0 0 .6em}
 .banner{border:var(--line-1) solid var(--signals);border-radius:var(--radius-sm);padding:var(--space-2) var(--space-3);margin:var(--space-3) 0}
 .dayscroll{columns:3 9em;list-style:none;padding:0}
 hr.lead{border:0;border-top:var(--line-1) solid var(--border);margin:var(--space-6) 0}
@@ -161,7 +159,7 @@ h1.lead{margin-top:var(--space-4)}
 .ap-title{font-weight:600}
 .ap-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .tape{display:none;flex:1;min-width:0;overflow:hidden;-webkit-mask-image:linear-gradient(90deg,transparent,#000 20px,#000 calc(100% - 20px),transparent);mask-image:linear-gradient(90deg,transparent,#000 20px,#000 calc(100% - 20px),transparent)}
-.signals-panel:not([open]) .tape{display:block}
+.signals-panel:not([open]) .tape{display:block;padding:0 var(--space-4) var(--space-3)}
 .signals-panel:not([open]) .ap-title{display:none}
 .tape-run{display:flex;width:max-content;animation:tape var(--dur,40s) linear infinite}
 .tape-seq{display:flex;flex:none;gap:var(--space-5);padding-right:var(--space-5)}
@@ -182,8 +180,8 @@ h1.lead{margin-top:var(--space-4)}
 .card .tl{color:var(--text-muted);font-variant-numeric:tabular-nums}
 .card .dir i{font-style:normal}.dir.pos{color:var(--positive)}.dir.neg{color:var(--negative)}
 .card .lc{color:var(--text-muted);font-size:.7em;line-height:1;cursor:help}
-.posts{list-style:none;padding:0 0 0 var(--space-3);margin:0 0 var(--space-3);border-left:var(--line-1) solid var(--border)}.posts li{margin:0 0 .35em;font-size:.92em}
-.posts .st{font:600 .85em var(--font-mono);margin-right:.3em}.posts .st.pos{color:var(--positive)}.posts .st.neg{color:var(--negative)}
+.card .posts{list-style:none;padding:0 0 0 var(--space-3);margin:0 0 var(--space-3);border-left:var(--line-1) solid var(--border)}.card .posts li{margin:0 0 .35em;font-size:.92em}
+.card .posts .st{font:600 .85em var(--font-mono);margin-right:.3em}.card .posts .st.pos{color:var(--positive)}.card .posts .st.neg{color:var(--negative)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .pods{margin:0 0 var(--space-3) var(--space-3);font-size:.88em}
 .embeds{visibility:hidden;height:0;overflow:hidden;max-width:min(550px,100%);margin:0 0 var(--space-3) var(--space-3)}
@@ -491,7 +489,7 @@ def tape_items(d: dict) -> list[tuple[str, str, str, str, str, str]]:
 
 
 def tape_html(d: dict) -> str:
-    """A CSS-only ticker tape inside the panel's summary: the items repeated in equal runs, slid left by one run's width so the loop is
+    """A CSS-only ticker tape beside the panel's summary (its links cannot live inside the summary): the items repeated in equal runs, slid left by one run's width so the loop is
     seamless. It scrolls the per-ticker items only (`NVDA ▲ Bullish`, `MU ◆ Mixed`); no date, count or summary. Only the first run is
     read out; the repeats are aria-hidden and out of the tab order. It pauses on hover and focus."""
     items = tape_items(d)
@@ -536,7 +534,7 @@ def panel(days: dict) -> str:
     warn = '<p class="meta">Incomplete day: some sources are not in yet.</p>' if not days[max(days)].get("complete") else ""
     return (f'<details class="signals-panel" id="signals-panel" open><summary><span class="ap-x" role="img" aria-label="X signals">{X_LOGO}</span>'
             f'<span class="ap-title">X signals</span>'
-            f'<span class="ap-sr">{esc(one)}{esc(" · top: " + top if top else "")}. Open or close the panel.</span>{tape_html(d)}</summary>'
+            f'<span class="ap-sr">{esc(one)}{esc(" · top: " + top if top else "")}. Open or close the panel.</span></summary>{tape_html(d)}'
             f'<div class="ap-body"><p class="meta">{esc(human_date(d["date"], True))}</p>{warn}'
             f'<div class="cards">{rows}</div>{mline}'
             f'<p class="ap-more"><a href="/signals/">All of today\'s Signals</a> (X and podcasts) · <a href="/signals/{d["date"]}.json">JSON</a></p>'

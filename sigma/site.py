@@ -102,7 +102,7 @@ SENTIMENT_NAME, SENTIMENT_PATH = "Sentiment", "/sentiment/"  # the ticker board
 TICKERS_NAME = "Tickers"  # the list of every ticker with a page, a section of the Tags page; each ticker keeps /tickers/<SYM>.html
 TAGS_NAME, TAGS_PATH = "Tags", "/tags/"
 OLD_BOARD_PATHS = ("/board/", "/tickers/")  # the board's earlier routes: now redirects (noindex) to SENTIMENT_PATH
-NAV_PRIMARY = (("/", "Podcasts & video", "podcasts"), ("/x/", X_NAME, "social"), (SENTIMENT_PATH, SENTIMENT_NAME, "sentiment"), ("/research/", "Research", "research"), ("/find/", "Find", "find"))
+NAV_PRIMARY = (("/", "Podcasts & video", "podcasts"), ("/research/", "Research", "research"), ("/find/", "Find", "find"))
 
 SITE_YEAR = 0  # the year of the newest data; set by build(). A date in that year is shown without it.
 
@@ -128,6 +128,13 @@ def updated_text(v: str) -> str:
 def newest_of(*dates) -> str:
     """The latest of the date strings that exist, or '' when none does."""
     return max((str(d)[:10] for d in dates if d), default="")
+
+
+def deprecated_banner(last: str) -> str:
+    """The notice on a retired page that still builds so old links land: it says plainly that the page is an archived
+    snapshot and names the newest data behind it, instead of looking fresh."""
+    when = f"last data: {esc(human_date(last))}" if last else "no data published yet"
+    return f'<p class="deprecated">Deprecated — archived snapshot ({when})</p>'
 
 
 # Vercel Web Analytics: page views only (the Hobby plan has no custom events, so a search is not recorded: its results load without a
@@ -218,6 +225,8 @@ def listen_icons(e: dict) -> str:
         u = safe_url(e.get(field))
         if not u:
             continue
+        if field == "youtube_url" and e.get("influencer"):
+            continue  # the red social mark already says YouTube on a creator row; a second identical icon is noise
         if field == "spotify_url" and e.get("spotify_kind") == "show":
             label = "Show on Spotify"
         out.append(f'<a class="lk {cls}" href="{esc(u)}" rel="noopener noreferrer" aria-label="{esc(label)}" title="{esc(label)}">{svg}</a>')
@@ -339,22 +348,7 @@ def themes_brief(r: dict) -> str:
                     for i, t in enumerate(r["themes"]["themes"]))
     lede = f'<p class="lede">{esc(r["themes"]["headline"])}</p>' if r["themes"].get("headline") else ""
     return (f'<h2 style="margin-top:0"><a href="{esc(href)}" style="text-decoration:none">Themes · {esc(issue_title(r))}</a></h2>'
-            f'{lede}<ul class="issues">{items}</ul><p class="more"><a href="/themes/">All themes &rarr;</a></p>')
-
-
-LENS_JS = script("lens.js")
-
-
-def lens_bar(ent: ents.Entities, everything: bool = True) -> str:
-    """Buttons that narrow a page to one lens; 'All' clears it. The pick is kept in localStorage and in ?lens=.
-    `everything=False` (the X pages) drops 'All': trading and working with agents are different reads, so a page shows one,
-    Signals first."""
-    if not ent.lenses:
-        return ""
-    btns = ('<button type="button" data-lens="" aria-pressed="true">All</button>' if everything else "") + "".join(
-        f'<button type="button" data-lens="{esc(lid)}" aria-pressed="false">'
-        f'{lens_mark(ent, lid, False)}{esc(l.get("name") or lid)}</button>' for lid, l in ent.lenses.items())
-    return f'<div class="lensbar" role="group" aria-label="Lens">{btns}</div>{LENS_JS}'
+            f'{lede}<ul class="issues">{items}</ul><p class="theme-more"><a href="/themes/">All themes &rarr;</a></p>')
 
 
 SOCIAL_TIP = "YouTube: creators who pick stocks, rated on their calls apart from the interviews"
@@ -363,7 +357,7 @@ YT_LOGO = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path f
 
 def social_mark(tip: bool = True) -> str:
     """The YouTube tile, like a lens tile: it marks a creator episode and the YouTube side of Social."""
-    t = f' data-tip="{SOCIAL_TIP}" aria-label="{SOCIAL_TIP}" role="img" tabindex="0"' if tip else ' aria-hidden="true"'
+    t = f' data-tip="{SOCIAL_TIP}" aria-label="{SOCIAL_TIP}" role="img"' if tip else ' aria-hidden="true"'
     return f'<span class="mark social"{t}>{YT_LOGO}</span>'
 
 
@@ -383,7 +377,7 @@ SORT_JS = script("sort.js")
 
 def sort_bar(list_id: str, default: str, key: str = "") -> str:
     """Rating | Newest for the list `list_id`, which is written in the `default` order. Hidden until the script runs, since it does nothing without it.
-    Both the home page's list and /social/ open on Newest (owner: the home page is where a reader checks what came out today; Rating is one click away). The reader's
+    The home page opens on Rating: flagship reviewed episodes lead, newest first within a score, and Newest is one click away. The reader's
     pick is kept per list in the browser (`sigma-sort-<list id>`)."""
     btns = "".join(f'<button type="button" data-s="{k}" aria-pressed="{"true" if k == default else "false"}">{n}</button>' for k, n in SORTS)
     key_attr = f' data-key="{key}"' if key else ""
@@ -411,7 +405,7 @@ def rating_bar(e: dict, hint: str = "") -> str:
     if not isinstance(e.get("score"), int):
         return ""
     h = esc(hint or rating_hint(e["score"]))
-    return f'<span class="meter" style="--n:{int(e["score"])}" role="img" tabindex="0" aria-label="{h}" data-tip="{h}"><b>{e["score"]}</b><span>/10</span></span>'
+    return f'<span class="meter" style="--n:{int(e["score"])}" role="img" aria-label="{h}" data-tip="{h}"><b>{e["score"]}</b><span>/10</span></span>'
 
 
 def top_episodes(reg: dict) -> list[dict]:
@@ -421,8 +415,10 @@ def top_episodes(reg: dict) -> list[dict]:
 
 
 def claims_path(eid: str) -> str:
-    """The small fragment of one episode's timestamped summaries (bare HTML, fetched when a home-page row is opened)."""
-    return f"/episodes/{quote(slug(eid))}.claims.html"
+    """The small fragment of one episode's timestamped summaries (bare HTML, fetched when a home-page row is opened).
+    The URL has no .html: vercel.json sets cleanUrls, which redirects .html URLs, so the fragment is fetched at the
+    clean address and the build writes the .claims.html file that address serves."""
+    return f"/episodes/{quote(slug(eid))}.claims"
 
 
 def episode_image(e: dict, large: bool = False) -> str:
@@ -503,7 +499,7 @@ def pick_badge(e: dict) -> str:
     return f'<a class="chip" href="/find/?picks=1">{esc(PICKS_LABEL)}</a> ' if e.get("user_pick") else ""
 
 
-def top_entry(e: dict, newest_day: str = "", why: str = "", anchor: str = "", expand: bool = False) -> str:
+def top_entry(e: dict, newest_day: str = "", why: str = "", anchor: str = "", expand: bool = False, below_top: bool = False) -> str:
     """One episode row: lens marks, show, date, rating and the one-line take. `why` says how a company page found it;
     `also` is the same guest's other episodes folded under this row. `expand` makes the row open to the episode's timestamped
     summaries, loaded from claims_path on the first open (the home page). Without a script the title is still a link to the episode's page."""
@@ -524,7 +520,7 @@ def top_entry(e: dict, newest_day: str = "", why: str = "", anchor: str = "", ex
     anchor_attr = f' id="{anchor}"' if anchor else ""
     fresh = " data-new" if newest_day and e["date"][:10] == newest_day else ""
     published = esc(publication_sort_value(e))
-    li = f'<li class="entry{" fold" if fold else ""}" data-d="{esc(e["date"])}" data-published="{published}" data-l="{esc(" ".join(e.get("lenses") or []))}" data-s="{score}"{fresh}{anchor_attr}>'
+    li = f'<li class="entry{" fold" if fold else ""}" data-d="{esc(e["date"])}" data-published="{published}" data-s="{score}"{fresh}{anchor_attr}{" hidden" if below_top else ""}>'
     panel_id = f'epb-{quote(str(e["id"]), safe="")}'
     toggle = f'<button type="button" class="epc-t" aria-label="Toggle details for {esc(title)}" aria-controls="{panel_id}" aria-expanded="false"></button>' if fold else ""
     heading = f'<h3>{t}{toggle}</h3><div class="meta">{"" if fold else rated}{e.get("_marks", "")}{meta} {pick_badge(e)}</div>'
@@ -591,7 +587,8 @@ def feed_rows(reg: dict, ireg: dict | None = None) -> list[dict]:
 
 
 def top_html(reg: dict, runs: list[dict] | None = None, ent: ents.Entities | None = None, ireg: dict | None = None) -> str:
-    rows = feed_rows(reg, ireg)
+    rows = feed_rows(reg, ireg)  # newest first; the stable re-sort by score keeps that order inside each rating
+    rows.sort(key=lambda e: -(e["score"] if isinstance(e.get("score"), int) else -1))
     picks = f'<a class="chip" href="/find/?picks=1">{esc(PICKS_LABEL)}</a>' if any(e.get("user_pick") for e in [*reg.values(), *(ireg or {}).values()]) else ""
     search_label = "Search titles, guests and summaries"
     browse = (f'<div class="top-head"><h1>{FEED_NAME}</h1>'
@@ -612,11 +609,14 @@ def top_html(reg: dict, runs: list[dict] | None = None, ent: ents.Entities | Non
         anchor = f"d-{day}" if day and day not in seen else ""
         if day:
             seen.add(day)
-        items.append(top_entry(episode, newest_day, anchor=anchor, expand=True))
+        items.append(top_entry(episode, newest_day, anchor=anchor, expand=True,
+                               below_top=not (isinstance(episode.get("score"), int) and episode["score"] >= 7)))
     return (f'<section class="browse-feed">{browse}<div class="feed-controls">'
-            f'<div class="windows" role="group" aria-label="Time window">{tabs}</div>{sort_bar("top", "newest", key="podcasts-youtube-v1")}</div>'
+            f'<div class="windows" role="group" aria-label="Time window">{tabs}</div>'
+            f'<div class="seg topfilter" role="group" aria-label="Rating filter"><button type="button" data-f="top" aria-pressed="true">Top 7+</button><button type="button" data-f="all" aria-pressed="false">All</button></div>'
+            f'{sort_bar("top", "rating", key="podcasts-youtube-v1")}</div>'
             f'{FEED_COLUMNS}<ol class="top" id="top">{"".join(items)}</ol>'
-            f'<p class="meta" id="top-none" hidden>No items in this window.</p></section>{SORT_JS}{TOP_JS}{EPC_JS}')
+            f'<p class="meta" id="top-none" hidden>No episodes match this view. Try All or a longer window.</p></section>{SORT_JS}{TOP_JS}{EPC_JS}')
 
 
 def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | None = None, md: str = "/index.md", side: str = "", ireg: dict | None = None) -> str:
@@ -673,7 +673,7 @@ def board_row(r: dict, page_sym: str = "") -> str:
     label = r["label"]
     cls = signals_sentiment.CLASS[r["label"]]
     name = r.get("market_label") or r["ticker"]
-    title = f'<a href="{esc(ticker_path(page_sym))}">{esc(name)}</a>' if page_sym else esc(name)
+    title = esc(name)
     items = "".join(
         f'<li><b>{esc(item["speaker"])}</b> · <span class="st {"pos" if item["vote"] > 0 else "neg" if item["vote"] < 0 else "zero"}">{esc(signals_sentiment.label_for(item["vote"]))}</span>'
         + "".join(f'<p>{esc(short_date(source["date"]))}'
@@ -682,10 +682,11 @@ def board_row(r: dict, page_sym: str = "") -> str:
                   + f' · {esc(signals_sentiment.label_for(source["stance"]))}: {esc(source["reason"])}</p>'
                   for source in item["evidence"]) + '</li>' for item in r["items"])
     votes = f'{r["bull"]} bullish · {r["bear"]} bearish' + (f' · {r["neutral"]} neutral' if r["neutral"] else "")
+    page_link = f' · <a href="{esc(ticker_path(page_sym))}">{esc(name)} page</a>' if page_sym else ""
     return (f'<li data-net="{r["net"]}" data-voices="{r["sources"]}"><details><summary><span class="bt">{title}</span>'
             f'<span class="bn">{esc(r["name"])}</span><span class="bs {cls}">{esc(label)}</span>'
             f'<span class="bmeta"><span class="bm">{r["sources"]} {"voice" if r["sources"] == 1 else "voices"}</span><span class="bl">{esc(short_date(r["last"]))}</span></span>'
-            f'</summary><p class="sent-votes">{votes}</p><ul class="bi">{items}</ul></details></li>')
+            f'</summary><p class="sent-votes">{votes}{page_link}</p><ul class="bi">{items}</ul></details></li>')
 
 
 def board_html(sc: dict, pub: dict | None = None) -> str:
@@ -695,12 +696,13 @@ def board_html(sc: dict, pub: dict | None = None) -> str:
     controls = ('<div class="seg" role="group" aria-label="Sentiment order"><button type="button" data-o="voices" aria-pressed="true">Most voices</button>'
                 '<button type="button" data-o="bull" aria-pressed="false">Bullish</button><button type="button" data-o="bear" aria-pressed="false">Bearish</button></div>')
     rows = sc["rows"]
-    body = (f'<h1>{SENTIMENT_NAME}</h1><p class="meta">Past {sc["days"]} days · {esc(human_date(sc["as_of"]))}</p>{market_html}'
+    last = newest_of(*(row["last"] for row in rows + market)) or sc["as_of"]
+    body = (f'{deprecated_banner(last)}<h1>{SENTIMENT_NAME}</h1><p class="meta">Past {sc["days"]} days · {esc(human_date(sc["as_of"]))}</p>{market_html}'
             f'<div class="board-head"><h2>Tickers</h2>{controls}</div>'
             + (columns + '<ol class="board" id="board">' + "".join(board_row(row, page_sym=(pub or {}).get(row["ticker"], "")) for row in rows) + '</ol>' + BOARD_JS
                if rows else '<p>No directional views in this window.</p>'))
     return page(f"{SENTIMENT_NAME} · {SITE}", body, "sentiment", md=md_of(SENTIMENT_PATH),
-                updated=newest_of(*(row["last"] for row in rows + market)) or sc["as_of"])
+                )
 
 
 def board_md(sc: dict) -> str:
@@ -808,7 +810,7 @@ def lens_tip(l: dict) -> str:
 def lens_mark(ent: ents.Entities, lid: str, tip: bool = True) -> str:
     """The small tile that says which lens an episode is in; hovering or focusing it says what the lens means."""
     l = ent.lenses.get(lid) or {}
-    t = f' data-tip="{esc(lens_tip(l))}" aria-label="{esc(lens_tip(l))}" role="img" tabindex="0"' if tip else ' aria-hidden="true"'
+    t = f' data-tip="{esc(lens_tip(l))}" aria-label="{esc(lens_tip(l))}" role="img"' if tip else ' aria-hidden="true"'
     return f'<span class="mark {esc(lid)}"{t}>{esc(l.get("mark") or lid)}</span>'
 
 
@@ -966,7 +968,7 @@ SHOWS_JS = script("shows.js")
 
 
 def shows_index(shows: dict, ent: ents.Entities) -> str:
-    """Every show under each of its topics, with a lens bar and topic buttons that narrow the page (several topics add up)."""
+    """Every show under each of its topics, with topic buttons that narrow the page (several topics add up)."""
     groups = tag_groups(shows, ent)
     have = {t for t, _, _ in groups}
     btns = ""
@@ -975,9 +977,9 @@ def shows_index(shows: dict, ent: ents.Entities) -> str:
         if ts:
             btns += (f'<li class="grp">{esc(g["name"])}</li>' if g["name"] else "") + "".join(
                 f'<li><button type="button" data-t="{esc(t)}" aria-pressed="false">{esc(dict(ent.topic_names, other="Other")[t])}</button></li>' for t in ts)
-    body = f'<h1>Shows</h1>{lens_bar(ent)}<ul class="topics" aria-label="Topics">{btns}</ul>'
+    body = f'<h1>Shows</h1><ul class="topics" aria-label="Topics">{btns}</ul>'
     for t, label, rows in groups:
-        chips = "".join(f'<li class="lf" data-l="{esc(" ".join(ents.lenses_of(ent, show_topics(ent, s), [], 0)))}">'
+        chips = "".join(f'<li>'
                         f'<a class="chip" href="{esc(show_path(s))}">{esc(s)}</a>'
                         f'<span class="ct">{sum(len(e["claims"]) for e in eps)}</span></li>' for s, eps in rows)
         body += f'<section data-sec data-t="{esc(t)}"><h2 id="{esc(t)}">{esc(label)}</h2><ul class="tickers">{chips}</ul></section>'
@@ -1060,10 +1062,10 @@ def creator_md(c: creators.Creator, eps: list[dict], posts: list[dict]) -> str:
 
 def companies_chips(cos: dict, ent: ents.Entities) -> str:
     chips = "".join(
-        f'<li class="lf" data-l="{esc(" ".join(c["lenses"]))}"><a class="chip" href="{esc(company_path(c["id"]))}">{esc(c["name"])}</a>'
+        f'<li><a class="chip" href="{esc(company_path(c["id"]))}">{esc(c["name"])}</a>'
         f'<span class="ct">{len(c["episodes"])}</span></li>'
         for c in sorted(cos.values(), key=lambda c: (-len(c["episodes"]), c["name"].lower())))
-    return f'{lens_bar(ent)}<ul class="tickers" style="margin-top:18px">{chips}</ul>'
+    return f'<ul class="tickers" style="margin-top:18px">{chips}</ul>'
 
 
 def why_of(ed: dict) -> str:
@@ -1170,7 +1172,7 @@ def find_page(ent: ents.Entities, updated: str = "") -> str:
             '<input id="f-q" type="search" placeholder="Titles, guests or summaries" '
             'aria-label="Search titles, guests and summaries" autocomplete="off"></div>'
             f'<div class="finder-layout"><div class="finder-filters">{picks}'
-            f'<details id="f-filters" open><summary>Filters</summary><div class="finder-fields">{filters}</div>{lens_bar(ent)}</details></div>'
+            f'<details id="f-filters" open><summary>Filters</summary><div class="finder-fields">{filters}</div></details></div>'
             f'<div class="finder-results"><p class="meta" id="f-count" aria-live="polite"></p>{FEED_COLUMNS}<ol class="top" id="f-out"></ol>'
             '<p id="f-empty" hidden>Try a shorter search or remove a filter.</p>'
             '<button type="button" class="more-btn" id="f-more" hidden>Show more</button></div></div></section>'
@@ -1692,7 +1694,7 @@ def post_entry(p: dict, n: int) -> str:
     chips = f' <span class="cos">{p["_chips"]}</span>' if p["_chips"] else ""
     who = (f'<a href="{esc(p["_creator_path"])}">@{esc(p["handle"])}</a>' if p.get("_creator_path")  # a creator's page, which has the profile's posts
            else f'<a href="https://x.com/{esc(p["handle"])}" rel="noopener noreferrer">@{esc(p["handle"])}</a>')
-    return (f'<li class="post lf" data-l="signals" id="p-{esc(p["id"])}">{f"<span class=n>{n}</span>" if n else ""}<div>'
+    return (f'<li class="post" id="p-{esc(p["id"])}">{f"<span class=n>{n}</span>" if n else ""}<div>'
             f'<div class="meta">{who}{chips}</div>'
             f'<div class="embed" data-href="https://twitter.com/{esc(p["handle"])}/status/{esc(p["id"])}"><a class="open" href="{esc(p["url"])}" rel="noopener noreferrer">Open on X</a></div>'
             f'</div></li>')
@@ -1703,7 +1705,7 @@ def post_entry(p: dict, n: int) -> str:
 EMBED_JS = script("embed.js")
 
 
-X_TABS = (("/x/", "Today", "today"), ("/x/week/", "This week", "week"), ("/x/archive/", "Archive", "archive"))
+X_TABS = (("/x/", "Latest", "today"), ("/x/week/", "This week", "week"), ("/x/archive/", "Archive", "archive"))
 EDITION_NOTE = "Authors' claims, not verified, not advice."
 
 
@@ -1779,7 +1781,7 @@ def blurb_html(ed: dict, ent: ents.Entities, base: str = "", h: int = 2, embeds:
                      + (f'<details class="tposts"><summary>Show {len(shown)} post{"s" if len(shown) != 1 else ""}</summary>'
                         f'<ol class="posts">{"".join(post_entry(post[c], num[c]) for c in shown)}</ol></details>' if embeds else "")
                      + "</section>")
-        out += (f'<div class="lf" data-l="{lens}"><h{h} class="lensname">{lens_mark(ent, lens, False) if lens in ent.lenses else ""}{esc(name)}</h{h}>'
+        out += (f'<div><h{h} class="lensname">{lens_mark(ent, lens, False) if lens in ent.lenses else ""}{esc(name)}</h{h}>'
                 f'{body}</div>')
     return out + (THEME_JS if embeds and "data-key" in out else "")
 
@@ -1805,12 +1807,12 @@ def edition_page(ed: dict, ent: ents.Entities, cur: str, lead: str = "") -> str:
     posts = "".join(post_entry(p, i) for i, p in enumerate(ed["posts"], 1) if p["id"] not in inline)
     more = "".join(post_entry(p, 0) for p in ed["more"])
     h = "h2" if lead else "h1"
-    body = (f'{x_tabs(cur)}{lead}<{h}>{esc(ed["headline"] or "X today")}</{h}><p class="meta">{esc(edition_meta(ed))}</p>{lens_bar(ent, False)}'
+    body = (f'{x_tabs(cur)}{deprecated_banner(ed["date"])}{lead}<{h}>{esc(ed["headline"] or "Latest edition")}</{h}><p class="meta">{esc(edition_meta(ed))}</p>'
             f'{blurb_html(ed, ent, embeds=True)}<p class="meta note">{esc(EDITION_NOTE)}</p>'
-            + (f'<div data-sec><h2>{"More posts" if inline else "Posts"}</h2><ol class="posts">{posts}</ol></div>' if posts else "")
-            + (f'<div data-sec><h2>More from today</h2><ol class="posts more">{more}</ol></div>' if more else "") + EMBED_JS)
-    return page(f"X {human_date(ed['date'])} · {SITE}", body, "social", ed["headline"] or "What the X accounts Sigma follows said today.",
-                md="/x.md" if cur == "today" else md_of(x_day_path(ed["date"])), updated=ed["at"])
+            + (f'<div><h2>{"More posts" if inline else "Posts"}</h2><ol class="posts">{posts}</ol></div>' if posts else "")
+            + (f'<div><h2>More from today</h2><ol class="posts wide">{more}</ol></div>' if more else "") + EMBED_JS)
+    return page(f"X {human_date(ed['date'])} · {SITE}", body, "social", ed["headline"] or "What the X accounts Sigma follows said in the latest edition.",
+                md="/x.md" if cur == "today" else md_of(x_day_path(ed["date"])))
 
 
 def edition_md(ed: dict, ent: ents.Entities, lead: str = "") -> str:
@@ -1834,8 +1836,8 @@ def week_page(eds: list[dict], ent: ents.Entities) -> str:
     days = "".join(f'<section class="day"><p class="date">{esc(human_date(e["date"], True))}</p>'
                    f'<h2 class="day-title"><a href="{x_day_path(e["date"])}">{esc(e["headline"] or "X today")}</a></h2>'
                    f'{blurb_html(e, ent, x_day_path(e["date"]), 3)}</section>' for e in eds)
-    return page(f"X this week · {SITE}", f'{x_tabs("week")}{lens_bar(ent, False)}{days or "<p>No editions this week.</p>"}', "social",
-                "The week on X: each day's edition.", md="/x/week.md", updated=eds[0]["at"] if eds else "")
+    return page(f"X this week · {SITE}", f'{x_tabs("week")}{deprecated_banner(eds[0]["date"] if eds else "")}{days or "<p>No editions this week.</p>"}', "social",
+                "The week on X: each day's edition.", md="/x/week.md")
 
 
 def week_md(eds: list[dict]) -> str:
@@ -1849,7 +1851,7 @@ def week_md(eds: list[dict]) -> str:
 def archive_page(eds: list[dict]) -> str:
     rows = "".join(f'<li><a class="d" href="{x_day_path(e["date"])}">{esc(human_date(e["date"], True))}</a>'
                    f'<a href="{x_day_path(e["date"])}">{esc(e["headline"] or "X today")}</a></li>' for e in eds)
-    return page(f"X archive · {SITE}", f'{x_tabs("archive")}<ul class="archive">{rows}</ul>', "social", "Every daily X edition.", md="/x/archive.md", updated=eds[0]["at"] if eds else "")
+    return page(f"X archive · {SITE}", f'{x_tabs("archive")}{deprecated_banner(eds[0]["date"] if eds else "")}<ul class="archive">{rows}</ul>', "social", "Every daily X edition.", md="/x/archive.md")
 
 
 def archive_md(eds: list[dict]) -> str:
@@ -2129,7 +2131,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         lh, lm = signals_site.lead(adays, e["date"], signals_shell())
         emit(x_day_path(e["date"]), edition_page(e, ent, "day", lh), edition_md(e, ent, lm), e["date"])
     if not eds:
-        emit("/x/", page(f"X · {SITE}", "<h1>X</h1><p>No editions are published yet.</p>", "social", md="/x.md"), doc(["# X", "", "No editions are published yet."]), newest)
+        emit("/x/", page(f"X · {SITE}", deprecated_banner("") + "<h1>X</h1><p>No editions are published yet.</p>", "social", md="/x.md"), doc(["# X", "", "No editions are published yet."]), newest)
     if eds:
         week = [e for e in eds if e["date"] >= (date.fromisoformat(eds[0]["date"]) - timedelta(days=6)).isoformat()]
         lh, lm = signals_site.lead(adays, eds[0]["date"], signals_shell())
@@ -2204,7 +2206,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
             emit(e["page"], episode_page(e, ent, cos, people), episode_md(e), e["date"])
     for e in home_rows:  # the summaries a home-page row opens to (top_entry expand)
         if e["page"] and (e["claims"] or e.get("key_insights")):
-            write(out / file_of(claims_path(e["id"])), claims_fragment(e))
+            write(out / file_of(claims_path(e["id"]) + ".html"), claims_fragment(e))
     write(out / "episodes.md", episodes_md(reg))
     moved_pages = {}  # a merged-away copy's page, and its show's when that was the show's only episode, stay where outsiders may hold them
     for old, keep in {**merged, **social_merged}.items():
