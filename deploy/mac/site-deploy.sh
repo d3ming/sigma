@@ -203,7 +203,7 @@ attempt() {
     echo "[site] refused: staged publication changed after its content hash" >&2
     return 1
   fi
-  (cd "$STAGED" && vercel deploy --prebuilt --prod --yes) >"$OUT" 2>"$ERR" || rc=$?
+  (cd "$STAGED" && vercel deploy --prebuilt --prod --yes --archive=tgz) >"$OUT" 2>"$ERR" || rc=$?
   url=$(grep -Eo 'https://[^ "<>]+' "$OUT" | tail -1 || true)
   [[ $rc -eq 0 && $url == https://* ]] && return 0
   if [[ $url == https://* ]]; then
