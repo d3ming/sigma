@@ -106,6 +106,12 @@
           "type": "string",
           "minLength": 1,
           "description": "Optional. The entities.json problem this insight gives a person something to do about; the subject's page lists it there."
+        },
+        "problem_rank": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3,
+          "description": "Optional, with problem. Order under that problem for the subject's usual reader: 1 first, 2 when left off, 3 last."
         }
       }
     },

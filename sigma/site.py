@@ -1315,12 +1315,10 @@ def subject_episodes(group: dict, reg: dict) -> list[dict]:
                   key=lambda e: (e["date"], e["id"]), reverse=True)
 
 
-ANSWERS_OPEN = 3  # a problem's answers shown before the rest fold
-
-
 def subject_answers(group: dict, eps: list[dict]) -> list[tuple[dict, list[tuple[dict, int, dict]]]]:
     """[(problem, [(episode, the insight's place on its page, insight)])] in the order of entities.json; a problem nothing answers is left out."""
-    found = [(p, [(e, n, i) for e in eps for n, i in enumerate(e.get("key_insights") or [], 1) if i.get("problem") == p["id"]])
+    found = [(p, sorted(((e, n, i) for e in eps for n, i in enumerate(e.get("key_insights") or [], 1) if i.get("problem") == p["id"]),
+                        key=lambda row: row[2].get("problem_rank", 2)))
              for p in group["problems"]]
     return [(p, rows) for p, rows in found if rows]
 
@@ -1328,21 +1326,19 @@ def subject_answers(group: dict, eps: list[dict]) -> list[tuple[dict, list[tuple
 def subject_page(group: dict, eps: list[dict]) -> str:
     answers = subject_answers(group, eps)
 
-    def answer(e: dict, n: int, i: dict) -> str:
+    def answer(e: dict, n: int, i: dict, folded: bool) -> str:
         url, at = editor_timestamp_url(e, i["start"]), esc(fmt_ts(moment_of(e, i["start"])))
         moment = (f'<a class="moment" href="{esc(url)}" rel="noopener noreferrer" aria-label="Watch from {at}: {esc(i["title"])}">Watch from {at}</a>'
-                  if url else f'<span class="ts">{at}</span>')
+                  if url else f'<span class="ts">{at} in the audio</span>')
         why = f'<p>{esc(i["why_it_matters"])}</p>' if i.get("why_it_matters") else ""
-        return (f'<li><h3>{esc(i["title"])}</h3><p>{esc(i["text"])}</p>{why}'
-                f'<div class="answer-by"><span><b>{esc(i["speaker"])}</b>, <a href="{esc(e["page"])}#insight-{n}">{esc(e.get("show") or "episode")}</a></span>{moment}</div></li>')
-
-    def more(rows: list) -> str:
-        return (f'<details class="more-answers"><summary>{plural(len(rows), "more answer")}</summary>'
-                f'<ul>{"".join(answer(*row) for row in rows)}</ul></details>') if rows else ""
+        body = (f'<p>{esc(i["text"])}</p>{why}'
+                f'<div class="answer-by"><span><b>{esc(i["speaker"])}</b>, <a href="{esc(e["page"])}#insight-{n}">{esc(e.get("show") or "episode")}</a></span>{moment}</div>')
+        title = f'<h3>{esc(i["title"])}</h3>'
+        return f'<li><details class="answer"><summary>{title}</summary>{body}</details></li>' if folded else f'<li>{title}{body}</li>'
 
     picker = "".join(f'<li><a href="#{esc(p["id"])}">{esc(p["name"])}</a></li>' for p, _ in answers)
     sections = "".join(f'<section class="problem" id="{esc(p["id"])}" aria-labelledby="{esc(p["id"])}-h"><h2 id="{esc(p["id"])}-h">{esc(p["name"])}</h2>'
-                       f'<div><ul>{"".join(answer(*row) for row in rows[:ANSWERS_OPEN])}</ul>{more(rows[ANSWERS_OPEN:])}</div></section>' for p, rows in answers)
+                       f'<ul>{"".join(answer(*row, folded=k > 0) for k, row in enumerate(rows))}</ul></section>' for p, rows in answers)
     listed = "".join(f'<li>{episode_image(e, large=True)}<div><h3><a href="{esc(e["page"])}">{esc(e.get("title") or e["id"])}</a></h3>'
                      f'<div class="meta">{show_name(e)} · {esc(human_date(clock.publication_day(e["published"])))}</div>'
                      + (f'<p>{esc(e["overview"])}</p>' if e.get("overview") else "") + '</div></li>' for e in eps)
