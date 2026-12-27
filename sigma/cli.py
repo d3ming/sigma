@@ -494,9 +494,21 @@ def entities_cmd(args) -> None:
         sys.exit(str(e))
 
 
+def refresh_folder(args) -> None:
+    """Keep the local library folder in step with the runs after any command that may have changed them."""
+    if args.cmd in {"transcribe", "rank-merge", "export", "edit", "custom-run", "same-episodes"} or getattr(args, "lib_cmd", None) == "ingest":
+        from . import library_map
+
+        library_map.keep_current(data_root())
+
+
 def library_cmd(args) -> None:
     from . import library
 
+    if args.lib_cmd == "map":
+        from . import library_map
+
+        return library_map.main(data_root(), args.check)
     db = args.db or library.default_db()
     if args.lib_cmd != "ingest" and not Path(db).exists():
         sys.exit(f"[library] no library at {db}; run sigma library ingest runs/<name> (or --all) first")
@@ -744,6 +756,8 @@ def _main(argv=None):
     le.add_argument("--until")
     le.add_argument("--out", help="file (default stdout)")
     lsub.add_parser("stats", parents=[ldb], help="what the library holds")
+    lm = lsub.add_parser("map", help="write <data root>/library: one entry file, then subjects, shows and people, then a map of each recording that points at transcript lines")
+    lm.add_argument("--check", action="store_true", help="change nothing; exit 1 and list what is out of date")
     p = sub.add_parser("export", help="check a run's ranked.json and themes.json, copy its outputs into "
                                       "data/published/<run> and load it into the library (make publish deploys)")
     p.add_argument("run")
@@ -761,7 +775,8 @@ def _main(argv=None):
     sa = sub.add_parser("score-audit", help="list stored scores whose transcript is partial, short of the media, superseded by a fuller copy, missing or changed since scoring; changes nothing")
     sa.add_argument("--json", action="store_true")
     es = sub.add_parser("search", help="find recorded episodes, published summaries and full transcripts")
-    es.add_argument("--text", help='title, transcript, editorial or reference text; quote a phrase')
+    es.add_argument("--text", help='words to find, best match first; "quoted" words must be said together')
+    es.add_argument("--subject", help="only episodes filed under this subject or topic id, e.g. parenting or chips")
     es.add_argument("--person", help="match a published guest, indexed speaker or episode title")
     es.add_argument("--episode", help="episode ID, or its YouTube, Apple, Spotify or publisher page link in any form")
     es.add_argument("--since", type=lambda value: pacific_day(value).isoformat(), help="first episode publication date (YYYY-MM-DD)")
@@ -864,7 +879,8 @@ def _main(argv=None):
 
         return signals_index.signals_index_cmd(args)
     if args.cmd in own:
-        return own[args.cmd](args)
+        own[args.cmd](args)
+        return refresh_folder(args)
     if args.cmd == "site":
         from . import site
 
@@ -874,6 +890,7 @@ def _main(argv=None):
 
         heavy.nice()
     {"scan": scan, "transcribe": transcribe_cmd, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-check": rank_check, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd](args)
+    refresh_folder(args)
 
 
 if __name__ == "__main__":

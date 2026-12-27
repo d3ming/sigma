@@ -16,7 +16,7 @@ import yaml
 from . import events, same, timing, xlinks
 from .clock import PACIFIC
 from .config import load_sources
-from .episode_search import exported_links
+from .catalog import exported_links
 from .ingest import Episode, discover
 from .people import apply_source_tiers, discover_people, load_people
 from .ingest import is_rerun, same_episode

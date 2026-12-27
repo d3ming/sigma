@@ -7,9 +7,14 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import library, same, transcripts, xlinks
+from . import library, library_map, passages, same, transcripts, xlinks
+from .catalog import exported_links
 from .links import get_json
+from .markup import fmt_ts
 from .paths import data_root
+
+
+PASSAGE_CHARS = 700
 
 
 def published_catalog(site: str, include_people: bool) -> tuple[dict, dict, dict]:
@@ -35,13 +40,39 @@ def link_keys(eid: str, *rows: dict) -> set:
     return keys - {None}
 
 
-def exported_links(root: Path) -> dict[str, list[dict]]:
-    """Export finds an episode's YouTube, Apple and Spotify links and saves them only here, not in the library."""
-    found: dict[str, list[dict]] = {}
-    for path in sorted((root / "published").glob("*/episodes.json")):
-        for row in json.loads(path.read_text()):
-            found.setdefault(row["episode_id"], []).append(row)
+def subject_ids(catalog: dict[str, dict], subject: str) -> set[str]:
+    """The episodes filed under a subject or one of its topics, by the id entities.json gives it."""
+    wanted = subject.strip().casefold()
+    if not catalog:
+        raise ValueError("--subject reads the local library folder; run sigma library map first")
+    if not (found := {eid for eid, e in catalog.items() if wanted in e["subjects"]}):
+        raise ValueError(f"no episode is filed under {subject!r}; subjects: {', '.join(sorted({s for e in catalog.values() for s in e['subjects']}))}")
     return found
+
+
+def passage(root: Path, hit: dict, known: dict | None) -> dict:
+    """The words of a hit from the file the map points at, with its time, its lines and the part that holds it."""
+    out = {"kind": "transcript", "timestamp": hit["timestamp"], "snippet": hit["text"], "words": hit["words"]}
+    if not known or not known["parts"] or not (root / known["path"]).is_file():
+        return out
+    turns = passages.turns_of((root / known["path"]).read_text(encoding="utf-8", errors="replace"))
+    stems = [re.compile(rf"\b{re.escape(w[:max(4, len(w) - 2)])}", re.I) for w in hit["words"]]
+    held = lambda t: sum(bool(s.search(t.said)) for s in stems)
+    near = [i for i, t in enumerate(turns) if hit["timestamp"] - 60 <= t.at <= (hit["until"] or hit["timestamp"] + 60) + 60]
+    if not near or not (most := max(held(turns[i]) for i in near)):
+        return out
+    middle = next(i for i in near if held(turns[i]) == most)
+    first = last = middle
+    while (size := sum(len(t.text) + 12 for t in turns[first:last + 1])) < PASSAGE_CHARS and (first > 0 or last + 1 < len(turns)):
+        if last + 1 < len(turns) and (last - middle <= middle - first or first == 0):
+            last += 1
+        else:
+            first -= 1
+    part = next((p for p in reversed(known["parts"]) if p[0] <= turns[middle].at), known["parts"][0])
+    return {**out, "timestamp": turns[middle].at, "snippet": "\n".join(f"[{fmt_ts(t.at)}] {t.text}" for t in turns[first:last + 1]),
+            "file": known["path"], "lines": [turns[first].line, turns[last].line], "map": known["map"],
+            "part": {"title": part[4], "start": part[0], "end": part[1], "lines": part[2:4],
+                     "url": f"{known['page'].removesuffix('.md')}/t{part[0]}.md" if known["public"] else None}}
 
 
 def search(args, root: Path) -> dict:
@@ -52,13 +83,17 @@ def search(args, root: Path) -> dict:
         return copies.get(merged.get(eid, eid), merged.get(eid, eid))
 
     db = root / "library.sqlite"
-    local, speakers, hits = {}, {}, {}
+    catalog = library_map.saved(root).get("episodes", {})
+    within = subject_ids(catalog, args.subject) if args.subject else None
+    local, speakers, hits, unsaid = {}, {}, {}, []
     has_library = db.is_file()
     if has_library:
         local, speakers = library.episode_catalog(db)
         if args.text:
-            for hit in library.search_transcripts(db, args.text, since=args.since, until=args.until, limit=0):
-                hits.setdefault(kept(hit["episode_id"]), hit)
+            about = {eid: " ".join([row["title"] or "", row["show"] or "", *speakers.get(eid, [])]) for eid, row in local.items()}
+            unsaid, found = library.rank_passages(db, args.text, about)
+            for eid, hit in sorted(found.items(), key=lambda pair: -pair[1]["score"]):
+                hits.setdefault(kept(eid), hit)
     if not has_library and not args.site:
         raise ValueError("no local library; select SIGMA_DATA_ROOT or pass --site to search published episodes")
 
@@ -83,6 +118,8 @@ def search(args, root: Path) -> dict:
         title = row.get("title") or eid
         show = row.get("show") or ""
         source = row.get("youtube_url") or row.get("url")
+        if within is not None and eid not in within:
+            continue
         if episode and not any(episode in link_keys(key, local.get(key, {}), published.get(key, {}), *exported.get(key, [])) for key in ids):
             continue
         if (args.since and date < args.since) or (args.until and (not date or date > args.until)):
@@ -95,15 +132,19 @@ def search(args, root: Path) -> dict:
         match = text_match(terms, row, hits.get(eid), title, show)
         if terms and not match:
             continue
-        rows.append({"episode_id": eid, "title": title, "show": show, "published": date, "source_url": source,
+        rows.append({"_score": hits[eid]["score"] if eid in hits else 1.0, "episode_id": eid, "unpublished": not (live or catalog[eid]["page"]) if live or eid in catalog else None, "title": title, "show": show, "published": date, "source_url": source,
                      "summary_url": live.get("md"), "episode_url": live.get("page"), "match": match,
                      "public_transcript_url": live.get("hosted_transcript_url")})
 
-    rows.sort(key=lambda row: (row["published"], row["episode_id"]), reverse=True)
+    rows.sort(key=lambda row: (row["_score"], row["published"], row["episode_id"]), reverse=True)
     rows = rows[:args.limit]
     for row in rows:
+        row.pop("_score")
         eid = row["episode_id"]
         hit = hits.get(eid)
+        if row["match"] and row["match"]["kind"] == "transcript":
+            row["match"] = {**passage(root, hit, catalog.get(eid)), "url": None}
+            row["match"]["url"] = moment(local, hit["episode_id"], row["match"]["timestamp"])
         candidates = [*members[eid]]
         if hit:
             candidates.insert(0, hit["episode_id"])
@@ -112,7 +153,13 @@ def search(args, root: Path) -> dict:
             if local_copy := transcripts.locate(root, key)["chosen"]:
                 break
         row["local_transcript_path"] = local_copy["path"] if local_copy else None
-    return {"local_library": str(db.resolve()) if has_library else None, "published_site": args.site, "episodes": rows}
+    return {"local_library": str(db.resolve()) if has_library else None, "published_site": args.site, "words_not_found": unsaid, "episodes": rows}
+
+
+def moment(local: dict, eid: str, second: int) -> str | None:
+    row = local[eid]
+    clock = {"video": row["clock_video"], "offset": row["clock_offset"]} if row["clock_video"] else None
+    return library.moment_link(clock, row["youtube_url"] or row["url"], second)
 
 
 def text_match(terms: list[str], row: dict, hit: dict | None, title: str, show: str) -> dict | None:
@@ -124,7 +171,7 @@ def text_match(terms: list[str], row: dict, hit: dict | None, title: str, show: 
             return {"kind": "reference", "title": ref["title"], "source": ref.get("source"), "url": ref.get("url"),
                     "timestamp": ref.get("start"), "relationship": ref.get("relationship"), "snippet": ref["context"]}
     if hit:
-        return {"kind": "transcript", "timestamp": hit["timestamp"], "url": hit["link"], "snippet": hit["snippet"]}
+        return {"kind": "transcript"}
     if all(term in f"{title} {show}".casefold() for term in terms):
         return {"kind": "episode", "snippet": f"{title} ({show})"}
     sections = [row.get("context") or "", row.get("overview") or ""]
@@ -143,19 +190,26 @@ def run(args) -> None:
         result = search(args, data_root())
     except (OSError, KeyError, ValueError) as exc:
         sys.exit(f"[search] {exc}")
+    if catalog_age := library_map.behind(data_root()):
+        print(f"[search] warning: the library folder is out of date ({catalog_age}); line numbers may be off until sigma library map", file=sys.stderr)
     if args.json:
         print(json.dumps(result, indent=1, ensure_ascii=False))
         return
     for row in result["episodes"]:
-        print(f"{row['published']} | {row['title']} | {row['episode_id']}")
+        print(f"{row['published']} | {row['title']} | {row['episode_id']}" + (f" | {library_map.PRIVATE}: private, never quote or publish it" if row["unpublished"] else ""))
         if match := row["match"]:
             stamp = match.get("timestamp")
-            moment = f" [{stamp // 60}:{stamp % 60:02d}]" if stamp is not None else ""
-            print(f"  {match['kind']}{moment}: {match['snippet']}")
+            print(f"  {match['kind']}{f' [{fmt_ts(stamp)}]' if stamp is not None else ''}: " + match["snippet"].replace("\n", "\n    "))
+            if part := match.get("part"):
+                print(f"  read: {match['file']} lines {match['lines'][0]}–{match['lines'][1]}; the whole part, {part['title']}, is lines {part['lines'][0]}–{part['lines'][1]}")
+                print(f"  map: {match['map']}" + (f"; public part: {part['url']}" if part["url"] else "; no public transcript"))
             if match.get("url"):
                 print(f"  match link: {match['url']}")
         print(f"  source: {row['source_url'] or 'unavailable'}")
-        print(f"  published summary: {row['summary_url'] or 'not found in the selected catalog'}")
+        if row["summary_url"] or result["published_site"]:
+            print(f"  published summary: {row['summary_url'] or 'not found in the selected catalog'}")
         print(f"  full transcript: {row['local_transcript_path'] or row['public_transcript_url'] or 'unavailable from the selected sources'}")
+    if result["words_not_found"]:
+        print(f"[search] said in no saved transcript: {', '.join(result['words_not_found'])}", file=sys.stderr)
     print(f"[search] {len(result['episodes'])} episode(s); library: {result['local_library'] or 'unavailable'}; "
           f"published catalog: {result['published_site'] or 'not requested'}", file=sys.stderr)

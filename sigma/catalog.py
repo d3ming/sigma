@@ -432,6 +432,15 @@ def replace_editorial(episode: dict, edit: dict) -> None:
             episode[field] = edit[field]
 
 
+def exported_links(root: Path) -> dict[str, list[dict]]:
+    """Export finds an episode's YouTube, Apple and Spotify links and saves them only here, not in the library."""
+    found: dict[str, list[dict]] = {}
+    for path in sorted((root / "published").glob("*/episodes.json")):
+        for row in json.loads(path.read_text()):
+            found.setdefault(row["episode_id"], []).append(row)
+    return found
+
+
 def build_episodes(runs: list[dict]) -> dict:
     """episode_id -> info merged across issues (newest issue wins), including episodes with no claims."""
     reg: dict[str, dict] = {}

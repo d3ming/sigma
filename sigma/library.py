@@ -6,6 +6,7 @@ merged across runs (a later run never erases a transcript, link or score an earl
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import sqlite3
@@ -14,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .links import yt_id
+from .markup import COMMON
 from .paths import data_root
 
 CHUNK_SECONDS = 60
@@ -474,6 +476,59 @@ def fts_query(text: str) -> str:
     return " ".join(f'"{p}"' for p in parts)
 
 
+def query_terms(text: str) -> tuple[list[str], list[str]]:
+    """(quoted phrases, the other words that carry meaning): "what does she say about naps" is a search for naps."""
+    phrases = [p for p in (" ".join(m.split()) for m in re.findall(r'"([^"]+)"', text)) if p]
+    words = list(dict.fromkeys(w.strip(".-") for w in re.findall(r"\w[\w.\-]*", re.sub(r'"[^"]*"', " ", text))))
+    if not phrases and not words:
+        raise ValueError(f"no searchable words in {text!r}")
+    return phrases, [w for w in words if len(w) > 1 and w.lower() not in COMMON] or ([] if phrases else words)
+
+
+NEIGHBOR = 0.5
+ABOUT = 0.6
+ENOUGH = 0.5
+OFTEN = 0.3
+
+
+def rank_passages(db, text: str, about: dict[str, str]) -> tuple[list[str], dict[str, dict]]:
+    """(words said in no transcript, {episode id: its best minute}). A minute scores by the rarity of the query's words in it, with less for
+    a word in the minute before or after it and in `about` (the episode's title, show and speakers). Quoted phrases must be said.
+    A minute that holds under half of what the query asks for is no match."""
+    phrases, words = query_terms(text)
+    con = connect(db)
+    try:
+        said = {t: {r[0] for r in con.execute("SELECT rowid FROM chunks_fts WHERE chunks_fts MATCH ?", (f'"{t}"',))} for t in [*phrases, *words]}
+        total = con.execute("SELECT COUNT(*) FROM chunks").fetchone()[0]
+        weight = {t: math.log(1 + total / len(ids)) for t, ids in said.items() if ids}
+        unsaid = [t for t in said if t not in weight]
+        if not weight or any(p in unsaid for p in phrases):
+            return unsaid, {}
+        named = {eid: {t for t in weight if re.search(rf"\b{re.escape(t)}\b", line, re.I)} for eid, line in about.items()}
+        ids = set.intersection(*(said[p] for p in phrases)) if phrases else set.union(*(said[w] for w in words if w in weight))
+        often = dict(con.execute("SELECT rowid, -rank FROM chunks_fts WHERE chunks_fts MATCH ?", (" OR ".join(f'"{t}"' for t in weight),)))
+        most, asked = max(often.values()), sum(weight.values())
+        owner = {r[0]: (r[1], r[2]) for r in con.execute("SELECT id, episode_id, ts FROM chunks")}
+        best: dict[str, dict] = {}
+        for n in ids:
+            eid, ts = owner[n]
+            near = [m for m in (n - 1, n + 1) if owner.get(m, ("",))[0] == eid]
+            held = sum(w * max(1.0 if n in said[t] else 0, NEIGHBOR if any(m in said[t] for m in near) else 0, ABOUT if t in named.get(eid, ()) else 0)
+                       for t, w in weight.items())
+            if held < ENOUGH * asked:
+                continue
+            score = held / asked + OFTEN * often[n] / most
+            if score > best.get(eid, {"score": 0})["score"]:
+                best[eid] = {"episode_id": eid, "chunk": n, "timestamp": ts, "score": score,
+                             "words": [t for t in weight if n in said[t] or any(m in said[t] for m in near)]}
+        for hit in best.values():
+            hit["text"] = con.execute("SELECT text FROM chunks_fts WHERE rowid = ?", (hit["chunk"],)).fetchone()[0]
+            hit["until"] = owner[hit["chunk"] + 1][1] if owner.get(hit["chunk"] + 1, ("",))[0] == hit["episode_id"] else None
+        return unsaid, best
+    finally:
+        con.close()
+
+
 def _clock_columns(episode: dict) -> tuple:
     clock = episode.get("clock") or {}
     return clock.get("video"), clock.get("offset")
@@ -576,7 +631,7 @@ def episode_catalog(db) -> tuple[dict, dict]:
     con = connect(db)
     try:
         episodes = {row["episode_id"]: dict(row) for row in con.execute(
-            "SELECT episode_id, title, show, published, url, youtube_url FROM episodes")}
+            "SELECT episode_id, title, show, published, url, youtube_url, clock_video, clock_offset FROM episodes")}
         speakers = {}
         for row in con.execute("SELECT DISTINCT episode_id, speaker FROM claims WHERE speaker != ''"):
             speakers.setdefault(row["episode_id"], []).append(row["speaker"])

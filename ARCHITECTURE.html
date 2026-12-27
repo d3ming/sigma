@@ -316,10 +316,11 @@ footer{border-top:1px solid var(--line);padding:20px 0 34px}
 
     <article class="layer"><div class="eyebrow">Library and search</div><h3>Recorded evidence</h3><ul>
       <li><code>library.sqlite</code> (FTS5) indexes claims, scores and canonical transcripts from the runs.</li>
-      <li><code>sigma search</code> returns one result per episode, with published summaries and local or hosted transcripts.</li>
+      <li><code>sigma search</code> ranks one passage per episode by how rare the matched words are, and says where it sits: file, lines, map and public part.</li>
+      <li><code>library/</code> in the data root is the same collection as plain files: <code>README.md</code>, then subjects, shows and people, then a map per recording that points at transcript lines. It includes unpublished recordings and is derived, so it stays out of git.</li>
       <li><code>sigma transcript</code> picks the fullest complete copy of the same media and lists what it skipped.</li>
       <li>Read commands open the database read-only.</li>
-    </ul><span class="path">sigma/library.py · episode_search.py · transcripts.py · docs/agent-guide.md</span></article>
+    </ul><span class="path">sigma/library.py · library_map.py · passages.py · episode_search.py · transcripts.py · docs/agent-guide.md</span></article>
 
     <article class="layer"><div class="eyebrow">Observability</div><h3>Instrumentation</h3><ul>
       <li>Each command writes one JSON line to <code>events/&lt;Pacific date&gt;.jsonl</code>; polling commands log only failures. Logging never changes output or exit code.</li>
@@ -334,7 +335,7 @@ operator.json  site.json
 runs/&lt;run&gt;/   manifest.json  *.md (transcripts)  rank/  ranked.json  scores*.json
               themes.json  editor.json  edits/
 published/    research/  x/  requests/  guides/ (one per unrated subject)
-library.sqlite  same-episodes.json  transcript-withheld.json  withheld.json
+library.sqlite  library/ (derived)  same-episodes.json  transcript-withheld.json  withheld.json
 feed_cache/   (conditional-GET cache, private-words verdicts, show art)
 events/       &lt;Pacific date&gt;.jsonl</pre></details>
 </section>
@@ -352,9 +353,9 @@ events/       &lt;Pacific date&gt;.jsonl</pre></details>
       <tr><td>Judgment plumbing</td><td data-label="Modules"><code>rank · ranked · status · report · speakers · themes · stance · scoreeval · scoreaudit</code></td><td data-label="Owns">Batches, merges, next action, score validation and audits.</td></tr>
       <tr><td>Editing</td><td data-label="Modules"><code>edit · editor · eval_editor · guide · article · board</code></td><td data-label="Owns">Editor drafts and their checks, editor evaluation, subject guides, posts.</td></tr>
       <tr><td>Grounding and privacy</td><td data-label="Modules"><code>grounding · private_words · publication_policy · transcript_publication · published · coverage</code></td><td data-label="Owns">Evidence checks, export, freeze, withholding, no-dropped-data check.</td></tr>
-      <tr><td>Site</td><td data-label="Modules"><code>site · catalog · entities · tickers · trading · research · show_art · apple_art · youtube_art</code></td><td data-label="Owns">Rendering, registries, public JSON and Markdown.</td></tr>
+      <tr><td>Site</td><td data-label="Modules"><code>site · collection · passages · catalog · entities · tickers · trading · research · show_art · apple_art · youtube_art</code></td><td data-label="Owns">Rendering, registries, public JSON and Markdown. <code>collection</code> gathers what is published and <code>passages</code> cuts and names each transcript, for the site and the local folder alike.</td></tr>
       <tr><td>X and Signals</td><td data-label="Modules"><code>xdaily · xprune · signals_index · signals_sentiment · signals_site</code></td><td data-label="Owns">Daily edition, deletions, signal index and pages.</td></tr>
-      <tr><td>Library</td><td data-label="Modules"><code>library · episode_search</code></td><td data-label="Owns">SQLite index and search.</td></tr>
+      <tr><td>Library</td><td data-label="Modules"><code>library · library_map · episode_search</code></td><td data-label="Owns">SQLite index, search and the local library folder.</td></tr>
       <tr><td>Instrumentation</td><td data-label="Modules"><code>timing · events</code></td><td data-label="Owns">Event log, stage timings, summaries.</td></tr>
       <tr><td>Judgment rules</td><td data-label="Modules"><code>prompts/ · schema/ · skills/</code></td><td data-label="Owns">What agents decide, the shape of each handoff, operating procedure.</td></tr>
       <tr><td>Operations</td><td data-label="Modules"><code>deploy/mac/ · scripts/</code></td><td data-label="Owns">Weekly launchd job, private-data save, build and deploy, release.</td></tr>
