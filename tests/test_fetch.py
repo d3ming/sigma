@@ -132,16 +132,16 @@ def test_a_failing_transcript_lookup_keeps_the_episode(tmp_path, web, monkeypatc
 def test_youtube_mirror_rules(monkeypatch):
     t = "Why the AI Trade Cracked and What Northwind Filed"
     run = lambda *lines: monkeypatch.setattr(subprocess, "run", lambda cmd, **kw: SimpleNamespace(stdout="\n".join(lines)))
-    run(f"clip1111111\t{t}\tAll-In Clips", f"show1111111\t{t}\tAll-In Podcast")
-    assert transcribe.find_youtube_mirror("All-In Podcast", t) == "show1111111"  # the show's channel, not the clips one listed first
-    run(f"clip1111111\t{t}\tAll-In Clips")
-    assert transcribe.find_youtube_mirror("All-In Podcast", t) is None
-    run(f"short111111\t{t} #shorts\tAll-In Podcast")
-    assert transcribe.find_youtube_mirror("All-In Podcast", t) is None
-    run("loose111111\tAI trade cracked while Northwind filed an S-1 and more\tSome Label")
-    assert transcribe.find_youtube_mirror("All-In Podcast", t) is None  # a loose title on an unrelated channel
-    run(f"real1111111\t{t}\tBloomberg Podcasts")
-    assert transcribe.find_youtube_mirror("Odd Lots", t) == "real1111111"  # a network channel with the exact title
+    run(f"clip1111111\t3000\t{t}\tAll-In Clips", f"show1111111\t3000\t{t}\tAll-In Podcast")
+    assert transcribe.find_youtube_mirror("All-In Podcast", t, 3100) == "show1111111"  # the show's channel, not the clips one listed first
+    run(f"clip1111111\t3000\t{t}\tAll-In Clips")
+    assert transcribe.find_youtube_mirror("All-In Podcast", t, 3100) is None
+    run(f"short111111\t3000\t{t} #shorts\tAll-In Podcast")
+    assert transcribe.find_youtube_mirror("All-In Podcast", t, 3100) is None
+    run("loose111111\t3000\tAI trade cracked while Northwind filed an S-1 and more\tSome Label")
+    assert transcribe.find_youtube_mirror("All-In Podcast", t, 3100) is None  # a loose title on an unrelated channel
+    run(f"real1111111\t3000\t{t}\tBloomberg Podcasts")
+    assert transcribe.find_youtube_mirror("Odd Lots", t, 3100) == "real1111111"  # a network channel with the exact title
 
 
 def test_a_youtube_block_stops_further_lookups(monkeypatch):
@@ -163,7 +163,7 @@ def test_a_youtube_block_stops_further_lookups(monkeypatch):
     assert transcribe.from_youtube("aaaaaaaaaaa") is None and transcribe.from_youtube("bbbbbbbbbbb") is None
     assert calls == ["aaaaaaaaaaa"]  # one request, no retries, nothing after the block
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(AssertionError("no search while blocked")))
-    assert transcribe.find_youtube_mirror("Show", "Title") is None
+    assert transcribe.find_youtube_mirror("Show", "Title", 3100) is None
 
 
 SEGS = [{"start": 0.0, "speaker": None, "text": "hi " + "a" * 3000}, {"start": 600.0, "speaker": None, "text": "bye " + "b" * 3000}]

@@ -11,38 +11,59 @@ from sigma import links, published, ranked, showlinks, site
 from sigma.ranked import RankedError
 from tests.helpers import run_manifest
 
-JASSY = {"title": "Amazon CEO Andy Jassy on the $220 Billion AI Buildout", "show": "The a16z Show", "published": "2026-10-23"}
+JASSY = {"title": "Amazon CEO Andy Jassy on the $220 Billion AI Buildout", "show": "The a16z Show", "published": "2026-10-23", "duration": 3600}
 JASSY_V = "Amazon CEO Andy Jassy: $220 Billion, Still Can't Meet AI Demand"
-EP = {"title": "The New Apex Predator: CrowdStrike CEO George Kurtz on Adversaries", "show": "No Priors",
+EP = {"title": "The New Apex Predator: CrowdStrike CEO George Kurtz on Adversaries", "show": "No Priors", "duration": 2400,
       "published": "2026-10-22", "guests": [{"name": "George Kurtz", "role": "CEO"}, {"name": "Sarah Guo", "role": "host"}]}
 
 
 def test_a_youtube_video_must_look_like_the_episode_and_be_from_its_week():
-    assert links.yt_matches(EP, "The New Apex Predator: CrowdStrike CEO George Kurtz on Adversaries Armed With AI Agents", "x", "2026-10-22T10:00:00Z")
-    assert not links.yt_matches(EP, "The New Apex Predator: CrowdStrike CEO George Kurtz on Adversaries", "x", "2026-09-01")  # date far
-    assert links.yt_matches(EP, "George Kurtz on AI security", "No Priors: AI, Machine Learning", None)  # guest + own channel
-    assert not links.yt_matches(EP, "George Kurtz on AI security", "CNBC Television", None)  # guest on another channel
-    assert not links.yt_matches(EP, "Sarah Guo on startups", "No Priors", None)  # a host's name doesn't count
+    def same(ep, title, channel, day, seconds=None):
+        return links.yt_matches(ep, title, channel, day, duration=seconds or ep["duration"])
+
+    assert same(EP, "The New Apex Predator: CrowdStrike CEO George Kurtz on Adversaries Armed With AI Agents", "x", "2026-10-22T10:00:00Z")
+    assert not same(EP, "The New Apex Predator: CrowdStrike CEO George Kurtz on Adversaries", "x", "2026-09-01")  # date far
+    assert same(EP, "George Kurtz on AI security", "No Priors: AI, Machine Learning", "2026-10-22")  # guest + own channel
+    assert not same(EP, "George Kurtz on AI security", "CNBC Television", "2026-10-22")  # guest on another channel
+    assert not same(EP, "Sarah Guo on startups", "No Priors", "2026-10-24", 2200)  # a host's name doesn't count
     assert links.similar(JASSY["title"], JASSY_V) < 0.75  # YouTube retitled it: similarity alone would miss it
-    assert links.yt_matches(JASSY, JASSY_V, "a16z", "2026-10-23")
-    assert not links.yt_matches(JASSY, JASSY_V, "a16z", None)  # no date
-    assert not links.yt_matches(JASSY, JASSY_V, "a16z", "2026-10-13")  # right names, ten days apart
-    assert not links.yt_matches(JASSY, JASSY_V, "CNBC Television", "2026-10-23")  # another channel
-    assert not links.yt_matches(JASSY, "Microsoft CEO Satya Nadella: $220 Billion, Still Can't Meet AI Demand", "a16z", "2026-10-23")  # another guest
-    assert not links.yt_matches({**JASSY, "title": "The New Era of Chips"}, "The New Rules of Software", "a16z", "2026-10-23")  # "The New" is no name
-    robots = {"title": "why robotics startups are finally raising serious money", "show": "The a16z Show", "published": "2026-10-23"}
-    assert links.yt_matches(robots, "Robotics startups raising serious capital", "a16z", "2026-10-23")  # four distinctive words
-    assert not links.yt_matches(robots, "Robotics startups and chips", "a16z", "2026-10-23")  # two
-    assert not links.yt_matches(JASSY, "Amazon CEO Andy Jassy clip: $220 Billion AI demand", "a16z", "2026-10-23")  # a clip
-    bloomberg = {"title": "Wall Street bets on rate cuts and tech earnings", "show": "Bloomberg Tech", "published": "2026-10-20"}
-    assert not links.yt_matches(bloomberg, "Wall Street waits on Fed", "Bloomberg Tech", "2026-10-20")  # a place name is not a guest
-    fetch = lambda url, **k: json.dumps({"title": JASSY_V, "author_name": "a16z"})  # noqa: E731
-    u = "https://youtu.be/abcdefghijk"
-    assert links.yt_verify(JASSY, u, fetch=fetch) is None  # no date known: stay strict
-    assert links.yt_verify(JASSY, u, "2026-10-23", fetch=fetch) == "https://www.youtube.com/watch?v=abcdefghijk"
-    assert links.yt_verify({**JASSY, "youtube_published": "2026-10-23"}, u, fetch=fetch) is None  # that date describes the agent's URL, not this video
-    xml = ("<feed><entry><yt:videoId>zzzzzzzzzzz</yt:videoId><title>Other episode</title><published>2026-10-23</published></entry></feed>")
-    assert links.yt_channel_rss(JASSY, "UC1", fetch=lambda u, **k: xml) is None
+    assert same(JASSY, JASSY_V, "a16z", "2026-10-23")
+    assert not same(JASSY, JASSY_V, "a16z", None)  # no date
+    assert not same(JASSY, JASSY_V, "a16z", "2026-10-13")  # right names, ten days apart
+    assert not same(JASSY, JASSY_V, "CNBC Television", "2026-10-23")  # another channel
+    assert not same(JASSY, "Microsoft CEO Satya Nadella: $220 Billion, Still Can't Meet AI Demand", "a16z", "2026-10-25")  # another guest
+    assert not same({**JASSY, "title": "The New Era of Chips"}, "The New Rules of Software", "a16z", "2026-10-25")  # "The New" is no name
+    robots = {"title": "why robotics startups are finally raising serious money", "show": "The a16z Show", "published": "2026-10-23", "duration": 3600}
+    assert same(robots, "Robotics startups raising serious capital", "a16z", "2026-10-25")  # four distinctive words
+    assert not same(robots, "Robotics startups and chips", "a16z", "2026-10-25")  # two
+    assert not same(JASSY, "Amazon CEO Andy Jassy clip: $220 Billion AI demand", "a16z", "2026-10-23")  # a clip
+    bloomberg = {"title": "Wall Street bets on rate cuts and tech earnings", "show": "Bloomberg Tech", "published": "2026-10-20", "duration": 2400}
+    assert not same(bloomberg, "Wall Street waits on Fed", "Bloomberg Tech", "2026-10-22")  # a place name is not a guest
+
+
+def test_a_similar_title_is_not_the_episode_without_its_length():
+    """Seen on the live site: a stranger's 467 s clip stood in for a 7,640 s episode whose own video runs 7,467 s, and a show's own
+    352 s clip for a 1,735 s one. A feed's ads made one podcast 505 s longer than its video (3,916 and 3,411 s)."""
+    doac = {"title": "Child Psychologist Dr Becky Kennedy: Are We Raising a Generation That's Too Soft?",
+            "show": "The Diary Of A CEO with Steven Bartlett", "published": "2026-12-24", "duration": 7484, "media_seconds": 7640}
+    videos = {"EA8P-54yq9M": ("Dr. Becky Kennedy’s WARNING: Are We Raising a Generation That’s TOO SOFT?", "STATESIDEMIC-1M", "20261227", 467),
+              "cZsGxbTu6cg": ("Child Psychologist's Warning: We're Raising A Generation That's Too Soft! | Dr Becky Kennedy", "The Diary Of A CEO",
+                              "20261224", 7467)}
+
+    def run(cmd):
+        if "--skip-download" in cmd:
+            _, _, day, seconds = videos[cmd[-1][-11:]]
+            return f"{day}\t{seconds}\n"
+        return "".join(f"{vid}\t{v[3]}\n" for vid, v in videos.items())
+
+    fetch = oembed({vid: v[:2] for vid, v in videos.items()})
+    assert links.yt_ytsearch(doac, fetch, run) == "https://www.youtube.com/watch?v=cZsGxbTu6cg"
+    no_length = {k: v for k, v in doac.items() if k not in ("duration", "media_seconds")}
+    assert links.yt_ytsearch(no_length, fetch, run) is None
+    bw = {"title": "OpenAI Tells Staff to Target Revenue", "show": "Bloomberg Businessweek", "published": "2026-12-01", "duration": 1735}
+    assert not links.yt_matches(bw, bw["title"], "Bloomberg Businessweek", "2026-12-01", duration=352)
+    lots = {"title": "Goldman's Hatzius and Snider on What Stocks and the Economy Will Do in 2027", "show": "Odd Lots", "published": "2026-12-18", "duration": 3916}
+    assert links.yt_matches(lots, lots["title"] + " | Odd Lots", "Bloomberg Podcasts", "2026-12-18", duration=3411)
 
 
 def test_a_retitled_video_on_the_shows_own_channel_matches_by_day_and_length(monkeypatch):
@@ -62,9 +83,9 @@ def test_a_retitled_video_on_the_shows_own_channel_matches_by_day_and_length(mon
 
     def run(cmd):
         if "--skip-download" in cmd:
-            return "20261020\n"
+            return "20261020\t762\n"
         calls.append(cmd[-1])
-        return "u4ajXt_hO9A\t" + video + "\tNA\tNA\t762\n" if cmd[-1].endswith("/streams") else "aaaaaaaaaaa\tAn older one\tNA\tNA\t3000\n"
+        return "u4ajXt_hO9A\t762\n" if cmd[-1].endswith("/streams") else "aaaaaaaaaaa\t3000\n"
 
     fetch = oembed({"u4ajXt_hO9A": (video, "Chip Stock Investor"), "aaaaaaaaaaa": ("An older one", "Chip Stock Investor")})
     assert links.yt_channel_uploads(csi, "https://youtube.com/@ChipStockInvestor", fetch, run) == "https://www.youtube.com/watch?v=u4ajXt_hO9A"
@@ -76,10 +97,10 @@ def test_a_retitled_video_on_the_shows_own_channel_matches_by_day_and_length(mon
     assert links.ytdlp_run(["yt-dlp"]) == "" and links._YTDLP["fails"] == 0
 
 
-LOTS = {"title": "The Forgotten Godmother of Economic Literature", "show": "Odd Lots", "published": "2026-10-23"}
+LOTS = {"title": "The Forgotten Godmother of Economic Literature", "show": "Odd Lots", "published": "2026-10-23", "duration": 3000}
 ALTMAN = {"title": "Sam Altman: RSI, AI Consciousness, OpenAI's New Hardware, Compute, and more!", "show": "Forward Future Interviews",
-          "published": "2026-10-21"}
-ELON = {"title": 'Elon Musk: "Humans Won\'t Be in Control" When AI Becomes Smarter Than Us', "show": "The Builders", "published": "2026-10-20"}
+          "published": "2026-10-21", "duration": 3000}
+ELON = {"title": 'Elon Musk: "Humans Won\'t Be in Control" When AI Becomes Smarter Than Us', "show": "The Builders", "published": "2026-10-20", "duration": 3000}
 ELON_TW = "「有幾次我想過，也許佩吉是對的」數位智慧多到一百萬倍時，人類還管得住 AI 嗎？｜馬斯克×《賈伯斯傳》作者艾薩克森"
 
 
@@ -97,10 +118,10 @@ def test_youtube_is_searched_by_channel_then_by_title_and_yt_dlp_is_given_up_on(
     def run(cmd):
         calls.append(cmd[-1])
         if "--skip-download" in cmd:
-            return "20261023\n"
+            return "20261023\t3000\n"
         if cmd[-1].endswith("/search?query=The+Forgotten+Godmother+of+Economic+Literature"):
-            return "aaaaaaaaaaa\tAn older Odd Lots\tBloomberg Podcasts\tNA\n"
-        return "8_PhNY5j81g\tThe Forgotten Godmother of Economic Literature | Odd Lots\tBloomberg Podcasts\tNA\n"
+            return "aaaaaaaaaaa\t1200\n"
+        return "8_PhNY5j81g\t3000\n"
 
     fetch = oembed({"8_PhNY5j81g": ("The Forgotten Godmother of Economic Literature | Odd Lots", "Bloomberg Podcasts"),
                     "aaaaaaaaaaa": ("An older Odd Lots", "Bloomberg Podcasts")})
@@ -115,15 +136,15 @@ def test_youtube_is_searched_by_channel_then_by_title_and_yt_dlp_is_given_up_on(
     def search(cmd):
         seen.append(cmd[-1])
         if "--skip-download" in cmd:
-            return "20261021\n"
+            return "20261021\t3000\n"
         if cmd[-1].startswith("ytsearch5:Forward Future"):
-            return "zzzzzzzzzzz\tUnrelated\tSomeone\tNA\n"
-        return "3gXLmy7DK_4\t" + ALTMAN["title"] + "\tMatthew Berman\tNA\n"
+            return "zzzzzzzzzzz\t3000\n"
+        return "3gXLmy7DK_4\t3000\n"
 
     fetch = oembed({"zzzzzzzzzzz": ("Unrelated", "Someone"), "3gXLmy7DK_4": (ALTMAN["title"], "Matthew Berman")})
     assert links.yt_ytsearch(ALTMAN, fetch, search) == "https://www.youtube.com/watch?v=3gXLmy7DK_4"
     assert seen[0].startswith("ytsearch5:Forward Future Interviews") and seen[1] == "ytsearch5:" + ALTMAN["title"]  # retried with the title alone
-    only_a_commentary = lambda cmd: "b1WJAJJsbV0\t" + ELON_TW + "\t科技立委葛如鈞\tNA\n"  # noqa: E731
+    only_a_commentary = lambda cmd: "b1WJAJJsbV0\t3000\n"  # noqa: E731
     assert links.yt_ytsearch(ELON, oembed({"b1WJAJJsbV0": (ELON_TW, "科技立委葛如鈞")}), only_a_commentary) is None
     monkeypatch.setitem(links._YTDLP, "fails", 0)
     n = []
@@ -311,6 +332,14 @@ def test_published_files_and_the_site_carry_the_links_and_nothing_private(tmp_pa
     assert {e["episode_id"]: e for e in json.loads((dest / "episodes.json").read_text())}["rss:b"]["apple_url"].endswith("?i=2")
     dest, _ = published.export(run, root=root, resolver=False)
     assert json.loads((dest / "episodes.json").read_text())[1]["apple_url"].endswith("?i=2")
+    # stated rule: a link a person corrected, or removed with null, survives a lookup that finds another
+    for fixed in ("https://www.youtube.com/watch?v=ccccccccccc", None):
+        data = json.loads((run / "manifest.json").read_text())
+        data["episodes"][1]["listen_links"] = {"youtube_url": fixed}
+        (run / "manifest.json").write_text(json.dumps(data))
+        dest, _ = published.export(run, root=root, resolver=resolver)
+        row = json.loads((dest / "episodes.json").read_text())[1]
+        assert row.get("youtube_url") == fixed and row["apple_url"].endswith("?i=2")
     # stated rule: stance labels are made after an export, so a re-export must keep them (public data nobody can regenerate)
     (dest / "stances.jsonl").write_text('{"key": "c-0123456789ab", "labels": []}\n')
     dest, _ = published.export(run, root=root, resolver=False)

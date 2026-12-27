@@ -123,47 +123,51 @@ def shared_segments(a: str, b: str) -> set[str]:
     return segs(a) & segs(b)
 
 
+def episode_seconds(ep: dict) -> float | None:
+    return _secs(ep.get("media_seconds")) or _secs(ep.get("duration"))
+
+
+def video_fits(episode, video) -> bool | None:
+    """The video can be the whole episode: within 15% of its length, or 60 s. Podcast audio carries ads its video lacks, and some
+    videos keep talk the podcast cuts. None when either length is unknown."""
+    x, y = _secs(episode), _secs(video)
+    return None if x is None or y is None else abs(x - y) <= max(60.0, 0.15 * x)
+
+
 def yt_matches(ep: dict, vtitle: str, channel: str = "", published: str | None = None, max_days: int = 4,
                duration=None, own_channel: bool = False) -> bool:
-    """Strict: title close (or a guest named in the title, from the show's channel) and, if known, date within max_days.
-    Third rule, only with BOTH the show's channel and a known date within max_days: the titles share a person-like name
-    ("Andy Jassy") or 4+ distinctive words, the titles are at least half alike, and the video is not a clip/short. YouTube retitles episodes, so similarity alone misses real matches.
-    Fourth rule, same conditions with a date within 2 days: the titles share two or more whole topic segments (shared_segments), however different the rest.
-    Fifth rule (a title can differ): the video is on the show's own channel (own_channel: it came from that
-    channel's uploads or streams; or the channel name matches the show), was published within 1 day of the episode, is no clip,
-    and has the episode's length within 5% or 60 s (durations_agree). With either length unknown the rule does not apply, so
-    another same-day video of the channel never passes on the channel alone."""
+    """Whether a video is the episode. Always: no clip or short, published within max_days, and of the episode's length
+    (video_fits); a video whose date or length is unknown never matches. Then one of these, where "the show's channel" means it came
+    from that channel's own listing (own_channel) or carries its name:
+    - on any channel (a guest's, a network's), a title at least 0.9 alike;
+    - on the show's channel, a title at least 0.75 alike, or one that names a guest;
+    - on the show's channel, within 1 day and with nearly the same length (durations_agree), whatever the title;
+    - on the show's channel, within 2 days, two or more whole topic segments in common (shared_segments);
+    - on the show's channel, titles half alike that share a person-like name or 4+ distinctive words."""
     title, show = ep.get("title", ""), ep.get("show") or ep.get("source") or ""
-    if _CLIP.search(vtitle) and not _CLIP.search(title):  # a clip or short is not the episode
+    if _CLIP.search(vtitle) and not _CLIP.search(title):
         return False
+    gap, length = _days_apart(published, ep.get("published")), episode_seconds(ep)
+    if gap is None or gap > max_days or not video_fits(length, duration):
+        return False
+    alike = similar(title, vtitle, 3)
+    if not own_channel and not channel_matches_show(show, channel):
+        return alike >= 0.9
     guests = [g["name"] if isinstance(g, dict) else str(g) for g in ep.get("guests") or []
               if not (isinstance(g, dict) and "host" in (g.get("role") or "").lower())]
-    guests = [g for g in guests if g and len(g.split()) >= 2]
-    chan_ok = bool(channel) and similar(show, channel) >= 0.5
-    ok = similar(title, vtitle, 3) >= 0.75 or (chan_ok and any(g.lower() in vtitle.lower() for g in guests))
-    gap = _days_apart(published, ep.get("published")) if published and ep.get("published") else None
-    if ok:
-        return gap is None or gap <= max_days
-    if gap is not None and gap <= 1 and (own_channel or channel_matches_show(show, channel)) and not _CLIP.search(vtitle) \
-            and durations_agree(ep.get("duration"), duration):
+    if alike >= 0.75 or any(g.lower() in vtitle.lower() for g in guests if g and len(g.split()) >= 2):
         return True
-    if gap is not None and gap <= max_days and channel_matches_show(show, channel) and not _CLIP.search(vtitle):
-        if gap <= 2 and len(shared_segments(title, vtitle)) >= 2:
-            return True
-        if similar(title, vtitle, 3) >= 0.5:
-            return bool(name_pairs(title) & name_pairs(vtitle)) or len(_distinctive(title) & _distinctive(vtitle)) >= 4
-    return False
+    if gap <= 1 and durations_agree(length, duration):
+        return True
+    if gap <= 2 and len(shared_segments(title, vtitle)) >= 2:
+        return True
+    return alike >= 0.5 and (bool(name_pairs(title) & name_pairs(vtitle)) or len(_distinctive(title) & _distinctive(vtitle)) >= 4)
 
 
-def yt_channel_rss(ep: dict, channel_id: str, fetch=get_text) -> str | None:
+def yt_channel_rss(ep: dict, channel_id: str, fetch=get_text, run=None) -> str | None:
     xml = fetch(f"https://www.youtube.com/feeds/videos.xml?channel_id={channel_id}")
-    for entry in re.findall(r"<entry>(.*?)</entry>", xml, re.S):
-        vid = re.search(r"<yt:videoId>([^<]+)", entry)
-        vt = re.search(r"<title>([^<]*)", entry)
-        pub = re.search(r"<published>([^<]+)", entry)
-        if vid and vt and yt_matches(ep, unescape(vt.group(1)), ep.get("show", ""), pub and pub.group(1)):
-            return f"https://www.youtube.com/watch?v={vid.group(1)}"
-    return None
+    entries = [(re.search(r"<yt:videoId>([^<]+)", e), re.search(r"<published>([^<]+)", e)) for e in re.findall(r"<entry>(.*?)</entry>", xml, re.S)]
+    return _yt_first(ep, [(vid[1], day and day[1], None) for vid, day in entries if vid], fetch, run, own_channel=True)
 
 
 def yt_oembed(vid: str, fetch=get_text) -> dict | None:
@@ -173,30 +177,57 @@ def yt_oembed(vid: str, fetch=get_text) -> dict | None:
         return None
 
 
-def yt_verify(ep: dict, url: str, published: str | None = None, fetch=get_text, duration=None, own_channel: bool = False) -> str | None:
-    """Agent- or search-supplied URL: keep it only if oEmbed title/channel match the episode."""
-    vid = yt_id(url)
-    meta = yt_oembed(vid, fetch) if vid else None  # oEmbed has no upload date: only the caller's date for THIS video counts
-    if meta and yt_matches(ep, meta.get("title", ""), meta.get("author_name", ""), published, duration=duration, own_channel=own_channel):
-        return f"https://www.youtube.com/watch?v={vid}"
+def yt_facts(vid: str, run=None) -> tuple[str | None, str | None]:
+    """(upload day, length in seconds) from the video's own page."""
+    import sys
+
+    out = (run or ytdlp_run)([sys.executable, "-m", "yt_dlp", "--skip-download", "--print", "%(upload_date)s\t%(duration)s",
+                              f"https://www.youtube.com/watch?v={vid}"])
+    up, _, seconds = (out.strip().splitlines() or [""])[-1].partition("\t")
+    return (f"{up[:4]}-{up[4:6]}-{up[6:8]}" if re.fullmatch(r"\d{8}", up.strip()) else None), seconds
+
+
+def yt_verify(ep: dict, url: str, fetch=get_text, run=None, published: str | None = None, duration=None,
+              own_channel: bool = False) -> str | None:
+    """The watch URL when the video is the episode (yt_matches). `published` and `duration` are what a listing said about it. The
+    video's own page, which YouTube guards, is asked for last and only when nothing known so far rules the video out."""
+    vid, length = yt_id(url), episode_seconds(ep)
+    if not vid or not length or video_fits(length, duration) is False:
+        return None
+    meta = yt_oembed(vid, fetch)
+    if not meta:
+        return None
+    passes = lambda day, seconds: yt_matches(ep, meta.get("title", ""), meta.get("author_name", ""), day,  # noqa: E731
+                                             duration=seconds, own_channel=own_channel)
+    if not passes(published or ep.get("published"), _secs(duration) or length):
+        return None
+    day, seconds = yt_facts(vid, run)
+    return f"https://www.youtube.com/watch?v={vid}" if passes(day, seconds) else None
+
+
+def _yt_first(ep: dict, found: list[tuple], fetch, run, own_channel: bool = False) -> str | None:
+    """The first of (video id, day, length) that is the episode. One that cannot be read is passed over; the failure is raised
+    when none matches."""
+    broke = None
+    for vid, day, seconds in found:
+        try:
+            if (u := yt_verify(ep, f"https://www.youtube.com/watch?v={vid}", fetch, run, day, seconds, own_channel)):
+                return u
+        except Exception as exc:
+            broke = exc
+    if broke:
+        raise broke
     return None
 
 
-def yt_ddg(ep: dict, fetch=get_text) -> str | None:
+def yt_ddg(ep: dict, fetch=get_text, run=None) -> str | None:
     """Free DuckDuckGo HTML search; often rate-limited ("anomaly" page), then returns None."""
     guests = " ".join(g["name"] for g in ep.get("guests") or [] if isinstance(g, dict))
     q = f"site:youtube.com {ep.get('show', '')} {guests or ep.get('title', '')}"
     page = fetch("https://html.duckduckgo.com/html/", data=urllib.parse.urlencode({"q": q}).encode())
     if "anomaly" in page.lower():
         return None
-    seen = []
-    for vid in YT_ID.findall(urllib.parse.unquote(page)):
-        if vid not in seen:
-            seen.append(vid)
-    for vid in seen[:5]:
-        if (u := yt_verify(ep, f"https://www.youtube.com/watch?v={vid}", fetch=fetch)):
-            return u
-    return None
+    return _yt_first(ep, [(v, None, None) for v in list(dict.fromkeys(YT_ID.findall(urllib.parse.unquote(page))))[:5]], fetch, run)
 
 
 _YTDLP = {"fails": 0}
@@ -226,43 +257,17 @@ def _guest_names(ep: dict) -> str:
     return " ".join(g["name"] for g in ep.get("guests") or [] if isinstance(g, dict) and "host" not in (g.get("role") or "").lower())
 
 
-def _yt_pick(ep: dict, out: str, fetch, run, own_channel: bool = False) -> str | None:
-    """First yt-dlp result line (id, title, channel, upload_date, duration) that passes yt_verify, with the upload date looked up
-    for it. A listing carries no date, and a retitled episode fails the undated check, so a candidate that shares topic segments
-    with the episode title (shared_segments), or, on the show's own channel, has the episode's length, also gets its date looked
-    up and the full dated check. A candidate whose date cannot be found is only taken on the undated title check."""
-    import sys
-
-    for line in out.splitlines():
-        vid, vtitle, _, up, dur = (line.split("\t") + ["", "", "", "", ""])[:5]
-        vid, url = vid.strip(), f"https://www.youtube.com/watch?v={vid.strip()}"
-        if not re.fullmatch(r"[\w-]{11}", vid):
-            continue
-        undated = yt_verify(ep, url, ep.get("youtube_published"), fetch)
-        if not undated and len(shared_segments(ep.get("title", ""), vtitle)) < 2 \
-                and not (own_channel and durations_agree(ep.get("duration"), dur)):
-            continue
-        if not re.fullmatch(r"\d{8}", up.strip()):  # flat listings carry no upload date: look it up for the one candidate
-            try:
-                up = run([sys.executable, "-m", "yt_dlp", "--skip-download", "--print", "%(upload_date)s", url]).strip().splitlines()[-1]
-            except Exception:
-                up = ""
-        if re.fullmatch(r"\d{8}", up.strip()):
-            if (dated := yt_verify(ep, url, f"{up[:4]}-{up[4:6]}-{up[6:8]}", fetch, dur, own_channel)):
-                return dated
-            continue
-        if undated:
-            return undated
-    return None
+def _yt_listed(out: str) -> list[tuple]:
+    rows = [(line.split("\t") + ["", ""])[:2] for line in out.splitlines()]
+    return [(vid.strip(), None, seconds) for vid, seconds in rows if re.fullmatch(r"[\w-]{11}", vid.strip())]
 
 
-YT_LIST = "%(id)s\t%(title)s\t%(channel)s\t%(upload_date)s\t%(duration)s"
+YT_LIST = "%(id)s\t%(duration)s"
 
 
 def yt_ytsearch(ep: dict, fetch=get_text, run=None) -> str | None:
     """Last resort, opt-in (Mac/residential IP; YouTube blocks servers): yt-dlp's ytsearch5, first with the show and the guest
-    (or title), then with the title alone (the video may sit on another channel, e.g. a host's own). Results are only accepted
-    through yt_verify (oEmbed title/channel match, then the upload date, looked up with a second yt-dlp call)."""
+    (or title), then with the title alone (the video may sit on another channel, e.g. a host's own). Only through yt_verify."""
     import sys
 
     run = run or ytdlp_run
@@ -270,7 +275,7 @@ def yt_ytsearch(ep: dict, fetch=get_text, run=None) -> str | None:
     queries = [f"{show} {_guest_names(ep) or title}".strip(), title]
     for q in dict.fromkeys(q for q in queries if q):
         out = run([sys.executable, "-m", "yt_dlp", "--flat-playlist", "--print", YT_LIST, f"ytsearch5:{q}"])
-        if (u := _yt_pick(ep, out, fetch, run)):
+        if (u := _yt_first(ep, _yt_listed(out), fetch, run)):
             return u
     return None
 
@@ -282,9 +287,9 @@ def channel_base(url: str | None) -> str:
 
 
 def yt_channel_uploads(ep: dict, channel_url: str, fetch=get_text, run=None, newest: int = 60) -> str | None:
-    """The show's own channel (opt-in, same limits as yt_ytsearch). YouTube's channel RSS only lists the last 15 videos and
-    returns 404 today, so ask yt-dlp: the channel's search for the title, then its newest uploads (/videos) and newest live
-    streams (/streams: a show such as TBPN publishes there only). Same oEmbed and date checks."""
+    """The show's own channel (opt-in, same limits as yt_ytsearch). YouTube's channel RSS only lists the last 15 videos,
+    so ask yt-dlp: the channel's search for the title, then its newest uploads (/videos) and newest live
+    streams (/streams: a show such as TBPN publishes there only). Only through yt_verify."""
     import sys
     import urllib.parse
 
@@ -295,7 +300,7 @@ def yt_channel_uploads(ep: dict, channel_url: str, fetch=get_text, run=None, new
     q = urllib.parse.quote_plus(ep.get("title", "")[:100])
     for src, end in ((f"{base}/search?query={q}", 8), (f"{base}/videos", newest), (f"{base}/streams", newest)):
         out = run([sys.executable, "-m", "yt_dlp", "--flat-playlist", "--playlist-end", str(end), "--print", YT_LIST, src])
-        if (u := _yt_pick(ep, out, fetch, run, own_channel=True)):
+        if (u := _yt_first(ep, _yt_listed(out), fetch, run, own_channel=True)):
             return u
     return None
 
@@ -303,29 +308,21 @@ def yt_channel_uploads(ep: dict, channel_url: str, fetch=get_text, run=None, new
 YT_URL = re.compile(r"https?://(?:www\.|m\.)?(?:youtube\.com/(?:watch\?[^\s\"'<>]*v=|live/|shorts/)|youtu\.be/)[\w-]{11}[^\s\"'<>]*")
 
 
-def yt_show_notes(ep: dict, fetch=get_text) -> str | None:
-    """YouTube links the publisher put in the feed description/show notes; oEmbed-verified (notes often link other eps)."""
-    seen = []
-    for u in YT_URL.findall(ep.get("description") or ""):
-        if (vid := yt_id(u)) and vid not in seen:
-            seen.append(vid)
-    for vid in seen[:5]:
-        if (u := yt_verify(ep, f"https://www.youtube.com/watch?v={vid}", fetch=fetch)):
-            return u
-    return None
+def yt_show_notes(ep: dict, fetch=get_text, run=None) -> str | None:
+    """YouTube links the publisher put in the feed description/show notes, through yt_verify (notes often link other episodes)."""
+    vids = dict.fromkeys(v for u in YT_URL.findall(ep.get("description") or "") if (v := yt_id(u)))
+    return _yt_first(ep, [(v, None, None) for v in list(vids)[:5]], fetch, run)
 
 
 def youtube(ep: dict, channel_id: str | None = None, fetch=get_text, ytsearch: bool = False, run=None,
             channel_url: str | None = None) -> str | None:
-    """Order: known id, agent-supplied url, feed show notes, channel RSS, web search, then (ytsearch=True) the show's channel
+    """Order: known id, feed show notes, channel RSS, web search, then (ytsearch=True) the show's channel
     through yt-dlp (channel_url, or built from channel_id) and a general yt-dlp search."""
     channel_url = channel_url or (f"https://www.youtube.com/channel/{channel_id}" if channel_id else None)
     if ep.get("youtube_id"):
         return f"https://www.youtube.com/watch?v={ep['youtube_id']}"
-    if ep.get("youtube_url") and (u := yt_verify(ep, ep["youtube_url"], ep.get("youtube_published"), fetch)):
-        return u
-    for step in (lambda: yt_show_notes(ep, fetch), (lambda: yt_channel_rss(ep, channel_id, fetch)) if channel_id else None,
-                 lambda: yt_ddg(ep, fetch), (lambda: yt_channel_uploads(ep, channel_url, fetch, run)) if ytsearch and channel_url else None,
+    for step in (lambda: yt_show_notes(ep, fetch, run), (lambda: yt_channel_rss(ep, channel_id, fetch, run)) if channel_id else None,
+                 lambda: yt_ddg(ep, fetch, run), (lambda: yt_channel_uploads(ep, channel_url, fetch, run)) if ytsearch and channel_url else None,
                  (lambda: yt_ytsearch(ep, fetch, run)) if ytsearch else None):
         if step:
             try:
@@ -553,7 +550,7 @@ def listen_links(rows: list[dict], shows: dict, srcs: dict | None = None, *, get
     """Per-episode listen links for publishing: {episode_id: {youtube_url, apple_url, spotify_url, spotify_kind}}, only keys
     that were found. `rows` carry title, show/source, published and whatever the manifest knows (youtube_id, url, description,
     guid, audio_url); `shows` is show_links by lower-case name, `srcs` sources.yaml by lower-case name. Every link is strict:
-    YouTube needs oEmbed title-or-guest plus date, Apple a guid/enclosure or near-exact title and date, a Spotify episode the
+    YouTube needs what yt_matches asks for, Apple a guid/enclosure or near-exact title and date, a Spotify episode the
     embed page's title and date. A show link from show_links.yaml stands in for Spotify only (spotify_kind "show").
     Best effort: a network error drops that link, never the others, and puts the episode in `failed`, so a caller can tell
     "nothing found" from "could not ask". LOOKUP_WORKERS episodes are looked up at once; yt-dlp runs one call at a time."""

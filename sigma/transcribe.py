@@ -116,20 +116,22 @@ def from_youtube(video_id: str) -> list[dict] | None:
     return [{"start": s.start, "speaker": None, "text": s.text.replace("\n", " ")} for s in t.snippets]
 
 
-def find_youtube_mirror(source_name: str, title: str) -> str | None:
+def find_youtube_mirror(source_name: str, title: str, seconds) -> str | None:
     """Many audio-first shows also post to YouTube; use its captions when the title nearly matches, or loosely matches on a
-    channel that looks like the show. Clips and shorts never count (a clip's captions are not the episode)."""
+    channel that looks like the show. Clips, shorts and a video that is not known to be of the episode's length (`seconds`) never
+    count: their captions are not the episode."""
     import subprocess
 
-    from .links import similar, title_match
+    from .links import similar, title_match, video_fits
 
     if YT_BLOCKED.is_set():
         return None
-    res = subprocess.run(["yt-dlp", "--flat-playlist", "--print", "%(id)s\t%(title)s\t%(channel)s",
+    res = subprocess.run(["yt-dlp", "--flat-playlist", "--print", "%(id)s\t%(duration)s\t%(title)s\t%(channel)s",
                           f"ytsearch3:{source_name} {title}"], capture_output=True, text=True, timeout=120)
     for line in res.stdout.splitlines():
-        vid, _, rest = line.partition("\t")
-        ytitle, _, channel = rest.partition("\t")
+        vid, length, ytitle, channel = (line.split("\t") + ["", "", ""])[:4]
+        if not video_fits(seconds, length):
+            continue
         tm = title_match(title, ytitle)
         if re.search(r"\bclips?\b|\bshorts?\b|\bhighlights?\b", f"{channel} {ytitle}", re.I) and not re.search(r"\bclips?\b", title, re.I):
             continue  # an official clips channel or a short is not the full episode
@@ -193,7 +195,7 @@ def get_transcript(ep, budget=None) -> tuple[list[dict] | None, str | None]:
             if segs:
                 ep.transcript_url = f"https://www.youtube.com/watch?v={ep.youtube_id}"
         elif m == "youtube_mirror" and not ep.youtube_id:
-            vid = find_youtube_mirror(ep.source_name, ep.title)
+            vid = find_youtube_mirror(ep.source_name, ep.title, ep.duration)
             segs = from_youtube(vid) if vid else None
             if segs:
                 ep.youtube_id, label = vid, "youtube-captions (mirror)"

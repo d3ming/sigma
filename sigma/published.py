@@ -88,7 +88,7 @@ RECHECK_DAYS = 14
 
 
 def _due(links: dict, today) -> bool:
-    if links.get("youtube_url") and links.get("apple_url"):
+    if "youtube_url" in links and "apple_url" in links:
         return False
     try:
         return (today - datetime.strptime(links["checked"], "%Y-%m-%d").date()).days >= RECHECK_DAYS
@@ -101,11 +101,14 @@ def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=
     The run's manifest row owns the result (MANIFEST_LINKS: the links plus `checked`, the UTC day of the last lookup that got
     an answer, "nothing found" included); a row that has none yet starts from what an earlier export published. Only rows
     without a YouTube and an Apple link whose last check is missing or RECHECK_DAYS old are looked up (`recheck` asks for
-    every row without both). A lookup keeps what was already known, so a network failure never loses a link, and a row the
-    network failed for is not stamped. Episodes still without a link of their own are printed as a warning, never an error.
+    every row without both). A lookup only fills what is missing (an episode's Spotify page replaces the show's), so it never
+    changes a link a person corrected; to remove one for good, set it to null on the manifest row. A write-up's youtube_clock
+    names the episode's video, so it decides youtube_url. A row the network failed for is not stamped. Episodes still without a
+    link of their own are printed as a warning, never an error.
     `resolver` is a function(rows) -> dict; None means the real lookup unless SIGMA_NO_LINK_LOOKUP is set; False skips it."""
     from datetime import timezone
 
+    from . import editor
     from .manifest import update as update_manifest
 
     published = {e["episode_id"]: {k: e[k] for k in LINK_KEYS if e.get(k)} for e in previous if e.get("episode_id")}
@@ -116,6 +119,9 @@ def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=
     for r in rows:
         eid = r["episode_id"]
         found[eid] = {k: v for k, v in owned.get(eid, published.get(eid, {})).items() if k in LINK_KEYS}
+    for eid, edit in editor.load(run_dir).items():
+        if eid in found and edit.get("youtube_clock"):
+            found[eid]["youtube_url"] = f'https://www.youtube.com/watch?v={edit["youtube_clock"]["video"]}'
     if resolver is False or (resolver is None and os.environ.get("SIGMA_NO_LINK_LOOKUP")):
         return found
     today = datetime.now(timezone.utc).date()
@@ -128,7 +134,12 @@ def resolve_links(run_dir: Path, manifest: dict, previous: list[dict], resolver=
         print(f"[published] warning: listen links not looked up ({type(exc).__name__}: {exc})")
         new, failed = {}, {r["episode_id"] for r in todo}
     for eid, links in new.items():
-        found.setdefault(eid, {}).update({k: v for k, v in links.items() if k in LINK_KEYS and v})
+        known = found.setdefault(eid, {})
+        if known.get("spotify_kind") == "show" and links.get("spotify_kind") == "episode":
+            del known["spotify_url"], known["spotify_kind"]
+        for k, v in links.items():
+            if k in LINK_KEYS and v:
+                known.setdefault(k, v)
     answered = {r["episode_id"] for r in todo} - failed
     write = {}
     for r in rows:
@@ -173,17 +184,15 @@ def relink(run_dir: str | Path, root: str | Path | None = None, name: str | None
         links = dict(found.get(row.get("episode_id"), {}))
         if row.get("youtube_id") and not links.get("youtube_url"):
             links["youtube_url"] = f"https://www.youtube.com/watch?v={row['youtube_id']}"
-        row.update({k: links[k] for k in LINK_KEYS if links.get(k)})
+        for k in LINK_KEYS:
+            if links.get(k):
+                row[k] = links[k]
+            elif k in links:
+                row.pop(k, None)
     (dest / "episodes.json").write_text(json.dumps(previous, indent=1, ensure_ascii=False) + "\n")
     claims_p = dest / "claims.jsonl"
     if claims_p.is_file():
-        from . import library
-
-        rows = [json.loads(line) for line in claims_p.read_text().split("\n") if line.strip()]
-        for row in rows:
-            yt = found.get(row.get("episode_id"), {}).get("youtube_url")
-            if yt and not row.get("youtube_url"):
-                row["youtube_url"], row["link"] = yt, library.ts_link(yt, row.get("timestamp"))
+        rows = _export_claims(run_dir, dest.name, previous)
         claims_p.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
     return {"episodes": len(ids), "before": before, "after": own(previous)}
 
@@ -192,8 +201,11 @@ def _read_claims(f: Path) -> list[dict]:
     return [json.loads(line) for line in f.read_text().split("\n") if line.strip()]
 
 
-def _export_claims(run_dir: Path, run_name: str, found: dict) -> list[dict]:
+def _export_claims(run_dir: Path, run_name: str, listed: list[dict]) -> list[dict]:
+    """The run's claims, each on the video its episode's row in `listed` (episodes.json) names, or on none when that has none."""
     from . import library
+
+    videos = {row["episode_id"]: row.get("youtube_url") for row in listed}
 
     with tempfile.TemporaryDirectory(prefix="sigma-publication-check-") as temp:
         db = Path(temp) / "library.sqlite"
@@ -202,9 +214,9 @@ def _export_claims(run_dir: Path, run_name: str, found: dict) -> list[dict]:
         for row in library.query_claims(db=db, limit=0):
             row.pop("transcript_path", None)
             row["run"] = run_name
-            youtube = found.get(row.get("episode_id"), {}).get("youtube_url")
-            if youtube and not row.get("youtube_url"):
-                row["youtube_url"], row["link"] = youtube, library.ts_link(youtube, row.get("timestamp"))
+            if row.get("episode_id") in videos:
+                youtube = videos[row["episode_id"]]
+                row["youtube_url"], row["link"] = youtube, library.ts_link(youtube or row.get("url"), row.get("timestamp"))
             rows.append(row)
     return rows
 
@@ -343,7 +355,7 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
         if not claims_file.is_file():
             raise ValueError(f"[published] claims.jsonl missing for {public_run.name}")
         actual = _read_claims(claims_file)
-        expected = _export_claims(source_run, public_run.name, found)
+        expected = _export_claims(source_run, public_run.name, actual_episodes)
         if actual != expected:
             raise ValueError(f"[published] claims.jsonl differs from validated source run {public_run.name}")
 
@@ -680,9 +692,10 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
     validate_claim_inputs(run_dir)
     edits = editor.load(run_dir)
     found = resolve_links(run_dir, manifest, previous, resolver)
-    youtube = {e["episode_id"]: u for e in episodes(manifest, found) if (u := e.get("youtube_url"))}
+    listed = episodes(manifest, found, edits)
+    youtube = {e["episode_id"]: u for e in listed if (u := e.get("youtube_url"))}
     resolved_themes = themes.export(run_dir, top=top, youtube_urls=youtube)
-    rows = _export_claims(run_dir, dest.name, found)
+    rows = _export_claims(run_dir, dest.name, listed)
     if problems := restated_problems(rows, f"published/{dest.name}"):  # the publish gate: ingest merges these, so this means a bug
         raise ValueError("[published] the same point is listed twice:\n" + "\n".join(problems[:10]))
     with publication_writer(dest.parent):
@@ -703,7 +716,7 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
                 shutil.copy2(p, stage / p.name)
                 written.append(p.name)
             if man.exists():
-                (stage / "episodes.json").write_text(json.dumps(episodes(manifest, found, edits), indent=1, ensure_ascii=False) + "\n")
+                (stage / "episodes.json").write_text(json.dumps(listed, indent=1, ensure_ascii=False) + "\n")
                 written.append("episodes.json")
             (stage / "claims.jsonl").write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in rows))
             written.append("claims.jsonl")
