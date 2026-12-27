@@ -30,7 +30,7 @@ def slug(s: str) -> str:
 
 @dataclass
 class Entities:
-    groups: list[dict] = field(default_factory=list)      # [{id, name, topics: [topic id], rated, about?, note?, problems: [{id, name}]}]
+    groups: list[dict] = field(default_factory=list)      # [{id, name, topics: [topic id], rated, about?, note?}]
     topic_names: dict = field(default_factory=dict)       # topic id -> label
     show_topics: dict = field(default_factory=dict)       # show slug -> [topic id]
     companies: dict = field(default_factory=dict)         # company id -> {name, kind, ticker?, aliases?, topics?}
@@ -47,7 +47,7 @@ def load(path: Path | None = None) -> Entities:
         d = {}
     names = d.get("topic_names") or {}
     groups = [{"id": g.get("id"), "name": g.get("name") or g.get("id"), "rated": g.get("rated", True), "about": g.get("about") or "",
-               "note": g.get("note") or "", "problems": g.get("problems") or [],
+               "note": g.get("note") or "",
                "topics": [t for t in g.get("topics") or [] if t in names]} for g in d.get("topic_groups") or []]
     ent = Entities(groups=[g for g in groups if g["topics"]], topic_names=names,
                    show_topics={k: [t for t in v if t in names] for k, v in (d.get("show_topics") or {}).items()},
@@ -167,9 +167,6 @@ def problems(raw: dict) -> list[str]:
         out += [f'topic_groups.{g.get("id")}: unknown topic "{t}"' for t in g.get("topics") or [] if t not in names]
         if not isinstance(g.get("rated", True), bool):
             out.append(f'topic_groups.{g.get("id")}: rated must be true or false')
-        ids = [p.get("id") for p in g.get("problems") or []]
-        if len(set(ids)) < len(ids) or any(not p.get("id") or slug(p["id"]) != p["id"] or not p.get("name") for p in g.get("problems") or []):
-            out.append(f'topic_groups.{g.get("id")}: every problem needs its own lowercase id and a name')
     for lid, lens in (raw.get("lenses") or {}).items():
         out += [f'lenses.{lid}: unknown topic "{t}"' for t in lens.get("topics") or [] if t not in names]
     for cid, c in cos.items():

@@ -35,7 +35,8 @@ with independent source review before export.
 
 For an explicit public Pick, follow `sigma status <run>` through each Picks stage. When status prints an
 `in parallel` edit command, start it first, do the scoring step in the same turn, and run status again when both are done.
-Complete the independent source review before checked export. The publisher runs `make publish` and checks the production
+Complete the independent source review before checked export. When the episode's subject has a guide, add its advice there
+after export ([guide.md](../../prompts/guide.md)). The publisher runs `make publish` and checks the production
 episode page and its entry under Picks. Contributors hand off through the private data PR in
 [operators.md](../../docs/operators.md). Record the live link or the exact failed gate in the request.
 

@@ -47,8 +47,7 @@ def validate(run_dir: Path, data: dict) -> dict[str, dict]:
         raise ValueError(f"editor.json looks private ({hits})")
     manifest = json.loads((run_dir / "manifest.json").read_text())
     rows = {row["episode_id"]: row for row in manifest.get("episodes", [])}
-    ent = entities.load()
-    topic_names = ent.topic_names
+    topic_names = entities.load().topic_names
     out = {}
     for episode in data["episodes"]:
         eid = episode["episode_id"]
@@ -56,9 +55,6 @@ def validate(run_dir: Path, data: dict) -> dict[str, dict]:
             raise ValueError(f"editor: duplicate or unknown episode {eid}")
         if unknown := set(episode.get("topics", [])) - topic_names.keys():
             raise ValueError(f"editor: {eid}: unknown topic ids {sorted(unknown)}")
-        problems = {p["id"] for g in ent.groups if set(g["topics"]) & set(episode.get("topics", [])) for p in g["problems"]}
-        if unknown := {i["problem"] for i in episode["key_insights"] if "problem" in i} - problems:
-            raise ValueError(f"editor: {eid}: problem ids {sorted(unknown)} are not in entities.json for this episode's topics")
         row = rows[eid]
         source = (run_dir / row.get("file", "")).resolve()
         if not source.is_file() or run_dir not in source.parents or not row.get("has_transcript"):

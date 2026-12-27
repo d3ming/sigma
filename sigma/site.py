@@ -18,7 +18,7 @@ from .creators import norm_show
 from .tickers import normalize as norm_ticker
 from . import signals_sentiment, signals_site
 from .publication_policy import MIN_SCORE
-from . import article, trading
+from . import article, guide, trading
 from . import research as public_research
 from .paths import data_root
 from .site_config import load as load_site_identity
@@ -1322,39 +1322,73 @@ def subject_episodes(group: dict, reg: dict) -> list[dict]:
                   key=lambda e: (e["date"], e["id"]), reverse=True)
 
 
-def subject_answers(group: dict, eps: list[dict]) -> list[tuple[dict, list[tuple[dict, int, dict]]]]:
-    """[(problem, [(episode, the insight's place on its page, insight)])] in the order of entities.json; a problem nothing answers is left out."""
-    found = [(p, sorted(((e, n, i) for e in eps for n, i in enumerate(e.get("key_insights") or [], 1) if i.get("problem") == p["id"]),
-                        key=lambda row: row[2].get("problem_rank", 2)))
-             for p in group["problems"]]
-    return [(p, rows) for p, rows in found if rows]
+def credit(e: dict, source: dict) -> tuple[str, str]:
+    """(label, link) for the moment a tip opens at; no link when no video carries the episode."""
+    start = source.get("start", source["spans"][0][0])
+    at, url = fmt_ts(moment_of(e, start)), editor_timestamp_url(e, start)
+    return (f"Watch from {at}" if url else in_audio(at)), url
 
 
-def subject_page(group: dict, eps: list[dict]) -> str:
-    answers = subject_answers(group, eps)
+def spoken_names(step: dict, tips: dict) -> str:
+    return ", ".join(dict.fromkeys(tips[i]["sources"][0]["speaker"] for i in step["tips"]))
 
-    def answer(e: dict, n: int, i: dict, folded: bool) -> str:
-        url, at = editor_timestamp_url(e, i["start"]), esc(fmt_ts(moment_of(e, i["start"])))
-        moment = (f'<a class="moment" href="{esc(url)}" rel="noopener noreferrer" aria-label="Watch from {at}: {esc(i["title"])}">Watch from {at}</a>'
-                  if url else f'<span class="ts">{in_audio(at)}</span>')
-        why = f'<p>{esc(i["why_it_matters"])}</p>' if i.get("why_it_matters") else ""
-        body = (f'<p>{esc(i["text"])}</p>{why}'
-                f'<div class="answer-by"><span><b>{esc(i["speaker"])}</b>, <a href="{esc(e["page"])}#insight-{n}">{esc(e.get("show") or "episode")}</a></span>{moment}</div>')
-        title = f'<h3>{esc(i["title"])}</h3>'
-        return f'<li><details class="answer"><summary>{title}</summary>{body}</details></li>' if folded else f'<li>{title}{body}</li>'
 
-    picker = "".join(f'<li><a href="#{esc(p["id"])}">{esc(p["name"])}</a></li>' for p, _ in answers)
-    sections = "".join(f'<section class="problem" id="{esc(p["id"])}" aria-labelledby="{esc(p["id"])}-h"><h2 id="{esc(p["id"])}-h">{esc(p["name"])}</h2>'
-                       f'<ul>{"".join(answer(*row, folded=k > 0) for k, row in enumerate(rows))}</ul></section>' for p, rows in answers)
-    listed = "".join(f'<li>{episode_image(e, large=True)}<div><h3><a href="{esc(e["page"])}">{esc(e.get("title") or e["id"])}</a></h3>'
-                     f'<div class="meta">{show_name(e)} · {esc(human_date(clock.publication_day(e["published"])))}</div>'
-                     + (f'<p>{esc(e["overview"])}</p>' if e.get("overview") else "") + '</div></li>' for e in eps)
-    body = (f'<div class="subject"><h1>{esc(group["name"])}</h1>'
-            + (f'<nav class="problem-picker" aria-label="Problems"><ul>{picker}</ul></nav>' if picker else "") + sections
-            + f'<section class="problem" id="episodes" aria-labelledby="episodes-h"><h2 id="episodes-h">{"Episode" if len(eps) == 1 else "Episodes"}</h2>'
-              f'<ul class="subject-episodes">{listed}</ul></section>'
-            + (f'<p class="subject-note">{esc(group["note"])}</p>' if group["note"] else "") + '</div>')
-    return page(f'{group["name"]} · {SITE}', body, group["id"], group["about"], md=md_of(subject_path(group)), updated=eps[0]["date"])
+def tip_parts(tip: dict) -> list[tuple[str, str | list[str]]]:
+    parts = [("Do this", tip["do"]), ("Say", tip.get("say")), (f'{tip["sources"][0]["speaker"]}’s example', tip.get("example")),
+             ("Our example", tip.get("our_example")), *((n["label"], n["text"]) for n in tip.get("notes", []))]
+    return [(label, body) for label, body in parts if body]
+
+
+COPY_PAGE = script("copy-page.js")
+
+
+def tip_html(tip: dict, reg: dict, guests: dict) -> str:
+    def part(label: str, body: str | list[str]) -> str:
+        if isinstance(body, str):
+            return f"<h5>{esc(label)}</h5><p>{esc(body)}</p>"
+        kind = ("ul", ' class="say"') if label == "Say" else ("ol", "")
+        return f'<h5>{esc(label)}</h5><{kind[0]}{kind[1]}>{"".join(f"<li>{esc(x)}</li>" for x in body)}</{kind[0]}>'
+
+    def by(source: dict) -> str:
+        e = reg[source["episode_id"]]
+        label, url = credit(e, source)
+        moment = (f'<a class="moment" href="{esc(url)}" rel="noopener noreferrer" aria-label="{esc(label)}: {esc(source["speaker"])}">{esc(label)}</a>'
+                  if url else f"<span>{esc(label)}</span>")
+        return (f'<li><span><b>{esc(source["speaker"])}</b>, {esc(guests[source["speaker"]])}</span> '
+                f'<span><a href="{esc(e["page"])}">{esc(e["show"])}</a>, {esc(human_date(clock.publication_day(e["published"])))}</span> {moment}</li>')
+
+    return (f'<article class="tip"><h4>{esc(tip["title"])}</h4>{"".join(part(*p) for p in tip_parts(tip))}'
+            f'<h5>Who said it</h5><ul class="tip-by">{"".join(map(by, tip["sources"]))}</ul></article>')
+
+
+def subject_page(group: dict, eps: list[dict], advice: dict | None, reg: dict) -> str:
+    tips = {t["id"]: t for t in advice["tips"]} if advice else {}
+    asked = advice["problems"] if advice else []
+
+    def step(s: dict) -> str:
+        more = f'<span class="step-more">{esc(s["more"])}</span>' if s.get("more") else ""
+        say = "".join(f'<span class="say">“{esc(x[0].upper() + x[1:])}”</span>' for x in s.get("say", []))
+        ours = f'<span class="say"><b>Our example:</b> {esc(s["ours"])}</span>' if s.get("ours") else ""
+        full = "".join(tip_html(tips[i], reg, advice["guests"]) for i in s["tips"])
+        return (f'<li><details><summary><span class="step-do">{esc(s["do"])}</span>{more}{say}{ours}'
+                f'<span class="step-by">{esc(spoken_names(s, tips))}</span></summary>{full}</details></li>')
+
+    picker = "".join(f'<li><a href="#{esc(p["id"])}">{esc(p["name"])}</a></li>' for p in asked)
+    sections = "".join(f'<section class="problem" id="{esc(p["id"])}" aria-labelledby="{esc(p["id"])}-h"><h2 id="{esc(p["id"])}-h">{esc(p["name"])}</h2><div>'
+                       + "".join(f'<h3>{esc(g["when"])}</h3><ol class="steps">{"".join(map(step, g["steps"]))}</ol>' for g in p["groups"])
+                       + '</div></section>' for p in asked)
+    listed = "".join(f'<li><a href="{esc(e["page"])}">{esc(e.get("title") or e["id"])}</a>'
+                     f'<span>{esc(e["show"])}, {esc(human_date(clock.publication_day(e["published"])))}</span></li>' for e in eps)
+    changed = guide.updated(advice) if advice else eps[0]["date"]
+    note = f'<p class="subject-note">{esc(group["note"])}</p>' if group["note"] else ""
+    body = (f'<div class="subject"><h1 id="problems">{esc(group["name"])}</h1>'
+            f'<p class="subject-updated">Updated {esc(human_date(changed))} · {plural(len(eps), "episode")}</p>'
+            + (f'<div class="copy-page"><a href="{esc(md_of(subject_path(group)))}">Copy as Markdown</a><span role="status"></span></div>'
+               f'<nav class="problem-picker" aria-label="Problems"><ul>{picker}</ul></nav>' if picker else "")
+            + sections + (f'<p class="to-problems"><a href="#problems">All problems</a></p>' if picker else "")
+            + f'<section class="subject-episodes" id="episodes" aria-labelledby="episodes-h"><h2 id="episodes-h">{"Episode" if len(eps) == 1 else "Episodes"}</h2>'
+              f'<ul>{listed}</ul>{note}</section></div>' + (COPY_PAGE if picker else ""))
+    return page(f'{group["name"]} · {SITE}', body, group["id"], group["about"], md=md_of(subject_path(group)), updated=changed)
 
 
 # ---------------------------------------------------------------- Markdown
@@ -1516,17 +1550,34 @@ def person_md(p: dict, reg: dict, prof: dict | None = None) -> str:
     return doc(out + grouped_md(p["claims"], reg, 2))
 
 
-def subject_md(group: dict, eps: list[dict]) -> str:
-    out = [f'# {mt(group["name"])}', "", *([mt(group["about"]), ""] if group["about"] else []), *([mt(group["note"]), ""] if group["note"] else [])]
-    for p, rows in subject_answers(group, eps):
-        out += [f'## {mt(p["name"])}', ""]
-        for e, _, i in rows:
-            at = mlink(f'Watch from {fmt_ts(moment_of(e, i["start"]))}', url) if (url := editor_timestamp_url(e, i["start"])) else in_audio(fmt_ts(i["start"]))
-            out.append(f'- **{mt(i["title"])}** {mt(i["text"])} {mt(i.get("why_it_matters") or "")} — {mt(i["speaker"])}, '
-                       f'{mlink(e.get("show") or "episode", absu(md_of(e["page"])))} · {at}')
-        out.append("")
+def subject_md(group: dict, eps: list[dict], advice: dict | None, reg: dict) -> str:
+    tips = {t["id"]: t for t in advice["tips"]} if advice else {}
+    url = absu(subject_path(group))
+    out = [f'# {mt(group["name"])}', "", *([mt(group["about"]), ""] if group["about"] else []),
+           f"- Page: {url}", f'- Updated: {human_date(guide.updated(advice) if advice else eps[0]["date"])}', *([f'- {mt(group["note"])}'] if group["note"] else []), ""]
+    for p in advice["problems"] if advice else []:
+        out += [f'## {mt(p["name"])}', "", f'{url}#{p["id"]}', "", "### In short", ""]
+        for g in p["groups"]:
+            out += [f'**{mt(g["when"])}**', ""]
+            for n, s in enumerate(g["steps"], 1):
+                say = [f"Say: “{x[0].upper() + x[1:]}”" for x in s.get("say", [])] + ([f'Our example: {s["ours"]}'] if s.get("ours") else [])
+                out.append(mt(" ".join([f'{n}. **{s["do"]}**', s.get("more", ""), *say, f"({spoken_names(s, tips)})"])))
+            out.append("")
+        out += ["### Full tips", ""]
+        for i in dict.fromkeys(i for s in guide.steps(p) for i in s["tips"]):
+            out += [f'#### {mt(tips[i]["title"])}', ""]
+            for label, body in tip_parts(tips[i]):
+                out += [f"**{mt(label)}**", "", *([mt(body)] if isinstance(body, str) else
+                        [f"- {mt(x)}" if label == "Say" else f"{n}. {mt(x)}" for n, x in enumerate(body, 1)]), ""]
+            for source in tips[i]["sources"]:
+                e = reg[source["episode_id"]]
+                label, link = credit(e, source)
+                out.append(f'- {mt(source["speaker"])}, {mt(advice["guests"][source["speaker"]])}: {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, '
+                           f'{mt(e["show"])}, {human_date(clock.publication_day(e["published"]))} · {mlink(label, link) if link else label}')
+            out.append("")
     out += ["## Episodes", ""]
-    out += [f'- {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))} — {mt(e["show"])}, {e["date"]}' for e in eps]
+    out += [f'- {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, {mt(e["show"])}, {human_date(clock.publication_day(e["published"]))}'
+            + (f' · {mlink("Public transcript", e["hosted_transcript_url"])}' if e.get("hosted_transcript_url") else "") for e in eps]
     return doc(out)
 
 
@@ -2242,7 +2293,8 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         write(out / "podcasts.md", doc([f"# {PODCASTS_NAME}", "", f"Moved to [the home page]({absu('/index.md')})."]))
     for group in SUBJECTS:
         rows = subject_episodes(group, reg)
-        emit(subject_path(group), subject_page(group, rows), subject_md(group, rows), rows[0]["date"])
+        advice = guide.load(published.parent, group["id"])
+        emit(subject_path(group), subject_page(group, rows, advice, allreg), subject_md(group, rows, advice, allreg), guide.updated(advice) if advice else rows[0]["date"])
     emit("/themes/", themes_page(runs), themes_index_md(runs, reg))
     emit("/shows/", shows_index(shows, ent), shows_md(shows, ent))
     emit(TAGS_PATH, tags_page(pub, people, cos, ent), tags_md(pub, people, cos))

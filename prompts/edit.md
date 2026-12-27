@@ -19,10 +19,8 @@ not scored and appears on that subject's page instead of the investing feed. Nev
 rather than guessing tags. A transferable technique does not establish that a named product implements it; assign
 product-specific topics only when the source substantively identifies and discusses that product.
 
-When the topic's group lists `problems`, set `problem` on each insight that tells a person facing that problem what to do. The
-subject's page shows the title, text and speaker there, away from the episode, so each must stand alone. Leave it off when none
-fits, and report a missing problem rather than stretching one. Where advice depends on the child's age, set `problem_rank`
-so the page leads with what works for a toddler: 1 for that, 3 for advice meant for older children.
+When that subject has a guide, `guides/<group id>.json` in the data root, its practical advice also goes there after the episode
+is exported. Follow [guide.md](guide.md). Keep the insights here about the episode.
 
 For a transcript of podcast audio, set `youtube_clock` when the show's own channel carries the same episode: the video ID, and
 how many seconds later the transcript runs, measured on matching words at the start, middle and end. Leave it off when the

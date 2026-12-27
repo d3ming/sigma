@@ -732,8 +732,8 @@ def test_an_episode_on_an_unrated_subject_shows_no_rating_and_leaves_the_investi
     from sigma import entities
 
     ent = entities.Entities(topic_names={"parenting": "Parenting", "ai": "AI"}, groups=[
-        {"id": "parenting", "name": "Parenting", "topics": ["parenting"], "rated": False, "about": "", "note": "", "problems": []},
-        {"id": "tech", "name": "Tech", "topics": ["ai"], "rated": True, "about": "", "note": "", "problems": []}])
+        {"id": "parenting", "name": "Parenting", "topics": ["parenting"], "rated": False, "about": "", "note": ""},
+        {"id": "tech", "name": "Tech", "topics": ["ai"], "rated": True, "about": "", "note": ""}])
     rows = {"rss:home": ["parenting", "ai"], "rss:chips": ["ai", "parenting"]}
     run = {"name": "r", "kind": "custom", "date": "2026-10-30", "episodes": [], "claims": [], "rubric": 1,
            "meta": {i: {"episode_id": i, "title": i, "source": "Show", "published": "2026-10-30", "user_pick": True, "topics": t} for i, t in rows.items()},
