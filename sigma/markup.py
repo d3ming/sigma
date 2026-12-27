@@ -11,6 +11,16 @@ from urllib.parse import unquote
 
 MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+COMMON = set("""the myself almost would’ve about actually after again all also always and another any anybody anything are aren around back because been before being best better
+both but came can cannot come comes coming could couldn day days did didn different does doesn doing don done down each else even ever every everybody
+everyone everything exactly feel few find first for from gave get gets getting give given goes going gonna good got gotta great had hand hard has have haven having he
+hear her here hers him his how however i’m into isn it’s its just keep kind kinda knew know knows last least less let like little long look looking looks lot lots made make
+makes making many may maybe mean means might more most much must need needs never new next nice nobody not nothing now of off okay old one ones only onto or other others our
+out over own part people person place point pretty probably put question quite really right said same saw say saying says see seen she should show shouldn side since some somebody someone
+something sometimes sort speaker start still stuff such sure take takes taking talk talked talking tell than thank thanks that that's their them themselves then there these they thing things think
+thinking this those though thought three through time times today together told too took totally toward trying try turn two under until use used using very wanna want wanted wants was wasn way ways
+week weeks well went were weren what whatever when where whether which while who whole whose why will with within without won wonder work works would wouldn wow year years yeah yep yes yet you your
+yours yourself you’re you’ll you’ve don’t that’s we’re i’ve they’re there’s let’s can’t didn’t doesn’t isn’t won’t wasn’t i’ll i’d what’s he’s she’s we’ve we’ll couldn’t wouldn’t aren’t""".replace("’", "'").split())
 
 
 def esc(v) -> str:

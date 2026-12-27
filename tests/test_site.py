@@ -6,7 +6,7 @@ import re
 import pytest
 
 from tests.helpers import private_hits, run_manifest
-from sigma import catalog, markup, research, site
+from sigma import catalog, collection, markup, research, site
 from sigma.cli import main
 
 EP = "rss:aaa"
@@ -716,7 +716,7 @@ def test_user_pick_survives_newer_issue_without_changing_rating_floor():
     new = {"name": "newer", "meta": {eid: {**meta, "user_pick": False, "topics": []}}, "claims": [], "scored": [score], "rubric": 1}
     reg = catalog.build_episodes([new, old])
     ent = entities.Entities(topic_names={"methods": "Methods"}, show_topics={"example-show": ["methods"]})
-    site.annotate(reg, ent)
+    collection.annotate(reg, ent)
     e = reg[eid]
     assert e["user_pick"] is True and e["score"] == 3 and e["page"]
     assert site.episode_json(e)["topics"] == []
@@ -739,8 +739,8 @@ def test_an_episode_on_an_unrated_subject_shows_no_rating_and_leaves_the_investi
            "meta": {i: {"episode_id": i, "title": i, "source": "Show", "published": "2026-10-30", "user_pick": True, "topics": t} for i, t in rows.items()},
            "scored": [{"episode_id": i, "score": 8, "reason": "Moves a stock"} for i in rows]}
     reg = catalog.build_episodes([run])
-    site.annotate(reg, ent)
-    site.apply_subjects(reg, [run], ent)
+    collection.annotate(reg, ent)
+    collection.apply_subjects(reg, [run], ent)
     shown = {i: site.episode_json(e) for i, e in reg.items()}
     assert (shown["rss:home"]["score"], shown["rss:home"]["reason"], shown["rss:chips"]["score"]) == (None, None, 8)
     assert "/10" not in site.episode_page(reg["rss:home"]) and "/10" in site.episode_page(reg["rss:chips"])
@@ -816,7 +816,7 @@ def test_one_episode_that_arrived_by_feed_and_by_youtube_is_one_card():
     assert e["runs"] == ["2026-11-07-weekly", "2026-11-07-P735f1xlpL0"]
     catalog.enrich(runs, "")
     ent = site.ents.Entities()
-    company, = site.build_companies(reg, site.annotate(reg, ent)).values()
+    company, = collection.build_companies(reg, collection.annotate(reg, ent)).values()
     assert company["name"] == "DELL" and len(company["claims"]) == 2
 
 

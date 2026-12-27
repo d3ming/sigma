@@ -82,9 +82,15 @@ def test_stated_rule_editorial_fields_are_grounded_separate_and_frozen(tmp_path,
     transcript_url = f"https://example.invalid/{transcript_path}"
     assert (site_dir / transcript_path).read_text() == source.read_text().split("## Transcript\n", 1)[1].split("\n## Notes", 1)[0]
     assert f'data-transcript="{transcript_url}"' in (site_dir / detail).read_text()
+    parts = (site_dir / detail).with_suffix("")
+    mapped = (site_dir / detail).with_suffix(".md").read_text()
+    assert {p.name for p in parts.glob("*.md")} == {"t0.md", "t300.md", "t600.md"}
+    assert mapped.count("Not summarized") == 2 and "/t600.md" in mapped
+    assert "Demand increased thirty percent" in (parts / "t300.md").read_text() and "operator note" not in (parts / "t600.md").read_text()
     (frozen / "transcript-withheld.json").write_text(json.dumps({row["episode_id"]: "Takedown"}))
     site.build(frozen / "published", site_dir, "https://example.invalid", entities_file=vocabulary)
     assert not (site_dir / transcript_path).exists()
+    assert not parts.exists()
     assert 'data-transcript="https://example.invalid/publisher-transcript"' in (site_dir / detail).read_text()
     assert (frozen / "runs" / run.name / source.name).read_bytes() == source.read_bytes()
     assert (frozen / "runs" / run.name / "editor.json").read_bytes() == path.read_bytes()

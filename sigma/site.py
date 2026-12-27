@@ -18,13 +18,13 @@ from .creators import norm_show
 from .tickers import normalize as norm_ticker
 from . import signals_sentiment, signals_site
 from .publication_policy import MIN_SCORE
-from . import article, guide, trading
+from . import article, guide, passages, trading
 from . import research as public_research
+from .collection import add_passages, collect, hosted_transcripts, newest_first, subject_episodes
 from .paths import data_root
 from .site_config import load as load_site_identity
-from .catalog import (LINK_FIELDS, build_episodes, claim_date, claim_ts, enrich, episode_path, evidence_of, is_private, load_runs,
-                      merge_same_episodes, person_path, person_slug, public_tickers, slug, social_listed, ticker_path,
-                      uniq_claims)
+from .catalog import (LINK_FIELDS, claim_date, claim_ts, episode_path, evidence_of, is_private, person_path, person_slug, slug,
+                      social_listed, ticker_path)
 from .library import moment_link, opens_at_a_time
 from .links import yt_id
 from .markup import MONTHS, doc, esc, file_of, fmt_ts, human_date, md_of, ml, mlink, mt, plural, safe_url, write
@@ -170,6 +170,8 @@ def page(title: str, body: str, depth_nav: str = "", desc: str = "", md: str = "
     d = f'<meta name="description" content="{esc(desc)}">' if desc else ""
     if md:
         d += f'<link rel="alternate" type="text/markdown" href="{esc(md)}">'
+    d += '<link rel="describedby" type="text/plain" href="/llms.txt">'
+    as_markdown = f'<a class="skip" href="{esc(md)}">Read this page as Markdown</a>' if md else ""
     maker = f'<a class="maker" href="{esc(X_PROFILE)}" rel="me noopener noreferrer">{X_LOGO}{esc(MAKER)}</a>' if MAKER and X_PROFILE else ""
     x_link = f'<a href="{esc(X_PROFILE)}" rel="me noopener noreferrer">X profile</a> · ' if X_PROFILE else ""
     operated = f'Operated by {esc(OPERATOR)} · ' if OPERATOR else ""
@@ -180,7 +182,7 @@ def page(title: str, body: str, depth_nav: str = "", desc: str = "", md: str = "
             f'<link rel="preconnect" href="https://fonts.googleapis.com">'
             f'<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
             f'{ICONS}<script>{THEME_BOOT}</script>{analytics}<link rel="stylesheet" href="{FONTS}"><link rel="stylesheet" href="/style.css"></head><body>'
-            '<a class="skip" href="#main">Skip to content</a>'
+            f'<a class="skip" href="#main">Skip to content</a>{as_markdown}'
             f'<header class="site"><div class="wrap"><div class="id"><a class="brand" href="/">{esc(SITE)}</a>{maker}</div><div class="bar"><nav aria-label="Main">{links}</nav>{MODE_BUTTON}</div></div></header>'
             f'<main id="main"><div class="wrap">{body}</div></main>'
             f'<footer><div class="wrap">{upd}'
@@ -579,12 +581,6 @@ def social_episodes(ireg: dict) -> list[dict]:
     return sorted(filter(social_listed, ireg.values()), key=lambda e: (e["date"], e["id"]), reverse=True)[:SOCIAL_MAX]
 
 
-def run_subject(r: dict, reg: dict) -> dict | None:
-    """The unrated subject a run belongs to: every episode it holds is on one."""
-    found = [reg[eid].get("_subject") if eid in reg else None for eid in r["meta"]]
-    return found[0] if found and all(found) else None
-
-
 def run_redirect(r: dict, home_days: set[str]) -> str:
     """Where the address of a daily issue, or of an issue with no episode of its own to show, sends a reader: its day on the
     home page (/#d-DATE), or "" when the home page has no row
@@ -785,58 +781,6 @@ def creator_path(cid: str, ext: str = "html") -> str:
     return f"/creators/{quote(cid)}.{ext}"
 
 
-def annotate(reg: dict, ent: ents.Entities) -> dict:
-    """Add to each episode its show's topics, the companies it is about, the people who spoke, and its lenses.
-    An episode is about a company when two claims name it, its title does, or a named speaker is affiliated with it.
-    Returns company id -> {name, kind, ticker} for every company found, curated or not."""
-    info: dict[str, dict] = {}
-    for e in reg.values():
-        cl = e["claims"]
-        topics = e["topics"] if "topics" in e else ent.show_topics.get(person_slug(e["show"] or ""), [])
-        count: Counter = Counter()
-        copy_count: Counter = Counter()
-        by_co: dict[str, list[dict]] = {}
-        guests: set[str] = set()
-        people: dict[str, dict] = {}
-        for c in cl + e["_copy_claims"]:
-            for t in {x for x in c.get("tickers") or [] if isinstance(x, str) and x}:
-                cid, name, curated = ents.resolve_ticker(ent, t)
-                (copy_count if c.get("_restated") else count)[cid] += 1
-                by_co.setdefault(cid, []).append(c)
-                if cid not in info:
-                    cur = ent.companies.get(cid) or {}
-                    info[cid] = {"name": name, "kind": cur.get("kind") or ("private" if is_private(t) else "public"),
-                                 "ticker": cur.get("ticker") or (None if is_private(t) else t), "topics": cur.get("topics") or [],
-                                 "curated": curated}
-            if c.get("person") and not c.get("_restated"):
-                ps = c["_person_slug"]
-                p = people.setdefault(ps, {"name": c["person"], "slug": ps, "company": "", "role": ""})
-                aff = ents.affiliation(ent, ps)
-                if aff:
-                    p["company"], p["role"] = aff
-                    count[aff[0]] += 1
-                    guests.add(aff[0])
-                elif c.get("role") and not p["role"]:
-                    p["role"] = c["role"]
-        count |= copy_count
-        hits = set(ents.title_hits(ent, e.get("title") or ""))
-        for cid in guests | hits:
-            if cid not in info:
-                cur = ent.companies[cid]
-                info[cid] = {"name": cur.get("name") or cid, "kind": cur.get("kind") or "private", "ticker": cur.get("ticker"),
-                             "topics": cur.get("topics") or [], "curated": True}
-        edges = {cid for cid, n in count.items() if n >= 2} | hits | guests
-        e["topics"] = topics
-        e["edges"] = {cid: {"claims": count[cid], "guest": cid in guests, "title": cid in hits} for cid in sorted(edges)}
-        e["_co_claims"] = {cid: by_co.get(cid, []) for cid in edges}
-        e["people"] = list(people.values())
-        public = sum(1 for c in cl if public_tickers(c))
-        roles = [x for x in [e.get("title")] + [c.get("role") for c in cl] + [q["role"] for q in people.values()] if x]
-        e["lenses"] = ents.lenses_of(ent, topics, list(edges), public, roles)
-        e["_marks"] = "".join(lens_mark(ent, lid) for lid in e["lenses"])
-    return info
-
-
 def lens_tip(l: dict) -> str:
     return f'{l.get("name")}: {l.get("about")}'
 
@@ -846,57 +790,6 @@ def lens_mark(ent: ents.Entities, lid: str, tip: bool = True) -> str:
     l = ent.lenses.get(lid) or {}
     t = f' data-tip="{esc(lens_tip(l))}" aria-label="{esc(lens_tip(l))}" role="img"' if tip else ' aria-hidden="true"'
     return f'<span class="mark {esc(lid)}"{t}>{esc(l.get("mark") or lid)}</span>'
-
-
-def apply_subjects(reg: dict, runs: list[dict], ent: ents.Entities) -> None:
-    """Take an episode on an unrated subject out of the investing view: no score, no line on why it earned one, no company or lens.
-    entities.json decides which subjects those are (sigma.entities.subject); the reader's own files stay as they were."""
-    for e in reg.values():
-        if group := ents.unrated_subject(ent, e["topics"]):
-            e.update(_subject=group, score=None, reason=None, edges={}, _co_claims={}, lenses=[], _marks="")
-    unrated = {eid for eid, e in reg.items() if e.get("_subject")}
-    for r in runs:
-        r["_subject"] = run_subject(r, reg)
-        for x in r["episodes"]:
-            if x["id"] in unrated:
-                x["score"] = None
-        for c in r["claims"]:
-            if c.get("episode_id") in unrated:
-                for field in ("score", "novelty", "verifiable"):
-                    c.pop(field, None)
-
-
-def build_companies(reg: dict, info: dict) -> dict:
-    """company id -> {id, name, kind, ticker, topics, episodes: [(episode, edge)], claims, people, lenses}."""
-    cos: dict[str, dict] = {}
-    for e in sorted(reg.values(), key=lambda e: (e["date"], e["id"]), reverse=True):
-        for cid, ed in e.get("edges", {}).items():
-            c = cos.setdefault(cid, {"id": cid, **info[cid], "episodes": [], "claims": [], "people": {}, "lenses": set()})
-            c["episodes"].append((e, ed))
-            c["claims"] += e["_co_claims"].get(cid, [])
-            c["lenses"] |= set(e["lenses"])
-            for p in e["people"]:
-                if p["company"] == cid:
-                    c["people"][p["slug"]] = p
-    for c in cos.values():
-        c["claims"] = newest_first(uniq_claims(c["claims"]))
-        c["lenses"] = sorted(c["lenses"])
-    return cos
-
-
-def collect_tickers(runs: list[dict]) -> tuple[dict, dict]:
-    pub: dict[str, list[dict]] = {}
-    priv: dict[str, list[dict]] = {}
-    for r in runs:
-        for c in r["claims"]:
-            for t in set(x for x in c.get("tickers") or [] if isinstance(x, str) and x):
-                (priv if is_private(t) else pub).setdefault(t[8:] if is_private(t) else t, []).append(c)
-    return {k: uniq_claims(v) for k, v in pub.items()}, {k: uniq_claims(v) for k, v in priv.items()}
-
-
-def newest_first(claims: list[dict]) -> list[dict]:
-    claims = sorted(claims, key=claim_ts)
-    return sorted(claims, key=lambda c: (claim_date(c), c.get("episode_id") or ""), reverse=True)
 
 
 # ---------------------------------------------------------------- HTML pages: tickers, people, episodes
@@ -983,15 +876,6 @@ def person_page(p: dict, aff: tuple | None = None, cos: dict | None = None, prof
     li = "".join(claim_li(c, show_ep=True) for c in newest_first(p["claims"]))
     return page(f"{p['name']} · {SITE}", f'<h1>{esc(p["name"])}</h1>{sub}<ul class="claims" style="margin-top:2em">{li}</ul>',
                 "tags", md=md_of(person_path(p["slug"])), updated=newest_of(*(claim_date(c) for c in p["claims"])))
-
-
-def collect_shows(reg: dict) -> dict[str, list[dict]]:
-    """show name -> its episodes with claims, newest first."""
-    by: dict[str, list[dict]] = {}
-    for e in sorted(reg.values(), key=lambda e: (e["date"], e["id"]), reverse=True):
-        if e["claims"] and e["show"]:
-            by.setdefault(e["show"], []).append(e)
-    return by
 
 
 def by_claims(shows: dict) -> list[tuple]:
@@ -1229,7 +1113,8 @@ def find_page(ent: ents.Entities, updated: str = "") -> str:
             '<p id="f-empty" hidden>Try a shorter search or remove a filter.</p>'
             '<button type="button" class="more-btn" id="f-more" hidden>Show more</button></div></div></section>'
             '<noscript><p>Search needs JavaScript. Browse <a href="/shows/">shows</a>, <a href="/tags/#companies">companies</a> or '
-            '<a href="/tags/#people">people</a> instead.</p></noscript>' + FIND_JS)
+            '<a href="/tags/#people">people</a> instead. Reading with a tool? Start at <a href="/llms.txt">llms.txt</a>'
+            + "".join(f' or <a href="{esc(md_of(subject_path(g)))}">{esc(g["name"])}</a>' for g in SUBJECTS) + '.</p></noscript>' + FIND_JS)
     return page(f"Find · {SITE}", body, "find", "Search every episode by topic, company, person, show and lens.", md="/find.md", updated=updated)
 
 
@@ -1237,6 +1122,7 @@ def find_md(ent: ents.Entities) -> str:
     lenses = "; ".join(f"{mt(l.get('name') or k)} ({mt(l.get('about'))})" for k, l in ent.lenses.items())
     return doc(["# Find", "", "A page that filters every episode in the browser by text, topic, company, person, show, time window, "
                 "rating and lens. It needs JavaScript; agents should read the data it filters instead.", "",
+                f"- To go from a question to the exact words, follow [llms.txt]({absu('/llms.txt')}).",
                 f"- [find-index.json]({absu('/find-index.json')}): one row per episode with a page, newest first. Keys: `i` page path, `t` title, "
                 "`s` show, `d` date, `r` rating out of 10 (null when the episode is not rated), `user_pick` explicit user selection, `c` company ids, `p` person slugs, `o` topic ids, `l` lens ids, `x` unique search words from complete claims, insights and chronological summaries. The tables `topics`, `lenses`, `companies` and `people` map ids to names.",
                 f"- [companies.json]({absu('/companies.json')}), [people.json]({absu('/people.json')}), [shows.json]({absu('/shows.json')}): the same ids with page links.",
@@ -1316,12 +1202,6 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
 # ---------------------------------------------------------------- a subject outside investing (entities.json: "rated": false)
 
 
-def subject_episodes(group: dict, reg: dict) -> list[dict]:
-    """Every episode page tagged with one of the group's topics, newest first. One whose first topic is a rated subject is listed too, and keeps its rating and place elsewhere."""
-    return sorted((e for e in reg.values() if e["page"] and set(e["topics"]) & set(group["topics"])),
-                  key=lambda e: (e["date"], e["id"]), reverse=True)
-
-
 def credit(e: dict, source: dict) -> tuple[str, str]:
     """(label, link) for the moment a tip opens at; no link when no video carries the episode."""
     start = source.get("start", source["spans"][0][0])
@@ -1342,6 +1222,26 @@ def tip_parts(tip: dict) -> list[tuple[str, str | list[str]]]:
 COPY_PAGE = script("copy-page.js")
 
 
+def part_path(e: dict, part: passages.Part, ext: str = "html") -> str:
+    return f"{e['page'].removesuffix('.html')}/{part.key}.{ext}"
+
+
+def cited_parts(e: dict, spans: list[list[int]]) -> list[tuple[passages.Part, int, int]]:
+    """The parts that hold a tip's cited seconds, each with the first and last second cited in it."""
+    held: dict[str, tuple[passages.Part, int, int]] = {}
+    for start, end in sorted(spans):
+        for part in e.get("_parts") or []:
+            if part.start <= end and (start < part.end or part is e["_parts"][-1]):
+                a, b = max(start, part.start), min(end, part.end)
+                old = held.get(part.key)
+                held[part.key] = (part, min(a, old[1]) if old else a, max(b, old[2]) if old else b)
+    return list(held.values())
+
+
+def line_at(part: passages.Part, second: int) -> int:
+    return max((t.at for t in part.turns if t.at <= second), default=part.start)
+
+
 def tip_html(tip: dict, reg: dict, guests: dict) -> str:
     def part(label: str, body: str | list[str]) -> str:
         if isinstance(body, str):
@@ -1354,11 +1254,40 @@ def tip_html(tip: dict, reg: dict, guests: dict) -> str:
         label, url = credit(e, source)
         moment = (f'<a class="moment" href="{esc(url)}" rel="noopener noreferrer" aria-label="{esc(label)}: {esc(source["speaker"])}">{esc(label)}</a>'
                   if url else f"<span>{esc(label)}</span>")
+        moment += "".join(f' <a href="{esc(part_path(e, part).removesuffix(".html"))}#t{line_at(part, a)}">Exact words, {fmt_ts(a)}–{fmt_ts(b)}</a>'
+                          for part, a, b in cited_parts(e, source["spans"]))
         return (f'<li><span><b>{esc(source["speaker"])}</b>, {esc(guests[source["speaker"]])}</span> '
                 f'<span><a href="{esc(e["page"])}">{esc(e["show"])}</a>, {esc(human_date(clock.publication_day(e["published"])))}</span> {moment}</li>')
 
     return (f'<article class="tip"><h4>{esc(tip["title"])}</h4>{"".join(part(*p) for p in tip_parts(tip))}'
             f'<h5>Who said it</h5><ul class="tip-by">{"".join(map(by, tip["sources"]))}</ul></article>')
+
+
+def passage_page(e: dict, n: int) -> str:
+    """One stretch of a recording in its own words, for the reader a tip sends here."""
+    parts, names, subject = e["_parts"], e["_voices"], e.get("_subject")
+    part = parts[n]
+    said: list[list] = []
+    for t in part.turns:
+        voice = names[t.speaker][0] if t.speaker in names else t.speaker
+        if not said or said[-1][0] != voice or len(said[-1][1]) >= 6:
+            said.append([voice, [], t.at])
+        said[-1][1].append(f'<span id="t{t.at}">{esc(t.said)}</span>')
+    before, words = None, []
+    for voice, lines, at in said:
+        words.append((f"<h2>{esc(voice)}</h2>" if voice and voice != before else "") + f"<p><small>{fmt_ts(at)}</small> {' '.join(lines)}</p>")
+        before = voice
+    link = lambda p, label: f'<a href="{esc(part_path(e, p).removesuffix(".html"))}">{label}: {esc(p.name)}</a>'
+    near = ([link(parts[n - 1], "Before")] if n else []) + ([link(parts[n + 1], "After")] if n + 1 < len(parts) else [])
+    back = f'<p class="subject-back"><a href="{esc(subject_path(subject))}">{esc(subject["name"])}</a></p>' if subject else ""
+    note = passages.clock_note(e.get("_heard_in"), e.get("_clock")) + " A machine wrote down the words, so some can be wrong."
+    if any(t.speaker in names for t in part.turns):
+        note += " Names are matched from the checked write-up."
+    body = (f'<article class="subject passage">{back}<h1>{esc(part.name)}</h1>'
+            f'<p class="subject-updated">{part.span} in <a href="{esc(e["page"])}">{esc(e.get("title") or e["id"])}</a>, '
+            f'{esc(e["show"])}, {esc(human_date(clock.publication_day(e["published"])))}</p>{"".join(words)}'
+            f'<nav aria-label="Nearby">{"".join(near)}</nav><p class="subject-note">{esc(note)}</p></article>')
+    return page(f"{part.name} · {SITE}", body, subject["id"] if subject else "podcasts", md=md_of(part_path(e, part)), updated=e["date"])
 
 
 def subject_page(group: dict, eps: list[dict], advice: dict | None, reg: dict) -> str:
@@ -1449,6 +1378,20 @@ def episode_block_md(e: dict, reg: dict, level: int, claims: list[dict] | None =
     return out + [""]
 
 
+PAGE_CHARS = 40000
+
+
+def long_page_index(claims: list[dict], reg: dict, body: list[str]) -> list[str]:
+    """What a page over PAGE_CHARS holds, first: many fetch tools return only that much of a page."""
+    if sum(len(line) + 1 for line in body) <= PAGE_CHARS:
+        return []
+    counts = Counter(c.get("episode_id") for c in claims)
+    rows = [f'- {e["date"]} {mt(e["show"])}: {mlink(e["title"] or eid, absu(md_of(e["page"])))}, {plural(n, "claim")}'
+            for eid, n in counts.items() if (e := reg.get(eid)) and e["page"]]
+    return ["## Episodes on this page", "", "This page is long, and some tools return only its beginning. Each episode below has its own page, "
+            "with these claims and the exact words behind them.", "", *sorted(rows, reverse=True), ""]
+
+
 def grouped_md(claims: list[dict], reg: dict, level: int) -> list[str]:
     """Claims grouped under their episode, newest episode first."""
     groups: dict[str, list[dict]] = {}
@@ -1530,8 +1473,8 @@ def ticker_md(sym: str, claims: list[dict], reg: dict, social: list[dict] = ()) 
 
     bits = ([count(claims)] if claims else []) + ([f"Social (influencer episodes): {count(list(social))}"] if social else [])
     out = [f"# {sym}", "", ". ".join(bits) + f". [HTML]({absu(ticker_path(sym))}) · [All tickers]({absu(md_of(TAGS_PATH))})", "", NOTE, ""]
-    out += grouped_md(claims, reg, 2)
-    return doc(out + (["## Social", ""] + grouped_md(list(social), reg, 3) if social else []))
+    body = grouped_md(claims, reg, 2) + (["## Social", ""] + grouped_md(list(social), reg, 3) if social else [])
+    return doc(out + long_page_index([*claims, *social], reg, body) + body)
 
 
 def person_md(p: dict, reg: dict, prof: dict | None = None) -> str:
@@ -1547,37 +1490,71 @@ def person_md(p: dict, reg: dict, prof: dict | None = None) -> str:
         out += ["Speaks in: " + "; ".join(mlink(mt(e.get("title") or e["id"]), absu(md_of(e["page"]))) for e in prof["episodes"]), ""]
     out += [f"{plural(len(p['claims']), 'claim')} across {plural(n_ep, 'episode')}, latest {latest}. [HTML]({absu(person_path(p['slug']))}) · "
             f"[All people]({absu('/people.md')})", "", NOTE, ""]
-    return doc(out + grouped_md(p["claims"], reg, 2))
+    body = grouped_md(p["claims"], reg, 2)
+    return doc(out + long_page_index(p["claims"], reg, body) + body)
+
+
+def problem_path(group: dict, problem: dict) -> str:
+    return f"{subject_path(group)}{problem['id']}.md"
+
+
+def passages_path(group: dict) -> str:
+    return f"{subject_path(group)}passages.md"
+
+
+def problem_md(group: dict, p: dict, advice: dict, reg: dict, level: int = 2) -> list[str]:
+    tips, h = {t["id"]: t for t in advice["tips"]}, "#" * level
+    out = [f'{h} {mt(p["name"])}', "", f'{absu(subject_path(group))}#{p["id"]}', "", f"{h}# In short", ""]
+    for g in p["groups"]:
+        out += [f'**{mt(g["when"])}**', ""]
+        for n, s in enumerate(g["steps"], 1):
+            say = [f"Say: “{x[0].upper() + x[1:]}”" for x in s.get("say", [])] + ([f'Our example: {s["ours"]}'] if s.get("ours") else [])
+            out.append(mt(" ".join([f'{n}. **{s["do"]}**', s.get("more", ""), *say, f"({spoken_names(s, tips)})"])))
+        out.append("")
+    out += [f"{h}# Full tips", ""]
+    for i in dict.fromkeys(i for s in guide.steps(p) for i in s["tips"]):
+        out += [f'{h}## {mt(tips[i]["title"])}', ""]
+        for label, body in tip_parts(tips[i]):
+            out += [f"**{mt(label)}**", "", *([mt(body)] if isinstance(body, str) else
+                    [f"- {mt(x)}" if label == "Say" else f"{n}. {mt(x)}" for n, x in enumerate(body, 1)]), ""]
+        for source in tips[i]["sources"]:
+            e = reg[source["episode_id"]]
+            label, link = credit(e, source)
+            words = [mlink(f"Exact words, {fmt_ts(a)}–{fmt_ts(b)}", absu(part_path(e, part, "md"))) for part, a, b in cited_parts(e, source["spans"])]
+            out.append(f'- {mt(source["speaker"])}, {mt(advice["guests"][source["speaker"]])}: {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, '
+                       f'{mt(e["show"])}, {human_date(clock.publication_day(e["published"]))} · ' + " · ".join([mlink(label, link) if link else label, *words]))
+        out.append("")
+    return out
 
 
 def subject_md(group: dict, eps: list[dict], advice: dict | None, reg: dict) -> str:
-    tips = {t["id"]: t for t in advice["tips"]} if advice else {}
     url = absu(subject_path(group))
+    asked = advice["problems"] if advice else []
     out = [f'# {mt(group["name"])}', "", *([mt(group["about"]), ""] if group["about"] else []),
            f"- Page: {url}", f'- Updated: {human_date(guide.updated(advice) if advice else eps[0]["date"])}', *([f'- {mt(group["note"])}'] if group["note"] else []), ""]
-    for p in advice["problems"] if advice else []:
-        out += [f'## {mt(p["name"])}', "", f'{url}#{p["id"]}', "", "### In short", ""]
-        for g in p["groups"]:
-            out += [f'**{mt(g["when"])}**', ""]
-            for n, s in enumerate(g["steps"], 1):
-                say = [f"Say: “{x[0].upper() + x[1:]}”" for x in s.get("say", [])] + ([f'Our example: {s["ours"]}'] if s.get("ours") else [])
-                out.append(mt(" ".join([f'{n}. **{s["do"]}**', s.get("more", ""), *say, f"({spoken_names(s, tips)})"])))
-            out.append("")
-        out += ["### Full tips", ""]
-        for i in dict.fromkeys(i for s in guide.steps(p) for i in s["tips"]):
-            out += [f'#### {mt(tips[i]["title"])}', ""]
-            for label, body in tip_parts(tips[i]):
-                out += [f"**{mt(label)}**", "", *([mt(body)] if isinstance(body, str) else
-                        [f"- {mt(x)}" if label == "Say" else f"{n}. {mt(x)}" for n, x in enumerate(body, 1)]), ""]
-            for source in tips[i]["sources"]:
-                e = reg[source["episode_id"]]
-                label, link = credit(e, source)
-                out.append(f'- {mt(source["speaker"])}, {mt(advice["guests"][source["speaker"]])}: {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, '
-                           f'{mt(e["show"])}, {human_date(clock.publication_day(e["published"]))} · {mlink(label, link) if link else label}')
-            out.append("")
+    if asked:
+        out += ["## Problems", "", "This page holds all of them. Each also has its own page:", "",
+                *(f'- {mlink(p["name"], absu(problem_path(group, p)))}' for p in asked), ""]
     out += ["## Episodes", ""]
-    out += [f'- {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, {mt(e["show"])}, {human_date(clock.publication_day(e["published"]))}'
-            + (f' · {mlink("Public transcript", e["hosted_transcript_url"])}' if e.get("hosted_transcript_url") else "") for e in eps]
+    if any(e.get("_parts") for e in eps):
+        out += [f"To find something no tip covers, search {mlink('every passage of these episodes', absu(passages_path(group)))}. "
+                "An episode’s page maps its recording and opens any part of it alone.", ""]
+    out += [f'- {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, {mt(e["show"])}, {human_date(clock.publication_day(e["published"]))}' for e in eps]
+    out.append("")
+    for p in asked:
+        out += problem_md(group, p, advice, reg)
+    return doc(out)
+
+
+def passages_md(group: dict, eps: list[dict]) -> str:
+    """Every stretch of a subject's episodes on one line each: where to look when no tip or outline answers the question."""
+    out = [f'# {mt(group["name"])}: every passage', "", f'One line for each part of each recording: its time, topic and the words used most in it. '
+           f'“Not summarized” marks a stretch no summary covers. Open a line for the exact words. Tips and problems: {absu(md_of(subject_path(group)))}', ""]
+    for e in eps:
+        if parts := e.get("_parts"):
+            out += [f'## {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}', "",
+                    f'{mt(e["show"])}, {human_date(clock.publication_day(e["published"]))}', ""]
+            out += [f'- [{p.span}]({absu(part_path(e, p, "md"))}) {mt(p.name)}' + (f': {", ".join(p.words)}' if p.words else "") for p in parts] + [""]
     return doc(out)
 
 
@@ -1588,9 +1565,8 @@ def show_md(name: str, eps: list[dict], reg: dict, ent: ents.Entities) -> str:
         out += [f"Topics: {', '.join(ent.topic_names[t] for t in show_topics(ent, name))}", ""]
     out += [f"{plural(n, 'claim')} across {plural(len(eps), 'episode')}, latest {eps[0]['date']}. "
             f"[HTML]({absu(show_path(name))}) · [All shows]({absu('/shows.md')})", "", NOTE, ""]
-    for e in eps:
-        out += episode_block_md(e, reg, 2)
-    return doc(out)
+    body = [line for e in eps for line in episode_block_md(e, reg, 2)]
+    return doc(out + long_page_index([c for e in eps for c in e["claims"]], reg, body) + body)
 
 
 def shows_md(shows: dict, ent: ents.Entities) -> str:
@@ -1615,7 +1591,8 @@ def company_md(c: dict, reg: dict, ent: ents.Entities) -> str:
     for e, ed in c["episodes"]:
         t = mt(e.get("title") or e["id"])
         out.append(f"- {mlink(t, absu(md_of(e['page'])))} — {mt(e['show'])}, {e['date']} ({why_of(ed)})")
-    return doc(out + ([""] + ["## Claims", ""] + grouped_md(c["claims"], reg, 3) if c["claims"] else []))
+    body = grouped_md(c["claims"], reg, 3) if c["claims"] else []
+    return doc(out + (["", *long_page_index(c["claims"], reg, body), "## Claims", "", *body] if body else []))
 
 
 def companies_lines(cos: dict, h: int = 1) -> list[str]:
@@ -1628,6 +1605,45 @@ def companies_lines(cos: dict, h: int = 1) -> list[str]:
 
 def companies_md(cos: dict) -> str:
     return doc(companies_lines(cos))
+
+
+def part_video(e: dict, part: passages.Part) -> str:
+    return moment_link(e["_clock"], f'https://www.youtube.com/watch?v={e["_clock"]["video"]}', part.start) if e.get("_clock") else ""
+
+
+def part_md(e: dict, n: int) -> str:
+    """One part of a transcript, with enough around it to be read, quoted and placed without opening anything else."""
+    parts, names = e["_parts"], e["_voices"]
+    part = parts[n]
+    link = lambda p: mlink(f"{p.span} {p.name}", absu(part_path(e, p, "md")))
+    video = part_video(e, part)
+    guests = [s["name"] for s in e.get("speakers") or [] if isinstance(s, dict) and s.get("name")]
+    out = [f"# {mt(part.name)}", "", f'{part.span}, part {n + 1} of {len(parts)} of {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, '
+           f'{mt(e["show"])}, {human_date(clock.publication_day(e["published"])) if e.get("published") else e["date"]}', "",
+           f"- Voices: {mt(passages.voices(part.turns, names))}." + (" Names come from this episode's checked notes, not marked in the recording." if any(t.speaker in names for t in part.turns) else ""),
+           *([f"- On the episode: {mt(', '.join(guests))}"] if guests else []),
+           f"- {passages.clock_note(e.get('_heard_in'), e.get('_clock'))}" + (f" {mlink('Watch from here', video)}" if video else ""),
+           "- A machine wrote down the words, so names and numbers can be wrong."]
+    if n:
+        out.append(f"- Before: {link(parts[n - 1])}")
+    if n + 1 < len(parts):
+        out.append(f"- After: {link(parts[n + 1])}")
+    out += ["", "## Exact words", ""]
+    return doc(out + [mt(f"[{t.at // 3600}:{t.at // 60 % 60:02d}:{t.at % 60:02d}] {t.text}") + "  " for t in part.turns])
+
+
+def map_md(e: dict) -> list[str]:
+    parts = e["_parts"]
+    under: dict[str, list[str]] = {}
+    if not e.get("key_insights"):
+        for c in e["_own_claims"]:
+            if isinstance(c.get("timestamp"), int):
+                under.setdefault(passages.part_at(parts, c["timestamp"]).key, []).append(claim_md(c))
+    whole = f' Everything at once: {mlink("whole transcript", e["hosted_transcript_url"])}, {sum(p.chars for p in parts):,} characters.'
+    return ["## Map of the recording", "", passages.map_intro(parts) + " Open only the parts you need." + whole, "",
+            passages.clock_note(e.get("_heard_in"), e.get("_clock")), "",
+            *passages.map_lines(parts, e["_voices"], lambda p: " · ".join(
+                [mlink("Exact words", absu(part_path(e, p, "md"))), *([mlink("Watch", part_video(e, p))] if part_video(e, p) else [])]), under)]
 
 
 def episode_md(e: dict) -> str:
@@ -1644,9 +1660,14 @@ def episode_md(e: dict) -> str:
         out += [mt(e.get("context") or ""), "", mt(e.get("overview") or ""), "", "## Key insights", ""]
         for item in e["key_insights"]:
             url = editor_timestamp_url(e, item["start"])
-            out += [f'- **{mt(item["title"])}** — {mt(item["text"])} {mt(item.get("why_it_matters") or "")} — {mt(item["speaker"])} · {moment_md(fmt_ts(moment_of(e, item["start"])), url)}']
+            out += [f'- **{mt(item["title"])}** — {mt(item["text"])} {mt(item.get("why_it_matters") or "")} — {mt(item["speaker"])} · {moment_md(fmt_ts(moment_of(e, item["start"])), url)}'
+                    + "".join(f' · {mlink("exact words", absu(part_path(e, part, "md")))}' for part, _, _ in cited_parts(e, [[item["start"], item["end"]]]))]
             if item.get("inference"):
                 out += [f'  Editorial inference: {mt(item["inference"])}']
+    if e.get("_parts"):
+        shown = {id(c) for c in e["_own_claims"] if isinstance(c.get("timestamp"), int)} if not e.get("key_insights") else {id(c) for c in e["claims"]}
+        out += ["", *(claim_md(c) for c in e["claims"] if id(c) not in shown), "", *map_md(e)]
+    elif e.get("key_insights"):
         out += ["", "## Dense summary", ""]
         for item in e.get("dense_summary") or []:
             url = editor_timestamp_url(e, item["start"])
@@ -1738,61 +1759,61 @@ def index_md(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
 SUMMARY = "What the people who move markets are saying, every claim traced to its source."
 
 
+def issues_md(runs: list[dict]) -> str:
+    return doc(["# Issues", "", f"Every issue, newest first. [JSON]({absu('/runs.json')}).", "",
+                *(f"- [{issue_title(r)}]({absu(run_md_path(r['name']))}): {r['kind']}, {plural(len(shown(r)), 'episode')}, {plural(len(r['claims']), 'claim')} "
+                  f"([JSONL]({absu('/runs/' + quote(r['name']) + '/claims.jsonl')}){themes_json_md(r)})" for r in runs if shown(r))])
+
+
 def llms_txt(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | None = None, eds: list[dict] | None = None,
              signals: dict | None = None) -> str:
     top_t = sorted(pub.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:15]
     top_p = sorted(people.values(), key=lambda p: (-len(p["claims"]), p["name"]))[:15]
     n_claims = sum(len(r["claims"]) for r in runs)
     out = ["# Sigma", "", "> " + SUMMARY, "",
-           f"{plural(sum(bool(shown(r)) for r in runs), 'issue')}, {plural(len(reg), 'episode')}, {plural(n_claims, 'claim')} so far. A claim is one falsifiable sentence, paraphrased from "
-           "the episode, with the speaker, the time and tickers. A link with a start time (`t=`) opens the video at that moment. A link without one "
-           "opens the episode from its beginning, and the time is in the podcast audio, which can differ from the video. "
-           "Claims are what a speaker said, not verified facts and not investment advice; cite speaker, show, date and the link.", "",
-           "How to use: for a broad question read all of llms-full.txt. For one ticker open /tickers/SYM.md "
-           "(for example /tickers/NVDA.md). For one person open /people/first-last.md (names are in people.json). "
-           "For one show open its `md` link in shows.json. For a date "
-           "range or any other filter, load claims.jsonl and filter on `date`, `tickers`, `person`, `show`. Every HTML page has "
-           "a Markdown twin at the same path ending in `.md`. The same moment can appear in a daily and a weekly issue; "
-           "ticker, person and episode pages already drop the repeats, the issue pages and claims.jsonl do not. "
-                      "A weekly issue opens with its themes: a headline and 3-5 cross-episode themes, each with a stance (consensus, split or "
-           "emerging), tickers, how many episodes it came up in, and the cited claims. They are at the top of the issue's Markdown "
-           "page and in llms-full.txt; as JSON at /runs/<issue>/themes.json.", "",
-           "## Start here", "",
-           f"- [llms-full.txt]({absu('/llms-full.txt')}): every claim from every issue as Markdown, newest first, grouped by issue and episode",
-           f"- [claims.jsonl]({absu('/claims.jsonl')}): one claim per line with id, text, speaker, person, role, show, date, tickers, link, youtube_url, apple_url, spotify_url, page URLs",
-           f"- [Home]({absu('/index.md')}): " + "the newest selected podcast and YouTube episodes, followed by the latest weekly issue", ""]
+           f"{plural(sum(bool(shown(r)) for r in runs), 'issue')}, {plural(len(reg), 'episode')}, {plural(n_claims, 'claim')} so far. A claim is one sentence paraphrased from an "
+           "episode, with its speaker, time and tickers. It is what a speaker said, not a verified fact and not investment advice. Every HTML page has a Markdown twin at the "
+           "same path ending in `.md`.", "",
+           "## Start here: from a question to the exact words", ""]
+    for g in SUBJECTS:
+        subject = absu(md_of(subject_path(g)))
+        out += [f"- {g['name']}: open [{subject.rsplit('/', 1)[1]}]({subject}) for the problems, the tips and the episodes."
+                + (f" If no tip answers the question, scan [every passage]({absu(passages_path(g))}), one line each." if any(e.get("_parts") for e in subject_episodes(g, reg)) else "")]
+    if pub:
+        sym = top_t[0][0]
+        out += [f"- Markets: open a ticker ([{sym}]({absu(ticker_path(sym, 'md'))}), at /tickers/SYM.md), a [person]({absu('/people.md')}), a [company]({absu('/companies.md')}) or a "
+                f"[show]({absu('/shows.md')}). Each lists claims under their episodes. Pick the episode whose claims come closest, even if none states the answer."]
+    out += ["- An episode's page, /episodes/ID.md, maps the whole recording: topic, voices, time range and size of each part, and the words used most in it. "
+            "Stretches no summary covers are listed too.",
+            "- Each entry opens one part, /episodes/ID/tSECONDS.md: the exact words, about 7,000 characters. Its header names the episode, show, date, voices and clock, and links the parts before and after.",
+            "- Need all of it? The episode's page links the whole transcript as one file.",
+            "- When quoting, cite speaker, show, date and time. Use a name only where the part gives one; otherwise say the speaker is not named. Transcripts are machine-made.", "",
+            "## Everything at once", "",
+            f"- [claims.jsonl]({absu('/claims.jsonl')}): one claim per line, to filter by `date`, `tickers`, `person` or `show`. A moment in both a daily and a weekly issue appears twice",
+            f"- [llms-full.txt]({absu('/llms-full.txt')}): every claim as Markdown, newest first ({plural(n_claims, 'claim')}, a very large page)",
+            f"- [Home]({absu('/index.md')}): the newest selected podcast and YouTube episodes, followed by the latest weekly issue", ""]
     if signals:
         out += signals_site.llms_section(signals, signals_shell())
-    if runs:
-        out += ["## Issues", ""]
-        out += [f"- [{issue_title(r)}]({absu(run_md_path(r['name']))}): {r['kind']}, {plural(len(shown(r)), 'episode')}, {plural(len(r['claims']), 'claim')} "
-                f"([JSONL]({absu('/runs/' + quote(r['name']) + '/claims.jsonl')}){themes_json_md(r)})" for r in runs if shown(r)]
-        out.append("")
     out += ["## Indexes", "",
             *(f"- [{g['name']}]({absu(md_of(subject_path(g)))}): {mt(g['about'] or g['name'])}" for g in SUBJECTS),
-            f"- [{SENTIMENT_NAME}]({absu(md_of(SENTIMENT_PATH))}): the market, rates and credit, then US-listed tickers, ranked by how bullish or bearish the sources are, recent items counting most, "
-            f"each linking to its claims ([JSON]({absu('/tickers.json')}): all {len(pub)} symbols with claim counts)",
+            f"- [Issues]({absu('/issues.md')}): every daily, weekly and one-off issue ([JSON]({absu('/runs.json')})). A weekly opens with its cross-episode themes",
+            f"- [{SENTIMENT_NAME}]({absu(md_of(SENTIMENT_PATH))}): the market, rates and credit, then US-listed tickers, ranked by how bullish or bearish the sources are "
+            f"([JSON]({absu('/tickers.json')}): all {len(pub)} symbols)",
             f"- [{TAGS_NAME}]({absu(md_of(TAGS_PATH))}): every ticker, person and company with a page",
             f"- [People]({absu('/people.md')}): {len(people)} named speakers ([JSON]({absu('/people.json')}))",
             f"- [Episodes]({absu('/episodes.md')}): {len(reg)} episodes ([JSON]({absu('/episodes.json')}))",
-            f"- [Shows]({absu('/shows.md')}): one page per show with its episodes and claims ([JSON]({absu('/shows.json')}))",
-            f"- [Companies]({absu('/companies.md')}): the companies episodes are about, one page each with its episodes, claims and people ([JSON]({absu('/companies.json')}))",
-            f"- [Find]({absu('/find/')}): filter every episode by topic, company, person, show and lens in the browser; the data is [find-index.json]({absu('/find-index.json')})",
-            f"- [Issues]({absu('/runs.json')}): list of issues with claim counts (JSON)"]
-    if ireg:
-        out.append(f"- [{FEED_NAME}]({absu('/index.md')}): selected interviews and creator videos appear together, newest first")
+            f"- [Shows]({absu('/shows.md')}): one page per show ([JSON]({absu('/shows.json')}))",
+            f"- [Companies]({absu('/companies.md')}): one page per company, with its episodes, claims and people ([JSON]({absu('/companies.json')}))",
+            f"- [find-index.json]({absu('/find-index.json')}): the data behind the browser-only [Find]({absu('/find/')}) page; [its keys]({absu('/find.md')})"]
     if eds:
-        out.append(f"- [{SOCIAL_NAME} › {X_NAME}]({absu('/x.md')}): one edition a day from the X accounts Sigma follows, sentences citing the posts behind them "
+        out.append(f"- [{SOCIAL_NAME} › {X_NAME}]({absu('/x.md')}): one edition a day from the X accounts Sigma follows "
                    f"([this week]({absu('/x/week.md')}), [archive]({absu('/x/archive.md')}), a day at /x/YYYY-MM-DD.md); the authors' claims, not verified")
     out.append("")
     if top_t:
-        out += ["## Most-mentioned tickers", ""]
-        out += [f"- [{t}]({absu(ticker_path(t, 'md'))}): {plural(len(v), 'claim')}" for t, v in top_t] + [""]
+        out += ["## Most-mentioned tickers", "", ", ".join(f"[{t}]({absu(ticker_path(t, 'md'))}) {len(v)}" for t, v in top_t), ""]
     if top_p:
-        out += ["## Most-quoted people", ""]
-        out += [f"- [{mt(p['name'])}]({absu(person_path(p['slug'], 'md'))}): {plural(len(p['claims']), 'claim')}" for p in top_p] + [""]
-    out += ["## Optional", "",
-            f"- [Sitemap]({absu('/sitemap.xml')})", ""]
+        out += ["## Most-quoted people", "", ", ".join(f"[{mt(p['name'])}]({absu(person_path(p['slug'], 'md'))}) {len(p['claims'])}" for p in top_p), ""]
+    out += ["## Optional", "", f"- [Sitemap]({absu('/sitemap.xml')})", ""]
     return doc(out)
 
 
@@ -2154,61 +2175,20 @@ def build(published: Path, out: Path, base_url: str | None = None, entities_file
         BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON, SUBJECTS = old
 
 
-def show_styles(path: Path) -> dict[str, str]:
-    """{show name or alias: its style in sources.yaml today}. A show's current style decides where all of its episodes appear,
-    so changing it moves past episodes too. A show not listed keeps the kind it was scored as."""
-    if not path.exists():
-        return {}
-    from .config import load_sources
-
-    return {norm_show(n): s.style for s in load_sources(path)[0] for n in [s.name, *s.aliases]}
-
-
 def _build(published: Path, out: Path, entities_file: Path, research_posts: list[dict] | None = None) -> dict:
     global SITE_YEAR, SUBJECTS
-    from . import same, transcript_publication
-    from .catalog import replace_editorial
     trading_catalog = trading.load(published)
-    runs = load_runs(published)
-    copies = same.load(published.parent)
-    shown_under = {c.get("episode_id"): c["show"] for r in runs for c in r["claims"] if c.get("show")}
-    merged = merge_same_episodes(runs, copies)
-    social_merged = merge_same_episodes([r["influencer"] for r in runs], copies)
-    research_posts = research_posts or []
-    people = enrich(runs, BASE_URL)
-    reg = build_episodes(runs)
-    iruns = [r["influencer"] for r in runs if r["influencer"]["scored"]]
-    enrich(iruns, BASE_URL)
-    social = build_episodes(iruns)
-    for eid, pick in social.items():
-        if eid not in reg or not pick.get("user_pick"):
-            continue
-        episode = reg[eid]
-        episode.update(user_pick=True, page=pick["page"], runs=list(dict.fromkeys(episode["runs"] + pick["runs"])))
-        if pick.get("key_insights"):
-            replace_editorial(episode, pick)
-    style = show_styles(data_root() / "sources.yaml")
-    moved = {k: reg.pop(k) for k in [k for k, e in reg.items() if style.get(norm_show(e.get("show"))) == "influencer" and not e.get("user_pick")]}  # a show now marked Social leaves Deep everywhere, back to its first episode; its Social score lists it. An episode the owner sent stays in Deep
-    pub = collect_tickers(runs)[0]
-    shows = collect_shows(reg)
     ent = ents.load(entities_file)
-    ent.lenses = {key: value for key, value in ent.lenses.items() if key == "signals"}
-    info = annotate(reg, ent)
-    apply_subjects(reg, runs, ent)
-    SUBJECTS = [g for g in ent.groups if not g["rated"] and subject_episodes(g, reg)]
-    cos = build_companies(reg, info)
-    ireg = {k: v for k, v in social.items() if isinstance(v["score"], int) and k not in reg
-            and (v.get("user_pick") or style.get(norm_show(v.get("show"))) != "interview")}
-    if unscored := [e["title"][:60] for k, e in moved.items() if k not in ireg]:
-        print(f"[site] warning: {len(unscored)} episodes of shows now marked Social have no Social score and are listed nowhere: "
-              + "; ".join(unscored[:5]))
-    if nolink := [e["title"][:60] for e in ireg.values() if not e.get("youtube_url")]:  # Social is the YouTube side: every video links to YouTube
-        print(f"[site] warning: {len(nolink)} Social episodes have no YouTube link (run `sigma show-links --ytsearch` on a Mac): "
-              + "; ".join(nolink[:5]))
+    found = collect(published, ent, BASE_URL)
+    runs, merged, social_merged, shown_under, people, reg, iruns = (
+        found.runs, found.merged, found.social_merged, found.shown_under, found.people, found.reg, found.iruns)
+    pub, ipub, shows, cos, ireg, allreg = found.pub, found.ipub, found.shows, found.cos, found.ireg, found.allreg
+    SUBJECTS = found.subjects
+    for e in reg.values():
+        e["_marks"] = "".join(lens_mark(ent, lid) for lid in e["lenses"])
     for e in ireg.values():
-        e.update(influencer=True, topics=[], edges={}, lenses=[], people=[], _marks=social_mark(), _show_path="")
-    ipub = collect_tickers([{"claims": [c for c in r["claims"] if c.get("episode_id") in ireg]} for r in iruns])[0]
-    allreg = {**reg, **ireg}
+        e["_marks"] = social_mark()
+    research_posts = research_posts or []
     home_rows = feed_rows(reg, ireg)
     home_days = {e["date"][:10] for e in home_rows}
     issue_of = {r["name"]: "" if run_redirect(r, home_days) else run_path(r["name"]) for r in runs}  # a claim links its issue only where the issue has a page
@@ -2217,23 +2197,12 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         said_in = allreg.get(c.get("episode_id")) or {}
         if said_in.get("youtube_clock") and isinstance(c.get("timestamp"), int) and not opens_at_a_time(c.get("link")):
             c["link"] = editor_timestamp_url(said_in, c["timestamp"])
-    hosted = {}
-    withheld = transcript_publication.withheld(published.parent)
-    for aliases in (merged, social_merged):
-        for alias, canonical in aliases.items():
-            if alias in withheld or canonical in withheld:
-                withheld.update((alias, canonical))
-    for eid, episode in allreg.items():
-        if eid in withheld or not episode["page"] or not (source := episode.get("_hosted_source")):
-            continue
-        run, source_id = source
-        if source_id in withheld:
-            continue
-        if resolved := transcript_publication.read(published.parent, run, source_id):
-            digest, text = resolved
-            path = f"/transcripts/{digest}.txt"
-            hosted[path] = text
-            episode["hosted_transcript_url"] = absu(path)
+    hosted, texts = {}, {}
+    for eid, (digest, text) in hosted_transcripts(published.parent, found).items():
+        path = f"/transcripts/{digest}.txt"
+        hosted[path] = texts[eid] = text
+        allreg[eid]["hosted_transcript_url"] = absu(path)
+    add_passages(published.parent, found, texts)
     for path, text in hosted.items():
         write(out / file_of(path), text)
     from .show_art import cache_root, copy_show_art, show_sources
@@ -2295,6 +2264,10 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         rows = subject_episodes(group, reg)
         advice = guide.load(published.parent, group["id"])
         emit(subject_path(group), subject_page(group, rows, advice, allreg), subject_md(group, rows, advice, allreg), guide.updated(advice) if advice else rows[0]["date"])
+        for problem in advice["problems"] if advice else []:
+            write(out / file_of(problem_path(group, problem)), doc(problem_md(group, problem, advice, allreg, 1)))
+        if any(e.get("_parts") for e in rows):
+            write(out / file_of(passages_path(group)), passages_md(group, rows))
     emit("/themes/", themes_page(runs), themes_index_md(runs, reg))
     emit("/shows/", shows_index(shows, ent), shows_md(shows, ent))
     emit(TAGS_PATH, tags_page(pub, people, cos, ent), tags_md(pub, people, cos))
@@ -2386,6 +2359,14 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     for e in sorted(ireg.values(), key=lambda e: (e["date"], e["id"]), reverse=True):
         if e["page"]:
             emit(e["page"], episode_page(e, ent, cos, people), episode_md(e), e["date"])
+    cited = {s["episode_id"] for group in SUBJECTS if (advice := guide.load(published.parent, group["id"])) for tip in advice["tips"] for s in tip["sources"]}
+    for eid, e in allreg.items():
+        for n, part in enumerate(e.get("_parts") or []):
+            write(out / file_of(part_path(e, part, "md")), part_md(e, n))
+            if eid in cited:
+                write(out / file_of(part_path(e, part)), passage_page(e, n))
+    write(out / "issues.md", issues_md(runs))
+    sm.append(("/issues.md", newest))
     for e in home_rows:  # the summaries a home-page row opens to (top_entry expand)
         if e["page"] and (e["claims"] or e.get("key_insights")):
             write(out / file_of(claims_path(e["id"]) + ".html"), claims_fragment(e))
