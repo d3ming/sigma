@@ -30,7 +30,7 @@ def slug(s: str) -> str:
 
 @dataclass
 class Entities:
-    groups: list[dict] = field(default_factory=list)      # [{id, name, topics: [topic id]}]
+    groups: list[dict] = field(default_factory=list)      # [{id, name, topics: [topic id], rated, about?, note?, problems: [{id, name}]}]
     topic_names: dict = field(default_factory=dict)       # topic id -> label
     show_topics: dict = field(default_factory=dict)       # show slug -> [topic id]
     companies: dict = field(default_factory=dict)         # company id -> {name, kind, ticker?, aliases?, topics?}
@@ -46,7 +46,8 @@ def load(path: Path | None = None) -> Entities:
     except (OSError, ValueError):
         d = {}
     names = d.get("topic_names") or {}
-    groups = [{"id": g.get("id"), "name": g.get("name") or g.get("id"),
+    groups = [{"id": g.get("id"), "name": g.get("name") or g.get("id"), "rated": g.get("rated", True), "about": g.get("about") or "",
+               "note": g.get("note") or "", "problems": g.get("problems") or [],
                "topics": [t for t in g.get("topics") or [] if t in names]} for g in d.get("topic_groups") or []]
     ent = Entities(groups=[g for g in groups if g["topics"]], topic_names=names,
                    show_topics={k: [t for t in v if t in names] for k, v in (d.get("show_topics") or {}).items()},
@@ -56,6 +57,32 @@ def load(path: Path | None = None) -> Entities:
             if key:
                 ent.by_key.setdefault(str(key).lower(), cid)
     return ent
+
+
+def subject(ent: Entities, topics: list[str]) -> dict | None:
+    """The topic group an episode is about: the one holding its first topic. A group with `"rated": false` in entities.json is not
+    an investing subject: its episodes are never scored, show no rating, stay off the home feed and live on the group's own page.
+    An episode that also touches a rated subject follows its first topic."""
+    return next((g for g in ent.groups if topics and topics[0] in g["topics"]), None)
+
+
+def unrated_subject(ent: Entities, topics: list[str]) -> dict | None:
+    group = subject(ent, topics)
+    return group if group and not group["rated"] else None
+
+
+def unrated_ids(run_dir: Path, manifest: dict) -> set[str]:
+    """Episodes of a run whose subject is not rated, by the write-up's topics, else the ones `custom-run --topic` recorded, else the show's."""
+    ent = load()
+    if all(g["rated"] for g in ent.groups):
+        return set()
+    try:
+        entries = json.loads((Path(run_dir) / "editor.json").read_text(encoding="utf-8"))["episodes"]
+    except FileNotFoundError:
+        entries = []
+    edited = {e["episode_id"]: e["topics"] for e in entries if "topics" in e}
+    return {e["episode_id"] for e in manifest.get("episodes", []) if unrated_subject(
+        ent, edited.get(e["episode_id"], e.get("topics") or ent.show_topics.get(slug(e.get("source") or ""), [])))}
 
 
 def resolve_ticker(ent: Entities, t: str) -> tuple[str, str, bool]:
@@ -138,6 +165,11 @@ def problems(raw: dict) -> list[str]:
         out += [f'show_topics.{show}: unknown topic "{t}"' for t in tops if t not in names]
     for g in raw.get("topic_groups") or []:
         out += [f'topic_groups.{g.get("id")}: unknown topic "{t}"' for t in g.get("topics") or [] if t not in names]
+        if not isinstance(g.get("rated", True), bool):
+            out.append(f'topic_groups.{g.get("id")}: rated must be true or false')
+        ids = [p.get("id") for p in g.get("problems") or []]
+        if len(set(ids)) < len(ids) or any(not p.get("id") or slug(p["id"]) != p["id"] or not p.get("name") for p in g.get("problems") or []):
+            out.append(f'topic_groups.{g.get("id")}: every problem needs its own lowercase id and a name')
     for lid, lens in (raw.get("lenses") or {}).items():
         out += [f'lenses.{lid}: unknown topic "{t}"' for t in lens.get("topics") or [] if t not in names]
     for cid, c in cos.items():

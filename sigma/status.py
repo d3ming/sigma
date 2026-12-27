@@ -214,7 +214,7 @@ def _custom(run, arg, manifest, out, finish, picks):
 
 
 def _owner_picks(run, arg, out, finish, ids):
-    from . import edit, editor, rank
+    from . import edit, editor, entities, rank
 
     try:
         edits = editor.load(run)
@@ -230,16 +230,22 @@ def _owner_picks(run, arg, out, finish, ids):
         out["notes"].append(f"sigma edit running (pid {editing}; log: {arg}/edit.log)")
     elif unedited and (run / "edit.log").exists():
         out["notes"].append(f"an earlier sigma edit ended without an entry for every pick; read {arg}/edit.log before rerunning it")
-    result = _score(run, arg, out, finish, "ranked.json", rescore=True)
+    unrated = ids & entities.unrated_ids(run, _json(run / "manifest.json") or {})
+    if unrated:
+        out["notes"].append(f"{len(unrated)} pick(s) on a subject that is not rated: no scoring. "
+                            f"`sigma speakers {arg} --read` names who speaks, which the readers do for a scored episode")
+    if rated := ids - unrated:
+        result = _score(run, arg, out, finish, "ranked.json", rescore=True)
+    else:
+        out["stages"].update(rank_prep="skipped", readers="skipped", rank_merge="skipped")
+        result = True
     if result is not True:
         if unedited and not editing:
             out["next"]["also"] = {"summary": "The edit does not wait for scores: start it now, detached, and score while it runs.",
                                    "command": f"nohup sigma edit {arg} >> {arg}/edit.log 2>&1 &", "prompt": "prompts/edit.md"}
         return result
-    ranked = _json(run / "ranked.json")
-    social = _json(run / rank.INFLUENCER_FILE)
-    scored = ranked["episodes"] + (social or {}).get("episodes", [])
-    if missing := ids - {row["episode_id"] for row in scored if not row.get("scored_in")}:
+    scored = [row for name in ("ranked.json", rank.INFLUENCER_FILE) for row in (_json(run / name) or {}).get("episodes", [])]
+    if missing := rated - {row["episode_id"] for row in scored if not row.get("scored_in")}:
         out["stages"]["rank_prep"] = out["stages"]["rank_merge"] = "pending"
         out["blockers"].append(f"Owner picks missing from ranked.json: {', '.join(sorted(missing))}")
         return finish("rank_prep", "command", "Prepare fresh scoring batches including the missing owner picks.",

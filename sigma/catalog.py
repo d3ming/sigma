@@ -109,7 +109,7 @@ def load_run(d: Path) -> dict | None:
     imeta = {k: v for k, v in meta.items() if k in iids}
     meta = {k: v for k, v in meta.items() if k not in iids}
     claims = [c for c in read_jsonl(d / "claims.jsonl") if c.get("episode_id") not in iids]
-    if not (ranked or report or claims or iep):
+    if not (ranked or report or claims or iep or any(m.get("key_insights") for m in meta.values())):
         return None
     title = (ranked or {}).get("title")  # a one-off issue: a chosen set of episodes, titled instead of dated
     manifest_path = d.parent.parent / "runs" / name / "manifest.json"

@@ -14,9 +14,18 @@ SHA-256 of its source transcript. Keep recording dates separate from publication
 Include episode-level `topics` using IDs from the configured data root's `entities.json` → `topic_names`, using `topic_notes` definitions when present.
 Tag substantive source content, not the show’s usual subject or a passing mention. Prefer a few specific topics that
 help a reader retrieve this episode. An explicit empty list means reviewed with no matching topics; do not omit it
-just because the show has defaults. Never invent IDs. If the vocabulary is unavailable, report the missing input
+just because the show has defaults. Put the main subject first: when that topic's group has `"rated": false`, the episode is
+not scored and appears on that subject's page instead of the investing feed. Never invent IDs. If the vocabulary is unavailable, report the missing input
 rather than guessing tags. A transferable technique does not establish that a named product implements it; assign
 product-specific topics only when the source substantively identifies and discusses that product.
+
+When the topic's group lists `problems`, set `problem` on each insight that tells a person facing that problem what to do. The
+subject's page shows the title, text and speaker there, away from the episode, so each must stand alone. Leave it off when none
+fits, and report a missing problem rather than stretching one.
+
+For a transcript of podcast audio, set `youtube_clock` when the show's own channel carries the same episode: the video ID, and
+how many seconds later the transcript runs, measured on matching words at the start, middle and end. Leave it off when the
+offset drifts by more than a few seconds; the timestamps then carry no video link.
 
 ## Find the directional signals before writing
 

@@ -104,7 +104,17 @@ TAGS_NAME, TAGS_PATH = "Tags", "/tags/"
 OLD_BOARD_PATHS = ("/board/", "/tickers/")  # the board's earlier routes: now redirects (noindex) to SENTIMENT_PATH
 NAV_PRIMARY = (("/", "Podcasts & video", "podcasts"), ("/research/", "Research", "research"), ("/find/", "Find", "find"))
 
+SUBJECTS: list[dict] = []  # the unrated topic groups with a published episode; set by _build(), each has a page and a place in the navigation
+
 SITE_YEAR = 0  # the year of the newest data; set by build(). A date in that year is shown without it.
+
+
+def subject_path(group: dict) -> str:
+    return f'/{group["id"]}/'
+
+
+def subject_note(e: dict) -> str:
+    return e["_subject"]["note"] or NOTE if e.get("_subject") else NOTE
 
 
 def updated_text(v: str) -> str:
@@ -151,7 +161,8 @@ def page(title: str, body: str, depth_nav: str = "", desc: str = "", md: str = "
     shown = SITE if title == SITE else title
     cur = ' aria-current="page"'
     link = lambda h, n, k: f'<a href="{h}"{cur if k == depth_nav else ""}>{n}</a>'
-    links = "".join(link(*r) for r in NAV_PRIMARY)
+    subjects = [(subject_path(g), esc(g["name"]), g["id"]) for g in SUBJECTS]
+    links = "".join(link(*r) for r in (NAV_PRIMARY[0], *subjects, *NAV_PRIMARY[1:]))
     when = updated_text(updated)
     upd = f'<p class="upd">{esc(when)}</p>' if when else ""
     d = f'<meta name="description" content="{esc(desc)}">' if desc else ""
@@ -439,23 +450,30 @@ def episode_image(e: dict, large: bool = False) -> str:
 
 
 def editor_timestamp_url(e: dict, start: int) -> str:
+    if clock_ := e.get("youtube_clock"):
+        return ts_link(f'https://www.youtube.com/watch?v={clock_["video"]}', max(0, start - clock_["offset"]))
     if "youtube" not in str(e.get("editor_source") or "").lower():
         return ""
     return ts_link(safe_url(e.get("_editor_youtube_url", e.get("youtube_url"))), start)
 
 
+def moment_of(e: dict, start: int) -> int:
+    """`start` on the clock of the recording editor_timestamp_url opens."""
+    return max(0, start - e["youtube_clock"]["offset"]) if e.get("youtube_clock") else start
+
+
 def editor_stamp(e: dict, item: dict) -> str:
-    label = f'{fmt_ts(item["start"])}–{fmt_ts(item["end"])}'
+    label = f'{fmt_ts(moment_of(e, item["start"]))}–{fmt_ts(moment_of(e, item["end"]))}'
     url = editor_timestamp_url(e, item["start"])
     return f'<a class="ts" href="{esc(url)}" rel="noopener noreferrer">{esc(label)}</a>' if url else f'<span class="ts">{esc(label)}</span>'
 
 
 def key_insights_html(e: dict, anchor: bool = False) -> str:
     items = []
-    for insight in e.get("key_insights") or []:
+    for n, insight in enumerate(e.get("key_insights") or [], 1):
         why = f'<p>{esc(insight["why_it_matters"])}</p>' if insight.get("why_it_matters") else ""
         inference = f'<p><b>Editorial inference:</b> {esc(insight["inference"])}</p>' if insight.get("inference") else ""
-        items.append(f'<li><details class="insight"><summary>{esc(insight["title"])}</summary>'
+        items.append(f'<li{f' id="insight-{n}"' if anchor else ""}><details class="insight"><summary>{esc(insight["title"])}</summary>'
                      f'<div><p>{esc(insight["text"])}</p>{why}{inference}'
                      f'<div class="meta">{esc(insight["speaker"])} · {editor_stamp(e, insight)}</div></div></details></li>')
     section_id = ' id="key-insights"' if anchor else ""
@@ -480,7 +498,8 @@ def references_html(e: dict) -> str:
         meta = [esc(reference.get("source")), REFERENCE_LABELS.get(reference["relationship"], "")]
         if "start" in reference:
             start = reference["start"]
-            meta.append(ext_link(editor_timestamp_url(e, start), fmt_ts(start), "ts") or fmt_ts(start))
+            at = fmt_ts(moment_of(e, start))
+            meta.append(ext_link(editor_timestamp_url(e, start), at, "ts") or at)
         meta.extend(ext_link(link["url"], link["title"]) for link in reference.get("supporting_urls", []))
         details = " · ".join(filter(None, meta))
         foot = f'<div class="meta">{details}</div>' if details else ""
@@ -553,11 +572,19 @@ def social_episodes(ireg: dict) -> list[dict]:
     return sorted(filter(social_listed, ireg.values()), key=lambda e: (e["date"], e["id"]), reverse=True)[:SOCIAL_MAX]
 
 
+def run_subject(r: dict, reg: dict) -> dict | None:
+    """The unrated subject a run belongs to: every episode it holds is on one."""
+    found = [reg[eid].get("_subject") if eid in reg else None for eid in r["meta"]]
+    return found[0] if found and all(found) else None
+
+
 def run_redirect(r: dict, home_days: set[str]) -> str:
     """Where the address of a daily issue, or of an issue with no episode of its own to show, sends a reader: its day on the
     home page (/#d-DATE), or "" when the home page has no row
     that day (nothing that came out that day met the feed rating floor; the picks may be from the day before). The issue then
-    keeps its own page, so its address never lands on an anchor that is not there."""
+    keeps its own page, so its address never lands on an anchor that is not there. A run of an unrated subject goes to its page."""
+    if r.get("_subject"):
+        return subject_path(r["_subject"])
     day = r["date"][:10]
     return f"/#d-{day}" if (r["kind"] == "daily" or not shown(r)) and day in home_days else ""
 
@@ -630,7 +657,7 @@ def index_page(runs: list[dict], reg: dict | None = None, ent: ents.Entities | N
         rest += f'<div style="margin-top:{"3.2em" if body else "0"}">{themes_brief(tr)}</div>'
     anchor = " id=issues"
     for kind, heading in (("weekly", "Weekly issues"), ("scan", "Scans"), ("custom", "Special issues")):  # a daily issue is its day in the Newest list above
-        if same := [x for x in runs if x["kind"] == kind and shown(x)]:
+        if same := [x for x in runs if x["kind"] == kind and shown(x) and not x.get("_subject")]:
             rest += f'<h2{anchor}>{heading}</h2>{run_list(same)}'
             anchor = ""
     main = body + rest
@@ -812,6 +839,24 @@ def lens_mark(ent: ents.Entities, lid: str, tip: bool = True) -> str:
     l = ent.lenses.get(lid) or {}
     t = f' data-tip="{esc(lens_tip(l))}" aria-label="{esc(lens_tip(l))}" role="img"' if tip else ' aria-hidden="true"'
     return f'<span class="mark {esc(lid)}"{t}>{esc(l.get("mark") or lid)}</span>'
+
+
+def apply_subjects(reg: dict, runs: list[dict], ent: ents.Entities) -> None:
+    """Take an episode on an unrated subject out of the investing view: no score, no line on why it earned one, no company or lens.
+    entities.json decides which subjects those are (sigma.entities.subject); the reader's own files stay as they were."""
+    for e in reg.values():
+        if group := ents.unrated_subject(ent, e["topics"]):
+            e.update(_subject=group, score=None, reason=None, edges={}, _co_claims={}, lenses=[], _marks="")
+    unrated = {eid for eid, e in reg.items() if e.get("_subject")}
+    for r in runs:
+        r["_subject"] = run_subject(r, reg)
+        for x in r["episodes"]:
+            if x["id"] in unrated:
+                x["score"] = None
+        for c in r["claims"]:
+            if c.get("episode_id") in unrated:
+                for field in ("score", "novelty", "verifiable"):
+                    c.pop(field, None)
 
 
 def build_companies(reg: dict, info: dict) -> dict:
@@ -1186,7 +1231,7 @@ def find_md(ent: ents.Entities) -> str:
     return doc(["# Find", "", "A page that filters every episode in the browser by text, topic, company, person, show, time window, "
                 "rating and lens. It needs JavaScript; agents should read the data it filters instead.", "",
                 f"- [find-index.json]({absu('/find-index.json')}): one row per episode with a page, newest first. Keys: `i` page path, `t` title, "
-                "`s` show, `d` date, `r` rating out of 10 (or null), `user_pick` explicit user selection, `c` company ids, `p` person slugs, `o` topic ids, `l` lens ids, `x` unique search words from complete claims, insights and chronological summaries. The tables `topics`, `lenses`, `companies` and `people` map ids to names.",
+                "`s` show, `d` date, `r` rating out of 10 (null when the episode is not rated), `user_pick` explicit user selection, `c` company ids, `p` person slugs, `o` topic ids, `l` lens ids, `x` unique search words from complete claims, insights and chronological summaries. The tables `topics`, `lenses`, `companies` and `people` map ids to names.",
                 f"- [companies.json]({absu('/companies.json')}), [people.json]({absu('/people.json')}), [shows.json]({absu('/shows.json')}): the same ids with page links.",
                 f"- Lenses: {lenses or 'none'}."])
 
@@ -1231,14 +1276,18 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
     meta = (rating_bar(e, influencer_hint(e["score"]) if e.get("influencer") else "") + e.get("_marks", "") + " · ".join(
         x for x in [show_name(e), esc(human_date(clock.publication_day(e["published"]))) if e.get("published") else ""] if x) + listen_icons(e))
     kind = '<p class="meta">Rated as social commentary</p>' if e.get("influencer") else ""
-    take = f'<p class="take" data-episode-take>{esc(e["reason"])}</p>' if e.get("reason") and e["reason"] != title else ""
+    subject = e.get("_subject")
+    summary = e.get("overview") if subject else e.get("reason")
+    take = f'<p class="take" data-episode-take>{esc(summary)}</p>' if summary and summary != title else ""
+    back = f'<p class="subject-back"><a href="{esc(subject_path(subject))}">{esc(subject["name"])}</a></p>' if subject else ""
     chips = [f'<a class="chip" href="{esc(company_path(cid))}">{esc(cos[cid]["name"])}</a>' for cid in e.get("edges", {}) if cos and cid in cos]
-    chips += [f'<a class="chip" href="/find/?topic={quote(tp, safe="")}">{esc(ent.topic_names[tp])}</a>' for tp in e.get("topics", []) if ent]
+    pages = {tp: subject_path(g) for g in SUBJECTS for tp in g["topics"]}
+    chips += [f'<a class="chip" href="{esc(pages.get(tp) or "/find/?topic=" + quote(tp, safe=""))}">{esc(ent.topic_names[tp])}</a>' for tp in e.get("topics", []) if ent]
     about = f'<div class="meta">{" ".join(chips)}</div>' if chips else ""
     context = f'<p data-episode-context>{esc(e["context"])}</p>' if e.get("context") else ""
     source = episode_source_link(e)
     content = (key_insights_html(e, anchor=True) + dense_summary_html(e)) if e.get("key_insights") else f'<ul class="claims{" influencer" if e.get("influencer") else ""}" style="margin-top:1.6em">{"".join(claim_li(c) for c in e["claims"])}</ul>'
-    header = (f'<div class="episode-lead"><div><div class="meta">{meta} {pick_badge(e)}</div><h1>{t}</h1>'
+    header = (f'<div class="episode-lead"><div>{back}<div class="meta">{meta} {pick_badge(e)}</div><h1>{t}</h1>'
               f'{kind}{speakers_html(e, people)}{take}{about}'
               f'<div class="episode-actions">{source}{episode_copy_control(e)}</div></div>'
               f'{episode_image(e, large=True)}</div>')
@@ -1251,9 +1300,58 @@ def episode_page(e: dict, ent: ents.Entities | None = None, cos: dict | None = N
     if references:
         jumps.append('<a href="#episode-references">References</a>')
     toc = f'<nav class="episode-jumps" aria-label="On this episode page"><span>On this page</span>{"".join(jumps)}</nav>' if jumps else ""
-    reading = f'<div class="episode-reading">{toc}<div class="episode-prose">{context}{content}{references}</div></div>'
+    more = (f'<p class="subject-more"><a href="{esc(subject_path(subject))}">More on {esc(subject["name"].lower())}</a></p>' if subject else "")
+    reading = f'<div class="episode-reading">{toc}<div class="episode-prose">{context}{content}{references}{more}</div></div>'
     return page(f"{title} · {SITE}", f'<article class="episode-detail">{header}{reading}</article>',
-                "podcasts", md=md_of(e["page"]), updated=e["date"])
+                subject["id"] if subject else "podcasts", md=md_of(e["page"]), updated=e["date"])
+
+
+# ---------------------------------------------------------------- a subject outside investing (entities.json: "rated": false)
+
+
+def subject_episodes(group: dict, reg: dict) -> list[dict]:
+    """Every episode page tagged with one of the group's topics, newest first. One whose first topic is a rated subject is listed too, and keeps its rating and place elsewhere."""
+    return sorted((e for e in reg.values() if e["page"] and set(e["topics"]) & set(group["topics"])),
+                  key=lambda e: (e["date"], e["id"]), reverse=True)
+
+
+ANSWERS_OPEN = 3  # a problem's answers shown before the rest fold
+
+
+def subject_answers(group: dict, eps: list[dict]) -> list[tuple[dict, list[tuple[dict, int, dict]]]]:
+    """[(problem, [(episode, the insight's place on its page, insight)])] in the order of entities.json; a problem nothing answers is left out."""
+    found = [(p, [(e, n, i) for e in eps for n, i in enumerate(e.get("key_insights") or [], 1) if i.get("problem") == p["id"]])
+             for p in group["problems"]]
+    return [(p, rows) for p, rows in found if rows]
+
+
+def subject_page(group: dict, eps: list[dict]) -> str:
+    answers = subject_answers(group, eps)
+
+    def answer(e: dict, n: int, i: dict) -> str:
+        url, at = editor_timestamp_url(e, i["start"]), esc(fmt_ts(moment_of(e, i["start"])))
+        moment = (f'<a class="moment" href="{esc(url)}" rel="noopener noreferrer" aria-label="Watch from {at}: {esc(i["title"])}">Watch from {at}</a>'
+                  if url else f'<span class="ts">{at}</span>')
+        why = f'<p>{esc(i["why_it_matters"])}</p>' if i.get("why_it_matters") else ""
+        return (f'<li><h3>{esc(i["title"])}</h3><p>{esc(i["text"])}</p>{why}'
+                f'<div class="answer-by"><span><b>{esc(i["speaker"])}</b>, <a href="{esc(e["page"])}#insight-{n}">{esc(e.get("show") or "episode")}</a></span>{moment}</div></li>')
+
+    def more(rows: list) -> str:
+        return (f'<details class="more-answers"><summary>{plural(len(rows), "more answer")}</summary>'
+                f'<ul>{"".join(answer(*row) for row in rows)}</ul></details>') if rows else ""
+
+    picker = "".join(f'<li><a href="#{esc(p["id"])}">{esc(p["name"])}</a></li>' for p, _ in answers)
+    sections = "".join(f'<section class="problem" id="{esc(p["id"])}" aria-labelledby="{esc(p["id"])}-h"><h2 id="{esc(p["id"])}-h">{esc(p["name"])}</h2>'
+                       f'<div><ul>{"".join(answer(*row) for row in rows[:ANSWERS_OPEN])}</ul>{more(rows[ANSWERS_OPEN:])}</div></section>' for p, rows in answers)
+    listed = "".join(f'<li>{episode_image(e, large=True)}<div><h3><a href="{esc(e["page"])}">{esc(e.get("title") or e["id"])}</a></h3>'
+                     f'<div class="meta">{show_name(e)} · {esc(human_date(clock.publication_day(e["published"])))}</div>'
+                     + (f'<p>{esc(e["overview"])}</p>' if e.get("overview") else "") + '</div></li>' for e in eps)
+    body = (f'<div class="subject"><h1>{esc(group["name"])}</h1>'
+            + (f'<nav class="problem-picker" aria-label="Problems"><ul>{picker}</ul></nav>' if picker else "") + sections
+            + f'<section class="problem" id="episodes" aria-labelledby="episodes-h"><h2 id="episodes-h">{"Episode" if len(eps) == 1 else "Episodes"}</h2>'
+              f'<ul class="subject-episodes">{listed}</ul></section>'
+            + (f'<p class="subject-note">{esc(group["note"])}</p>' if group["note"] else "") + '</div>')
+    return page(f'{group["name"]} · {SITE}', body, group["id"], group["about"], md=md_of(subject_path(group)), updated=eps[0]["date"])
 
 
 # ---------------------------------------------------------------- Markdown
@@ -1375,7 +1473,7 @@ def run_md(r: dict, reg: dict) -> str:
     out = [f"# {title}", ""]
     jl = absu("/runs/" + quote(r["name"]) + "/claims.jsonl")
     out += [f"{ {'weekly': 'Weekly', 'scan': 'Scan'}.get(r['kind'], 'Daily')} issue: {plural(len(eps), 'episode')}, {plural(len(r['claims']), 'claim')}. "
-            f"[This issue as JSONL]({jl}){themes_json_md(r)} · [Site index]({absu('/llms.txt')})", "", NOTE, ""]
+            f"[This issue as JSONL]({jl}){themes_json_md(r)} · [Site index]({absu('/llms.txt')})", "", subject_note(r), ""]
     out += themes_md(r, reg, 2)
     for e in eps:
         take = e["reason"] if e.get("reason") and e["reason"] != e.get("title") else ""
@@ -1409,6 +1507,20 @@ def person_md(p: dict, reg: dict, prof: dict | None = None) -> str:
     out += [f"{plural(len(p['claims']), 'claim')} across {plural(n_ep, 'episode')}, latest {latest}. [HTML]({absu(person_path(p['slug']))}) · "
             f"[All people]({absu('/people.md')})", "", NOTE, ""]
     return doc(out + grouped_md(p["claims"], reg, 2))
+
+
+def subject_md(group: dict, eps: list[dict]) -> str:
+    out = [f'# {mt(group["name"])}', "", *([mt(group["about"]), ""] if group["about"] else []), *([mt(group["note"]), ""] if group["note"] else [])]
+    for p, rows in subject_answers(group, eps):
+        out += [f'## {mt(p["name"])}', ""]
+        for e, _, i in rows:
+            at = mlink(f'Watch from {fmt_ts(moment_of(e, i["start"]))}', url) if (url := editor_timestamp_url(e, i["start"])) else fmt_ts(i["start"])
+            out.append(f'- **{mt(i["title"])}** {mt(i["text"])} {mt(i.get("why_it_matters") or "")} — {mt(i["speaker"])}, '
+                       f'{mlink(e.get("show") or "episode", absu(md_of(e["page"])))} · {at}')
+        out.append("")
+    out += ["## Episodes", ""]
+    out += [f'- {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))} — {mt(e["show"])}, {e["date"]}' for e in eps]
+    return doc(out)
 
 
 def show_md(name: str, eps: list[dict], reg: dict, ent: ents.Entities) -> str:
@@ -1469,18 +1581,18 @@ def episode_md(e: dict) -> str:
     rated = f"Rated {e['score']}/10 as social commentary. " if e.get("influencer") else ""
     count = (f"{len(e['key_insights'])} key insights, {len(e.get('dense_summary') or [])} summary sections"
              if e.get("key_insights") else plural(len(e["claims"]), "claim"))
-    out += [f"{rated}{count}. Issues: {issues}. [HTML]({absu(e['page'])})", "", NOTE, ""]
+    out += [f"{rated}{count}. Issues: {issues}. [HTML]({absu(e['page'])})", "", subject_note(e), ""]
     if e.get("key_insights"):
         out += [mt(e.get("context") or ""), "", mt(e.get("overview") or ""), "", "## Key insights", ""]
         for item in e["key_insights"]:
             url = editor_timestamp_url(e, item["start"])
-            out += [f'- **{mt(item["title"])}** — {mt(item["text"])} {mt(item.get("why_it_matters") or "")} — {mt(item["speaker"])} · {mlink(fmt_ts(item["start"]), url)}']
+            out += [f'- **{mt(item["title"])}** — {mt(item["text"])} {mt(item.get("why_it_matters") or "")} — {mt(item["speaker"])} · {mlink(fmt_ts(moment_of(e, item["start"])), url)}']
             if item.get("inference"):
                 out += [f'  Editorial inference: {mt(item["inference"])}']
         out += ["", "## Dense summary", ""]
         for item in e.get("dense_summary") or []:
             url = editor_timestamp_url(e, item["start"])
-            out += [f'### {mlink(fmt_ts(item["start"]), url)} {mt(item["title"])}', "", mt(item["text"]), ""]
+            out += [f'### {mlink(fmt_ts(moment_of(e, item["start"])), url)} {mt(item["title"])}', "", mt(item["text"]), ""]
     else:
         out += [claim_md(c) for c in e["claims"]]
     if references := e.get("references"):
@@ -1489,7 +1601,7 @@ def episode_md(e: dict) -> str:
             meta = [ml(reference.get("source")), REFERENCE_LABELS.get(reference["relationship"], "")]
             if "start" in reference:
                 start = reference["start"]
-                meta.append(mlink(fmt_ts(start), editor_timestamp_url(e, start)))
+                meta.append(mlink(fmt_ts(moment_of(e, start)), editor_timestamp_url(e, start)))
             meta.extend(mlink(link["title"], link["url"]) for link in reference.get("supporting_urls", []))
             details = " · ".join(filter(None, meta))
             title = mlink(reference["title"], reference["url"])
@@ -1542,12 +1654,12 @@ def index_md(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
     if signals:
         out += [f"Market signals, every day: [Signals]({absu('/signals.md')}) ([index.json]({absu('/signals/index.json')})).", ""]
     if runs:
-        out += ["## Browse", "", f"- [Themes]({absu('/themes.md')})", f"- [Shows]({absu('/shows.md')})", f"- [Companies]({absu('/companies.md')})", f"- [{SENTIMENT_NAME}]({absu(md_of(SENTIMENT_PATH))}): the ranked board", f"- [{TAGS_NAME}]({absu(md_of(TAGS_PATH))}) ({len(pub)} tickers)", f"- [People]({absu('/people.md')}) ({len(people)})",
+        out += ["## Browse", "", *(f"- [{g['name']}]({absu(md_of(subject_path(g)))})" + (f": {mt(g['about'])}" if g["about"] else "") for g in SUBJECTS), f"- [Themes]({absu('/themes.md')})", f"- [Shows]({absu('/shows.md')})", f"- [Companies]({absu('/companies.md')})", f"- [{SENTIMENT_NAME}]({absu(md_of(SENTIMENT_PATH))}): the ranked board", f"- [{TAGS_NAME}]({absu(md_of(TAGS_PATH))}) ({len(pub)} tickers)", f"- [People]({absu('/people.md')}) ({len(people)})",
                 f"- [Episodes]({absu('/episodes.md')}) ({len(reg)})"] \
             + [f"- [{FEED_NAME}]({absu('/index.md')}): selected podcast episodes and creator videos, newest first"] \
             + ([f"- [{X_NAME}]({absu('/x.md')}): the day's edition from the X accounts Sigma follows"] if eds else []) + ["", "## Issues", ""]
         out += [f"- {mlink(issue_title(r), absu(run_md_path(r['name'])))}: {plural(len(shown(r)), 'episode')}, {plural(len(r['claims']), 'claim')}"
-                for r in runs if shown(r)]
+                for r in runs if shown(r) and not r.get("_subject")]
         top = feed_rows(reg, ireg)
         if top:
             out += ["", f"## {FEED_NAME}", ""]
@@ -1598,6 +1710,7 @@ def llms_txt(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
                 f"([JSONL]({absu('/runs/' + quote(r['name']) + '/claims.jsonl')}){themes_json_md(r)})" for r in runs if shown(r)]
         out.append("")
     out += ["## Indexes", "",
+            *(f"- [{g['name']}]({absu(md_of(subject_path(g)))}): {mt(g['about'] or g['name'])}" for g in SUBJECTS),
             f"- [{SENTIMENT_NAME}]({absu(md_of(SENTIMENT_PATH))}): the market, rates and credit, then US-listed tickers, ranked by how bullish or bearish the sources are, recent items counting most, "
             f"each linking to its claims ([JSON]({absu('/tickers.json')}): all {len(pub)} symbols with claim counts)",
             f"- [{TAGS_NAME}]({absu(md_of(TAGS_PATH))}): every ticker, person and company with a page",
@@ -1649,7 +1762,7 @@ def episode_json(e: dict) -> dict:
             "user_pick": bool(e.get("user_pick")), "score": e["score"], "reason": e["reason"], "topics": e.get("topics", []), "companies": list(e.get("edges", {})),
             "lenses": e.get("lenses", []), "image_url": e.get("image_url"), "show_image_url": e.get("show_image_url"),
             "key_insights": e.get("key_insights", []), "dense_summary": e.get("dense_summary", []),
-            **({"references": e["references"]} if e.get("references") else {}),
+            **({k: e[k] for k in ("references", "youtube_clock") if e.get(k)}),
             "context": e.get("context"), "overview": e.get("overview"), "transcript_source": e.get("transcript_source"), "editor_source": e.get("editor_source"),
             "page": absu(e["page"]) if e["page"] else None, "md": absu(md_of(e["page"])) if e["page"] else None}
 
@@ -1954,8 +2067,8 @@ def research_post_pages(posts: list[dict], emit, out: Path, sitemap: list[tuple]
 
 
 def build(published: Path, out: Path, base_url: str | None = None, entities_file: Path | None = None) -> dict:
-    global BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON
-    old = (BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON)
+    global BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON, SUBJECTS
+    old = (BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON, SUBJECTS)
     identity = load_site_identity(base_url=base_url)
     PICKS_LABEL, OPERATOR, ANALYTICS_ON = identity.picks_label, identity.operator, identity.analytics
     BASE_URL, SITE, MAKER, X_PROFILE = identity.base_url, identity.name, identity.maker, identity.x_profile
@@ -1979,7 +2092,7 @@ def build(published: Path, out: Path, base_url: str | None = None, entities_file
             if stage.exists():
                 shutil.rmtree(stage)
     finally:
-        BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON = old
+        BASE_URL, SITE, MAKER, X_PROFILE, SITE_YEAR, PICKS_LABEL, OPERATOR, ANALYTICS_ON, SUBJECTS = old
 
 
 def show_styles(path: Path) -> dict[str, str]:
@@ -1993,7 +2106,7 @@ def show_styles(path: Path) -> dict[str, str]:
 
 
 def _build(published: Path, out: Path, entities_file: Path, research_posts: list[dict] | None = None) -> dict:
-    global SITE_YEAR
+    global SITE_YEAR, SUBJECTS
     from . import same, transcript_publication
     from .catalog import replace_editorial
     trading_catalog = trading.load(published)
@@ -2021,7 +2134,10 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     shows = collect_shows(reg)
     ent = ents.load(entities_file)
     ent.lenses = {key: value for key, value in ent.lenses.items() if key == "signals"}
-    cos = build_companies(reg, annotate(reg, ent))
+    info = annotate(reg, ent)
+    apply_subjects(reg, runs, ent)
+    SUBJECTS = [g for g in ent.groups if not g["rated"] and subject_episodes(g, reg)]
+    cos = build_companies(reg, info)
     ireg = {k: v for k, v in social.items() if isinstance(v["score"], int) and k not in reg
             and (v.get("user_pick") or style.get(norm_show(v.get("show"))) != "interview")}
     if unscored := [e["title"][:60] for k, e in moved.items() if k not in ireg]:
@@ -2039,6 +2155,9 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     issue_of = {r["name"]: "" if run_redirect(r, home_days) else run_path(r["name"]) for r in runs}  # a claim links its issue only where the issue has a page
     for c in [c for r in runs for c in r["claims"] + r["influencer"]["claims"]] + [c for e in allreg.values() for c in e["claims"]]:
         c["_issue_path"] = issue_of.get(c.get("run"), "")
+        said_in = allreg.get(c.get("episode_id")) or {}
+        if said_in.get("youtube_clock") and isinstance(c.get("timestamp"), int):
+            c["link"] = editor_timestamp_url(said_in, c["timestamp"])
     hosted = {}
     withheld = transcript_publication.withheld(published.parent)
     for aliases in (merged, social_merged):
@@ -2113,6 +2232,9 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     if signals:
         write(out / file_of("/podcasts/"), redirect_page("/", PODCASTS_NAME, "/index.md"))
         write(out / "podcasts.md", doc([f"# {PODCASTS_NAME}", "", f"Moved to [the home page]({absu('/index.md')})."]))
+    for group in SUBJECTS:
+        rows = subject_episodes(group, reg)
+        emit(subject_path(group), subject_page(group, rows), subject_md(group, rows), rows[0]["date"])
     emit("/themes/", themes_page(runs), themes_index_md(runs, reg))
     emit("/shows/", shows_index(shows, ent), shows_md(shows, ent))
     emit(TAGS_PATH, tags_page(pub, people, cos, ent), tags_md(pub, people, cos))

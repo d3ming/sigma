@@ -220,6 +220,8 @@ def build_run(run_dir: Path, picks: list[dict], note: str | None = None, sources
         # The agent chose it on purpose, so a "replay" in the title is not a reason to drop it.
         if pick.get("user_pick"):
             row["user_pick"] = True
+        if pick.get("topics"):
+            row["topics"] = pick["topics"]
         row.update(rerun=False, matched=(pick.get("people") or []) + (pick.get("queries") or []))
         if hit:
             row["reused_from"] = hit[2]

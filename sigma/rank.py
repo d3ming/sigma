@@ -18,7 +18,7 @@ import random
 import re
 from pathlib import Path
 
-from . import ranked as ranking_rules, same, transcripts
+from . import entities, ranked as ranking_rules, same, transcripts
 
 ANCHOR_SECONDS = 30
 RANK_DIR = "rank"
@@ -108,6 +108,7 @@ def unprepped(run_dir: Path, manifest: dict) -> list[dict]:
     for f in [*(run_dir / RANK_DIR).glob("*-in.json"), run_dir / RANK_DIR / "stored.json", run_dir / RANK_DIR / "influencer-stored.json"]:
         if f.exists() and f.name != "eval-in.json":
             covered |= {r["episode_id"] for r in json.loads(f.read_text())}
+    covered |= entities.unrated_ids(run_dir, manifest)
     return [e for e in manifest["episodes"] if scorable(run_dir, e) and e["episode_id"] not in covered]
 
 
@@ -203,7 +204,8 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
     from . import library
 
     man = json.loads((run_dir / "manifest.json").read_text())
-    all_rows = [e for e in man["episodes"] if scorable(run_dir, e)]
+    unrated = entities.unrated_ids(run_dir, man)
+    all_rows = [e for e in man["episodes"] if scorable(run_dir, e) and e["episode_id"] not in unrated]
     rows = [e for e in all_rows if not is_influencer(e)]
     irows = [e for e in all_rows if is_influencer(e)]
     out = run_dir / RANK_DIR
@@ -229,7 +231,7 @@ def prep(run_dir: Path, batches: int = 4, rescore: bool = False, eval_n: int = 0
         by_id = {e["episode_id"]: e for e in rows}
         sample = [_item(run_dir, out, by_id[i]) for i in _eval_sample(out, reuse, eval_n, run_dir.name)]
         _write_in(out, "eval", sample)
-    return {"transcribed": len(rows), "without_transcript": len(man["episodes"]) - len(all_rows), "batches": n_batches,
+    return {"transcribed": len(rows), "without_transcript": len(man["episodes"]) - len(all_rows) - len(unrated), "unrated": len(unrated), "batches": n_batches,
             "to_score": to_score, "stored": len(reuse), "eval": len(sample),
             **{c: sum(r.get("score_check") == c for r in reuse + ireuse) for c in ("unverifiable", "mismatch")},
             "influencer": len(irows), "influencer_batches": in_batches, "influencer_to_score": in_to_score, "influencer_stored": len(ireuse)}
@@ -318,7 +320,8 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
         raise ValueError(f"{', '.join(wrong[:5])}: " + (
             "not an influencer episode; it is scored in a batch-N file under prompts/rank.md" if influencer else
             "an influencer episode; it is scored in an influencer-N file under prompts/rank-influencer.md"))
-    seen_ids, rows2 = set(), []
+    unrated = entities.unrated_ids(run_dir, man)
+    seen_ids, rows2 = set(unrated), []
     for r in rows:
         if r["episode_id"] not in seen_ids:
             seen_ids.add(r["episode_id"])
@@ -341,11 +344,12 @@ def merge(run_dir: Path, ranked_by: str, week_of: str | None = None, ranking: bo
             r["transcript"] = rec
     eps = [{**{k: r[k] for k in ("episode_id", "title", "url", "source", "tier", "published", "score", "reason", "claims")},
             **{k: r[k] for k in ("scored_in", "transcript", "score_check") if r.get(k)}, "rank": i} for i, r in enumerate(ranked, 1)]
-    with_text = [e for e in man["episodes"] if scorable(run_dir, e)]
+    with_text = [e for e in man["episodes"] if scorable(run_dir, e) and e["episode_id"] not in unrated]
     apart = sum(is_influencer(e) for e in with_text)
-    untranscribed = len(man["episodes"]) - len(with_text)
+    untranscribed = len(man["episodes"]) - len(with_text) - len(unrated)
     notes = (f"{len(man['episodes'])} episodes fetched; {len(eps)} with transcripts are ranked and {untranscribed} had no usable "
              f"transcript and are not ranked, so audio-only shows are underrepresented."
+             + (f" {len(unrated)} are on a subject that is not rated." if unrated else "")
              + (f" {apart} influencer episodes are scored apart." if apart and not influencer else "")
              + (f" {sum(1 for e in eps if e.get('scored_in'))} keep the score they were given when first scored."
                 if any(e.get("scored_in") for e in eps) else "")

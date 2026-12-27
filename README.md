@@ -47,7 +47,9 @@ To look up recorded episodes, publication links and transcripts, use [the agent 
 
 For an explicitly requested public Pick, run `sigma custom-run <name> --url <episode-url>`, then follow the printed transcription
 and status commands. This records a user pick without adding a source or scheduling future episodes. Picks retain their
-independent rating; Find's picks filter includes episodes below the homepage rating floor. Set `picks_label` in private
+independent rating, unless the main subject (`--topic`, or the first topic of the write-up) belongs to a topic group marked
+`"rated": false` in `entities.json`. Those episodes are never scored, stay off the home feed and get their own page at
+`/<group id>/`, listed by the group's `problems`. Find's picks filter includes episodes below the homepage rating floor. Set `picks_label` in private
 `site.json` to name that filter and its episode badges. `--picks` still accepts a candidate JSON list.
 
 Research lists special reports and articles. Set `"kind": "special-report"` in `research/posts/<slug>.json` to put a post in the report library. Add the slug to `research/index.json` only after the maintainer approves that draft. An invalid listed post stops the build.

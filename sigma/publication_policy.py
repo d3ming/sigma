@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 MIN_SCORE = 4
-EDITOR_FIELDS = ("key_insights", "dense_summary", "context", "overview", "editor_source", "topics", "references")
+EDITOR_FIELDS = ("key_insights", "dense_summary", "context", "overview", "editor_source", "topics", "references", "youtube_clock")
 
 
 @contextmanager

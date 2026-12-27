@@ -32,7 +32,7 @@ FILES = ("selected.json", "report.json", "report.md", "ranked.json", "scores.jso
 STANCES = "stances.jsonl"
 MAX_BYTES = 1_000_000  # a published file this large is almost certainly not a report; keep it out of git
 EPISODE_KEYS = ("episode_id", "title", "source", "tier", "style", "published", "url", "youtube_id", "transcript_url",
-                "has_transcript", "transcript_source", "excluded", "image_url", "show_image_url", "user_pick", "speakers")
+                "has_transcript", "transcript_source", "excluded", "image_url", "show_image_url", "user_pick", "speakers", "topics")
 
 
 LINK_KEYS = ("youtube_url", "apple_url", "spotify_url", "spotify_kind")
@@ -55,11 +55,11 @@ def episodes(manifest: dict, found: dict | None = None, edits: dict | None = Non
 
 def listed_ids(run_dir: Path) -> list[str]:
     """Episodes the published files show, the only ones worth looking links up for: those in ranked.json, report.json,
-    selected.json or scores-influencer.json (Social lists every episode with its YouTube link, so a creator's podcast-feed copy
+    selected.json, editor.json or scores-influencer.json (Social lists every episode with its YouTube link, so a creator's podcast-feed copy
     needs the lookup too), and those in scores.json that have claims (a daily's claims come from it)."""
     ids: list[str] = []
     for name, needs_claims in (("ranked.json", False), ("report.json", False), ("selected.json", False),
-                               ("scores-influencer.json", False), ("scores.json", True)):
+                               ("editor.json", False), ("scores-influencer.json", False), ("scores.json", True)):
         try:
             data = json.loads((run_dir / name).read_text())
         except (OSError, ValueError):

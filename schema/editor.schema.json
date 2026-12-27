@@ -101,6 +101,11 @@
             "string",
             "null"
           ]
+        },
+        "problem": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional. The entities.json problem this insight gives a person something to do about; the subject's page lists it there."
         }
       }
     },
@@ -149,6 +154,16 @@
         "source_sha256": {
           "type": "string",
           "pattern": "^[a-f0-9]{64}$"
+        },
+        "youtube_clock": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["video", "offset"],
+          "description": "Optional, for a transcript of the podcast audio. The show's own YouTube video of the episode and how many seconds later than that video the transcript's clock runs, measured on matching words at the start, middle and end.",
+          "properties": {
+            "video": {"type": "string", "pattern": "^[A-Za-z0-9_-]{11}$"},
+            "offset": {"type": "integer"}
+          }
         },
         "context": {
           "type": "string"

@@ -165,7 +165,7 @@ def rank_prep(args) -> None:
     r = prep(Path(args.run), args.batches, rescore=args.rescore, eval_n=args.eval)
     print(f"[rank-prep] {r['to_score']} of {r['transcribed']} transcribed episodes to score in {r['batches']} batches under "
           f"{args.run}/rank; {r['stored']} keep their stored score ({r['without_transcript']} without a transcript are not "
-          f"scored)." + (f" rank/eval-in.json: {r['eval']} stored episodes to re-score blind." if r["eval"] else "")
+          f"scored)." + (f" {r['unrated']} are on a subject that is not rated and are left out." if r["unrated"] else "") + (f" rank/eval-in.json: {r['eval']} stored episodes to re-score blind." if r["eval"] else "")
           + (f" {r['influencer_to_score']} of {r['influencer']} influencer episodes to score in {r['influencer_batches']} rank/influencer-N-in.json "
              f"batches (prompts/rank-influencer.md); {r['influencer_stored']} keep their stored score." if r["influencer"] else "")
           + " Give each file to a reader (prompts/rank.md); save its output as rank/<name>-out.json, then run rank-merge."
@@ -344,6 +344,12 @@ def custom_run_cmd(args) -> None:
         picks = [pick]
     else:
         picks = custom.load_picks(args.picks)
+    if args.topic:
+        from .entities import load
+
+        if unknown := set(args.topic) - load().topic_names.keys():
+            sys.exit(f"[custom-run] unknown topic ids {sorted(unknown)}; entities.json topic_names lists them")
+        picks = [{**p, "topics": args.topic} for p in picks]
     r = custom.build_run(run_dir, picks, args.note, args.sources, new=args.new)
     n = len(json.loads((run_dir / "manifest.json").read_text())["episodes"])
     print(f"[custom-run] {run_dir}: +{r['added']} new ({r['reused']} reused a transcript from another run, "
@@ -647,6 +653,7 @@ def _main(argv=None):
     cr_input.add_argument("--url", help="one YouTube or Apple episode URL, recorded as a user pick")
     cr_input.add_argument("--notes-only", metavar="URL", help="ingest a YouTube or Apple episode for private notes without marking it as a user pick")
     cr_input.add_argument("--picks", help="JSON list of candidates, as `find --json` prints them (filtered by the agent)")
+    cr.add_argument("--topic", action="append", metavar="ID", help="what the episode is about, main subject first (repeat for more; ids from entities.json); an episode on a subject that is not rated is then never scored")
     cr.add_argument("--new", action="store_true", help="save it as its own episode even when its title, people, date and length match a saved one")
     cr.add_argument("--note", help="why this run exists; stored in the manifest")
     cr.add_argument("--runs", default=str(data_root() / "runs"))

@@ -725,6 +725,26 @@ def test_user_pick_survives_newer_issue_without_changing_rating_floor():
     assert '/find/?picks=1' in site.episode_page(e)
 
 
+def test_an_episode_on_an_unrated_subject_shows_no_rating_and_leaves_the_investing_feed():
+    """Stated owner rule: an episode whose main subject is not investing has no rating at all; an investing one that only touches it keeps its own."""
+    from sigma import entities
+
+    ent = entities.Entities(topic_names={"parenting": "Parenting", "ai": "AI"}, groups=[
+        {"id": "parenting", "name": "Parenting", "topics": ["parenting"], "rated": False, "about": "", "note": "", "problems": []},
+        {"id": "tech", "name": "Tech", "topics": ["ai"], "rated": True, "about": "", "note": "", "problems": []}])
+    rows = {"rss:home": ["parenting", "ai"], "rss:chips": ["ai", "parenting"]}
+    run = {"name": "r", "kind": "custom", "date": "2026-10-30", "episodes": [], "claims": [], "rubric": 1,
+           "meta": {i: {"episode_id": i, "title": i, "source": "Show", "published": "2026-10-30", "user_pick": True, "topics": t} for i, t in rows.items()},
+           "scored": [{"episode_id": i, "score": 8, "reason": "Moves a stock"} for i in rows]}
+    reg = catalog.build_episodes([run])
+    site.annotate(reg, ent)
+    site.apply_subjects(reg, [run], ent)
+    shown = {i: site.episode_json(e) for i, e in reg.items()}
+    assert (shown["rss:home"]["score"], shown["rss:home"]["reason"], shown["rss:chips"]["score"]) == (None, None, 8)
+    assert "/10" not in site.episode_page(reg["rss:home"]) and "/10" in site.episode_page(reg["rss:chips"])
+    assert [e["id"] for e in site.feed_rows(reg)] == ["rss:chips"]
+
+
 def test_creator_pick_retains_its_editorial_when_an_interview_copy_exists(tmp_path):
     pub = tmp_path / "published"
     make_published(pub)
