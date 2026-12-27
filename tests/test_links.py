@@ -366,7 +366,7 @@ def test_published_files_and_the_site_carry_the_links_and_nothing_private(tmp_pa
     ej = json.loads((out / "episodes.json").read_text())["episodes"][0]
     assert (ej["youtube_url"], ej["apple_url"], ej["spotify_url"], ej["spotify_kind"]) == tuple(FULL[k] for k in ("youtube_url", "apple_url", "spotify_url", "spotify_kind"))
     claim = json.loads((out / "claims.jsonl").read_text().splitlines()[0])
-    assert claim["link"] == FULL["youtube_url"] + "&t=90s" and claim["apple_url"] == FULL["apple_url"]  # a deep link prefers YouTube
+    assert claim["link"] == FULL["youtube_url"] and claim["apple_url"] == FULL["apple_url"]  # stated rule: no start time on a video the transcript was not made from
     none = build_site(tmp_path / "none", {})
     assert 'class="listen"' not in (none / "runs/2026-10-17-weekly/index.html").read_text()
     md = (none / "runs/2026-10-17-weekly.md").read_text()

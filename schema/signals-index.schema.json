@@ -150,7 +150,7 @@
      },
      "link": {
       "type": "string",
-      "description": "podcast: the video or episode link at the moment (&t=<seconds>); X: the post"
+      "description": "podcast: the video or episode link, with &t=<seconds> only when the video is known to run on the timestamp's clock; X: the post"
      },
      "timestamp_s": {
       "type": "integer",

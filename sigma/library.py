@@ -13,6 +13,7 @@ from urllib.parse import quote
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .links import yt_id
 from .paths import data_root
 
 CHUNK_SECONDS = 60
@@ -118,6 +119,9 @@ def _ticker(t: str) -> str:
     return t if t.lower().startswith("private:") else t.upper()
 
 
+START = re.compile(r"[?&]t=\d+s?(?=&|$)")
+
+
 def ts_link(url: str | None, ts: int | None) -> str | None:
     """Deep link to a moment: YouTube watch URLs get &t=<s>s; anything else stays the page URL."""
     if not url:
@@ -127,6 +131,20 @@ def ts_link(url: str | None, ts: int | None) -> str | None:
     if ts is not None and "youtu.be/" in url:
         return f"{url}{'&' if '?' in url else '?'}t={int(ts)}"
     return url
+
+
+def opens_at_a_time(url: str | None) -> bool:
+    return bool(yt_id(url)) and bool(START.search(url))
+
+
+def moment_link(row: dict, link: str | None, ts: int | None) -> str | None:
+    """`link`, opening at `ts` only when that video is known to share the timestamps' clock: `row`, the episode's row in the run the
+    timestamp comes from, says its transcript was made from that same video. Podcast audio carries ads and cuts the video does
+    not, and a matching length does not rule them out, so any other link loses its start time."""
+    if not link or not (video := yt_id(link)):
+        return link
+    own = "youtube" in str(row.get("transcript_source") or "").lower() and row.get("youtube_id") == video
+    return ts_link(START.sub("", link), ts if own else None)
 
 
 def _transcript_url(row: dict) -> str | None:

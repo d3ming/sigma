@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import claimdedupe, clock
-from .library import run_date
+from .library import moment_link, run_date
 from .links import is_episode_link, yt_id
 from .manifest import kind as run_kind
 from .markup import safe_url
@@ -74,13 +74,15 @@ def scored_here(e: dict, run: str) -> bool:
 
 
 def own_links(claims: list[dict], meta: dict[str, dict]) -> None:
-    """Give each claim the links found for its own recording after it was written (in place). This runs before copies of an episode
-    are merged, so a timestamp never points into the other copy's video."""
+    """Give each claim the links found for its own recording after it was written, with a start time only where that recording's
+    timestamps fit the video (in place). This runs before copies of an episode are merged, so a timestamp never points into the
+    other copy's video."""
     for c in claims:
         m = meta.get(c.get("episode_id")) or {}
         if m.get("youtube_url") and not c.get("youtube_url"):
             c["youtube_url"] = m["youtube_url"]
-            c["link"] = ts_link(m["youtube_url"], c.get("timestamp"))
+            c["link"] = m["youtube_url"]
+        c["link"] = moment_link(m, c.get("link"), c.get("timestamp"))
         for k in ("apple_url", "spotify_url", "spotify_kind"):
             if m.get(k) and not c.get(k):
                 c[k] = m[k]
@@ -158,8 +160,11 @@ def load_run(d: Path) -> dict | None:
                               "novelty": c.get("novelty"), "verifiable": c.get("verifiable"), "link": ""}
                              for e in own for c in e.get("claims") or [] if isinstance(c, dict) and c.get("claim")]}
     own_links(influencer["claims"], imeta)
+    themes = load_themes(d) if ranked else None
+    for ev in (ev for t in (themes or {}).get("themes", []) for ev in evidence_of(t)):
+        ev["link"] = moment_link(meta.get(ev.get("episode_id")) or {}, ev.get("link"), ev.get("timestamp"))
     return {"name": name, "kind": kind, "title": title, "date": date_, "until": (manifest.get("window") or {}).get("until"), "episodes": eps, "claims": claims, "dir": d, "meta": meta,
-            "influencer": influencer, "themes": load_themes(d) if ranked else None, "scored": scored,
+            "influencer": influencer, "themes": themes, "scored": scored,
             "rubric": (ranked or (scores if isinstance(scores, dict) else None) or {}).get("rubric") or 1}
 
 

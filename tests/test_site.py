@@ -75,10 +75,12 @@ def make_people(root):
     run_manifest(d, "daily")
     (d / "report.json").write_text(json.dumps({"date": "2026-01-12", "episodes": [{"episode_id": "rss:eee", "headline": "AWS"}]}))
     base = {"episode_id": "rss:eee", "title": "Jassy on AWS", "show": "Show E", "published": "2026-01-11", "date": "2026-01-11",
-            "run": d.name, "url": "https://example.com/e", "youtube_url": "https://www.youtube.com/watch?v=abc",
-            "transcript_url": "https://www.youtube.com/watch?v=abc", "tier": 1, "novelty": 3, "verifiable": 2, "score": 9}
+            "run": d.name, "url": "https://example.com/e", "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
+            "transcript_url": "https://www.youtube.com/watch?v=abcdefghijk", "tier": 1, "novelty": 3, "verifiable": 2, "score": 9}
+    (d / "episodes.json").write_text(json.dumps([{"episode_id": "rss:eee", "title": "Jassy on AWS", "source": "Show E", "has_transcript": True,
+                                                  "youtube_id": "abcdefghijk", "transcript_source": "youtube-captions"}]))
     rows = [{**base, "speaker": "Andy Jassy (Amazon CEO)", "timestamp": 1506, "text": "Capacity is sold out", "tickers": ["AMZN", "NVDA"],
-             "link": "https://www.youtube.com/watch?v=abc&t=1506s"},
+             "link": "https://www.youtube.com/watch?v=abcdefghijk&t=1506s"},
             {**base, "speaker": "host", "timestamp": 10, "text": "Welcome back", "tickers": [], "link": "https://example.com/e"}]
     (d / "claims.jsonl").write_text("".join(json.dumps(r) + "\n" for r in rows))
 
@@ -160,7 +162,7 @@ def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
     assert "/claims.jsonl" in llms and "/llms-full.txt" in llms and "/tickers/NVDA.md" in llms
     full = (out / "llms-full.txt").read_text()
     assert full.index("Jan 13, 2026") < full.index("Jan 12, 2026") < full.index("Jan 9, 2026") < full.index("Week of Jan 5, 2026")
-    assert "Capacity is sold out — **Andy Jassy (Amazon CEO)**, [25:06](https://www.youtube.com/watch?v=abc&t=1506s)" in full
+    assert "Capacity is sold out — **Andy Jassy (Amazon CEO)**, [25:06](https://www.youtube.com/watch?v=abcdefghijk&t=1506s)" in full
     for f in out.rglob("*.html"):  # every page has a Markdown twin, announced in its head
         if f.name.endswith(".claims.html"):  # bare fragments a home-page row loads, not pages
             continue
@@ -214,7 +216,7 @@ def test_site_people_shows_and_claim_ids(tmp_path):
     assert e["claims"] == 2 and e["issues"] == ["2026-01-12-daily"]
     assert next(x for x in eps if x["episode_id"] == "rss:bbb")["page"] is None  # listed, but it has no claims
     ep_md = (out / "episodes/rss_eee.md").read_text()
-    assert "Welcome back" in ep_md and "Capacity is sold out" in ep_md and "[YouTube](https://www.youtube.com/watch?v=abc)" in ep_md
+    assert "Welcome back" in ep_md and "Capacity is sold out" in ep_md and "[YouTube](https://www.youtube.com/watch?v=abcdefghijk)" in ep_md
     shows = {s["show"]: s for s in json.loads((out / "shows.json").read_text())["shows"]}
     assert shows["Show E"]["claims"] == 2 and shows["Show E"]["episodes"][0]["episode_id"] == "rss:eee"
     show_html = (out / "shows/show-e.html").read_text()

@@ -7,6 +7,8 @@ from datetime import date
 from pathlib import Path
 
 from . import clock, creators, signals_sentiment, stance, tickers
+from .catalog import read_json
+from .library import moment_link
 
 MAX_AGE_DAYS = 30
 UNSCORED_QUALITY = 0.6                               # an episode with no score, and every X post; else score / 10
@@ -35,8 +37,12 @@ def collect(published: Path, episodes: dict, us: dict, labels: dict) -> list[dic
     takes an episode's tickers from the run that has them. The first copy of an item wins."""
     runs = sorted((p for p in Path(published).iterdir() if p.is_dir() and (p / "claims.jsonl").exists()),
                   key=lambda p: p.name if DATED.match(p.name) else "", reverse=True)  # a custom run's free name ranks last
-    claims = [(d.name, c, stance.claim_key(c.get("episode_id"), c.get("timestamp"), c.get("text")))
-              for d in runs for c in stance.read_jsonl(d / "claims.jsonl")]
+    claims = []
+    for d in runs:
+        rows = {e["episode_id"]: e for e in read_json(d / "episodes.json", [])}
+        for c in stance.read_jsonl(d / "claims.jsonl"):
+            c["link"] = moment_link(rows.get(c.get("episode_id")) or {}, c.get("link"), c.get("timestamp"))
+            claims.append((d.name, c, stance.claim_key(c.get("episode_id"), c.get("timestamp"), c.get("text"))))
     owner: dict = {}
     for run, c, key in claims:
         for lab in labels.get(key, []):

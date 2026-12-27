@@ -25,6 +25,8 @@ from .site_config import load as load_site_identity
 from .catalog import (LINK_FIELDS, build_episodes, claim_date, claim_ts, enrich, episode_path, evidence_of, is_private, load_runs,
                       merge_same_episodes, person_path, person_slug, public_tickers, slug, social_listed, ticker_path, ts_link,
                       uniq_claims)
+from .library import opens_at_a_time
+from .links import yt_id
 from .markup import MONTHS, doc, esc, file_of, fmt_ts, human_date, md_of, ml, mlink, mt, plural, safe_url, write
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -197,13 +199,21 @@ def ticker_chip(t: str) -> str:
     return f'<a class="chip" href="/tickers/{esc(quote(slug(t)))}.html">{esc(t)}</a>'
 
 
+def in_audio(at: str) -> str:
+    return f"{at} in the audio"
+
+
+def untimed_label(link: str) -> str:
+    return "Video" if yt_id(link) else "Episode"
+
+
 def claim_li(c: dict, show_ep: bool = False) -> str:
     ts = fmt_ts(c.get("timestamp"))
     link = safe_url(c.get("link"))
     stamp = ""
     if ts:
         stamp = (f'<a class="ts" href="{esc(link)}" rel="noopener noreferrer" aria-label="Open at {esc(ts)}">{esc(ts)}</a>'
-                 if link else f'<span class="ts">{esc(ts)}</span>')
+                 if opens_at_a_time(link) else f'<span class="ts">{esc(in_audio(ts))}</span>{ext_link(link, untimed_label(link))}')
     tk = "".join(ticker_chip(t) for t in c.get("tickers") or [] if isinstance(t, str))
     who = f'<b>{esc(c.get("speaker"))}</b>' if c.get("speaker") else ""
     ep = ""
@@ -465,7 +475,7 @@ def moment_of(e: dict, start: int) -> int:
 def editor_stamp(e: dict, item: dict) -> str:
     label = f'{fmt_ts(moment_of(e, item["start"]))}–{fmt_ts(moment_of(e, item["end"]))}'
     url = editor_timestamp_url(e, item["start"])
-    return f'<a class="ts" href="{esc(url)}" rel="noopener noreferrer">{esc(label)}</a>' if url else f'<span class="ts">{esc(label)}</span>'
+    return f'<a class="ts" href="{esc(url)}" rel="noopener noreferrer">{esc(label)}</a>' if url else f'<span class="ts">{esc(in_audio(label))}</span>'
 
 
 def key_insights_html(e: dict, anchor: bool = False) -> str:
@@ -499,7 +509,7 @@ def references_html(e: dict) -> str:
         if "start" in reference:
             start = reference["start"]
             at = fmt_ts(moment_of(e, start))
-            meta.append(ext_link(editor_timestamp_url(e, start), at, "ts") or at)
+            meta.append(ext_link(editor_timestamp_url(e, start), at, "ts") or in_audio(at))
         meta.extend(ext_link(link["url"], link["title"]) for link in reference.get("supporting_urls", []))
         details = " · ".join(filter(None, meta))
         foot = f'<div class="meta">{details}</div>' if details else ""
@@ -1329,7 +1339,7 @@ def subject_page(group: dict, eps: list[dict]) -> str:
     def answer(e: dict, n: int, i: dict, folded: bool) -> str:
         url, at = editor_timestamp_url(e, i["start"]), esc(fmt_ts(moment_of(e, i["start"])))
         moment = (f'<a class="moment" href="{esc(url)}" rel="noopener noreferrer" aria-label="Watch from {at}: {esc(i["title"])}">Watch from {at}</a>'
-                  if url else f'<span class="ts">{at} in the audio</span>')
+                  if url else f'<span class="ts">{in_audio(at)}</span>')
         why = f'<p>{esc(i["why_it_matters"])}</p>' if i.get("why_it_matters") else ""
         body = (f'<p>{esc(i["text"])}</p>{why}'
                 f'<div class="answer-by"><span><b>{esc(i["speaker"])}</b>, <a href="{esc(e["page"])}#insight-{n}">{esc(e.get("show") or "episode")}</a></span>{moment}</div>')
@@ -1353,13 +1363,17 @@ def subject_page(group: dict, eps: list[dict]) -> str:
 # ---------------------------------------------------------------- Markdown
 
 
+def moment_md(at: str, link: str) -> str:
+    return mlink(at, link) if opens_at_a_time(link) else in_audio(at) + (f" ({mlink(untimed_label(link).lower(), link)})" if link else "")
+
+
 def claim_md(c: dict) -> str:
     tail = []
     if c.get("speaker"):
         tail.append("**" + mt(c["speaker"]).replace("*", "") + "**")
     ts = fmt_ts(c.get("timestamp"))
     if ts:
-        tail.append(mlink(ts, safe_url(c.get("link"))))
+        tail.append(moment_md(ts, safe_url(c.get("link"))))
     tk = []
     for t in c.get("tickers") or []:
         if isinstance(t, str) and t:
@@ -1449,7 +1463,7 @@ def themes_md(r: dict, reg: dict, level: int) -> list[str]:
             who = "**" + mt(ev["speaker"]).replace("*", "") + "**" if ev.get("speaker") else ""
             title_md = mlink(ev["episode_title"], absu(md_of(ep_page)) if ep_page else "") if ev.get("episode_title") else ""
             where = ", ".join(x for x in [who, mt(ev.get("show")) if ev.get("show") else "",
-                                          mlink(ts, ev.get("link")) if ts else "", title_md] if x)
+                                          moment_md(ts, safe_url(ev.get("link"))) if ts else "", title_md] if x)
             out.append(f"- {mt(ev.get('claim'))} — {where}" if where else f"- {mt(ev.get('claim'))}")
         out.append("")
     return out
@@ -1510,7 +1524,7 @@ def subject_md(group: dict, eps: list[dict]) -> str:
     for p, rows in subject_answers(group, eps):
         out += [f'## {mt(p["name"])}', ""]
         for e, _, i in rows:
-            at = mlink(f'Watch from {fmt_ts(moment_of(e, i["start"]))}', url) if (url := editor_timestamp_url(e, i["start"])) else fmt_ts(i["start"])
+            at = mlink(f'Watch from {fmt_ts(moment_of(e, i["start"]))}', url) if (url := editor_timestamp_url(e, i["start"])) else in_audio(fmt_ts(i["start"]))
             out.append(f'- **{mt(i["title"])}** {mt(i["text"])} {mt(i.get("why_it_matters") or "")} — {mt(i["speaker"])}, '
                        f'{mlink(e.get("show") or "episode", absu(md_of(e["page"])))} · {at}')
         out.append("")
@@ -1582,13 +1596,13 @@ def episode_md(e: dict) -> str:
         out += [mt(e.get("context") or ""), "", mt(e.get("overview") or ""), "", "## Key insights", ""]
         for item in e["key_insights"]:
             url = editor_timestamp_url(e, item["start"])
-            out += [f'- **{mt(item["title"])}** — {mt(item["text"])} {mt(item.get("why_it_matters") or "")} — {mt(item["speaker"])} · {mlink(fmt_ts(moment_of(e, item["start"])), url)}']
+            out += [f'- **{mt(item["title"])}** — {mt(item["text"])} {mt(item.get("why_it_matters") or "")} — {mt(item["speaker"])} · {moment_md(fmt_ts(moment_of(e, item["start"])), url)}']
             if item.get("inference"):
                 out += [f'  Editorial inference: {mt(item["inference"])}']
         out += ["", "## Dense summary", ""]
         for item in e.get("dense_summary") or []:
             url = editor_timestamp_url(e, item["start"])
-            out += [f'### {mlink(fmt_ts(moment_of(e, item["start"])), url)} {mt(item["title"])}', "", mt(item["text"]), ""]
+            out += [f'### {moment_md(fmt_ts(moment_of(e, item["start"])), url)} {mt(item["title"])}', "", mt(item["text"]), ""]
     else:
         out += [claim_md(c) for c in e["claims"]]
     if references := e.get("references"):
@@ -1597,7 +1611,7 @@ def episode_md(e: dict) -> str:
             meta = [ml(reference.get("source")), REFERENCE_LABELS.get(reference["relationship"], "")]
             if "start" in reference:
                 start = reference["start"]
-                meta.append(mlink(fmt_ts(moment_of(e, start)), editor_timestamp_url(e, start)))
+                meta.append(moment_md(fmt_ts(moment_of(e, start)), editor_timestamp_url(e, start)))
             meta.extend(mlink(link["title"], link["url"]) for link in reference.get("supporting_urls", []))
             details = " · ".join(filter(None, meta))
             title = mlink(reference["title"], reference["url"])
@@ -1683,7 +1697,8 @@ def llms_txt(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
     n_claims = sum(len(r["claims"]) for r in runs)
     out = ["# Sigma", "", "> " + SUMMARY, "",
            f"{plural(sum(bool(shown(r)) for r in runs), 'issue')}, {plural(len(reg), 'episode')}, {plural(n_claims, 'claim')} so far. A claim is one falsifiable sentence, paraphrased from "
-           "the episode, with the speaker, tickers and a link that opens the episode at that moment (YouTube when known). "
+           "the episode, with the speaker, the time and tickers. A link with a start time (`t=`) opens the video at that moment. A link without one "
+           "opens the episode from its beginning, and the time is in the podcast audio, which can differ from the video. "
            "Claims are what a speaker said, not verified facts and not investment advice; cite speaker, show, date and the link.", "",
            "How to use: for a broad question read all of llms-full.txt. For one ticker open /tickers/SYM.md "
            "(for example /tickers/NVDA.md). For one person open /people/first-last.md (names are in people.json). "
@@ -2152,7 +2167,7 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
     for c in [c for r in runs for c in r["claims"] + r["influencer"]["claims"]] + [c for e in allreg.values() for c in e["claims"]]:
         c["_issue_path"] = issue_of.get(c.get("run"), "")
         said_in = allreg.get(c.get("episode_id")) or {}
-        if said_in.get("youtube_clock") and isinstance(c.get("timestamp"), int):
+        if said_in.get("youtube_clock") and isinstance(c.get("timestamp"), int) and not opens_at_a_time(c.get("link")):
             c["link"] = editor_timestamp_url(said_in, c["timestamp"])
     hosted = {}
     withheld = transcript_publication.withheld(published.parent)
