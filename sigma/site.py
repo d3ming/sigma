@@ -23,9 +23,9 @@ from . import research as public_research
 from .paths import data_root
 from .site_config import load as load_site_identity
 from .catalog import (LINK_FIELDS, build_episodes, claim_date, claim_ts, enrich, episode_path, evidence_of, is_private, load_runs,
-                      merge_same_episodes, person_path, person_slug, public_tickers, slug, social_listed, ticker_path, ts_link,
+                      merge_same_episodes, person_path, person_slug, public_tickers, slug, social_listed, ticker_path,
                       uniq_claims)
-from .library import opens_at_a_time
+from .library import moment_link, opens_at_a_time
 from .links import yt_id
 from .markup import MONTHS, doc, esc, file_of, fmt_ts, human_date, md_of, ml, mlink, mt, plural, safe_url, write
 
@@ -460,16 +460,13 @@ def episode_image(e: dict, large: bool = False) -> str:
 
 
 def editor_timestamp_url(e: dict, start: int) -> str:
-    if clock_ := e.get("youtube_clock"):
-        return ts_link(f'https://www.youtube.com/watch?v={clock_["video"]}', max(0, start - clock_["offset"]))
-    if "youtube" not in str(e.get("editor_source") or "").lower():
-        return ""
-    return ts_link(safe_url(e.get("_editor_youtube_url", e.get("youtube_url"))), start)
+    clock_ = e.get("_editor_clock")
+    return moment_link(clock_, f'https://www.youtube.com/watch?v={clock_["video"]}', start) if clock_ else ""
 
 
 def moment_of(e: dict, start: int) -> int:
     """`start` on the clock of the recording editor_timestamp_url opens."""
-    return max(0, start - e["youtube_clock"]["offset"]) if e.get("youtube_clock") else start
+    return max(0, start - e["_editor_clock"]["offset"]) if e.get("_editor_clock") else start
 
 
 def editor_stamp(e: dict, item: dict) -> str:

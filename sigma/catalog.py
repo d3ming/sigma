@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import claimdedupe, clock
-from .library import moment_link, run_date
+from .library import moment_link, run_date, video_clock
 from .links import is_episode_link, yt_id
 from .manifest import kind as run_kind
 from .markup import safe_url
@@ -81,8 +81,7 @@ def own_links(claims: list[dict], meta: dict[str, dict]) -> None:
         m = meta.get(c.get("episode_id")) or {}
         if m.get("youtube_url") and not c.get("youtube_url"):
             c["youtube_url"] = m["youtube_url"]
-            c["link"] = m["youtube_url"]
-        c["link"] = moment_link(m, c.get("link"), c.get("timestamp"))
+            c["link"] = moment_link(video_clock(m), m["youtube_url"], c.get("timestamp"))
         for k in ("apple_url", "spotify_url", "spotify_kind"):
             if m.get(k) and not c.get(k):
                 c[k] = m[k]
@@ -102,7 +101,7 @@ def load_run(d: Path) -> dict | None:
         if row.get("has_transcript"):
             row["_transcript_id"] = eid
         if row.get("key_insights"):
-            row["_editor_youtube_url"] = safe_url(row.get("youtube_url"))
+            row["_editor_clock"] = video_clock(row)
     # Influencer episodes (creators who pick stocks) are scored apart, in scores-influencer.json. Everything about them is
     # split off here, so no interview ranking, show, company, person or count below can see one.
     iscores = read_json(d / "scores-influencer.json")
@@ -160,11 +159,8 @@ def load_run(d: Path) -> dict | None:
                               "novelty": c.get("novelty"), "verifiable": c.get("verifiable"), "link": ""}
                              for e in own for c in e.get("claims") or [] if isinstance(c, dict) and c.get("claim")]}
     own_links(influencer["claims"], imeta)
-    themes = load_themes(d) if ranked else None
-    for ev in (ev for t in (themes or {}).get("themes", []) for ev in evidence_of(t)):
-        ev["link"] = moment_link(meta.get(ev.get("episode_id")) or {}, ev.get("link"), ev.get("timestamp"))
     return {"name": name, "kind": kind, "title": title, "date": date_, "until": (manifest.get("window") or {}).get("until"), "episodes": eps, "claims": claims, "dir": d, "meta": meta,
-            "influencer": influencer, "themes": themes, "scored": scored,
+            "influencer": influencer, "themes": load_themes(d) if ranked else None, "scored": scored,
             "rubric": (ranked or (scores if isinstance(scores, dict) else None) or {}).get("rubric") or 1}
 
 
@@ -273,11 +269,6 @@ def uniq_claims(claims: list[dict]) -> list[dict]:
     return out
 
 
-def ts_link(url: str, ts) -> str:
-    """Deep link to a moment: a YouTube watch URL gets &t=<s>s; anything else stays as it is."""
-    return f"{url}&t={ts}s" if isinstance(ts, int) and "youtube.com/watch" in url else url
-
-
 def public_tickers(c: dict) -> list[str]:
     seen = []
     for t in c.get("tickers") or []:
@@ -355,7 +346,7 @@ def enrich(runs: list[dict], base_url: str) -> dict:
     return people
 
 
-EDITOR_PROJECTION = (*EDITOR_FIELDS, "_editor_youtube_url", "_hosted_source")
+EDITOR_PROJECTION = (*EDITOR_FIELDS, "_editor_clock", "_hosted_source")
 CLAIM_IDENTITY = ("title", "show", "published", "url", "youtube_url", "transcript_url")
 
 
@@ -490,7 +481,7 @@ def build_episodes(runs: list[dict]) -> dict:
                 if edit.get("key_insights") and (not episode.get("key_insights") or
                                                 (edit.get("user_pick") and eid not in picked_edits)):
                     replace_editorial(episode, edit)
-                    episode["_editor_youtube_url"] = edit.get("_editor_youtube_url") or ""
+                    episode["_editor_clock"] = edit.get("_editor_clock")
                     episode["_hosted_source"] = transcript_source
                     if edit.get("user_pick"):
                         picked_edits.add(eid)

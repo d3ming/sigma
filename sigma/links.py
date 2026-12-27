@@ -547,7 +547,8 @@ LOOKUP_WORKERS = 4
 
 def listen_links(rows: list[dict], shows: dict, srcs: dict | None = None, *, get=get_json, fetch=get_text, ytsearch: bool = True,
                  run=None, spotify_fetch=_spotify_page, failed: set | None = None) -> dict:
-    """Per-episode listen links for publishing: {episode_id: {youtube_url, apple_url, spotify_url, spotify_kind}}, only keys
+    """Per-episode listen links for publishing: {episode_id: {youtube_url, youtube_length, apple_url, spotify_url, spotify_kind}},
+    only keys
     that were found. `rows` carry title, show/source, published and whatever the manifest knows (youtube_id, url, description,
     guid, audio_url); `shows` is show_links by lower-case name, `srcs` sources.yaml by lower-case name. Every link is strict:
     YouTube needs what yt_matches asks for, Apple a guid/enclosure or near-exact title and date, a Spotify episode the
@@ -589,6 +590,13 @@ def listen_links(rows: list[dict], shows: dict, srcs: dict | None = None, *, get
             try:
                 if (u := fn()):
                     res[key] = u
+            except Exception as exc:
+                failures.append(exc)
+        if res.get("youtube_url") and ep.get("media_seconds") and "youtube" not in (ep.get("transcript_source") or ""):
+            video = yt_id(res["youtube_url"])
+            try:
+                if seconds := _secs(yt_facts(video, run_)[1]):
+                    res["youtube_length"] = {"video": video, "seconds": round(seconds)}
             except Exception as exc:
                 failures.append(exc)
         try:

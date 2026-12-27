@@ -759,7 +759,7 @@ def test_creator_pick_retains_its_editorial_when_an_interview_copy_exists(tmp_pa
     (old / "ranked.json").write_text(json.dumps(old_rank))
     rows = json.loads((creator / "episodes.json").read_text())
     video = "https://www.youtube.com/watch?v=Abcdefgh123"
-    rows[0].update(user_pick=True, youtube_url=video, editor_source="YouTube audio",
+    rows[0].update(user_pick=True, youtube_url=video, youtube_id="Abcdefgh123", transcript_source="YouTube audio", editor_source="YouTube audio",
                    key_insights=[{"title": "Check the timing", "text": "Wait for the setup.",
                                   "speaker": "host", "start": 95, "end": 105}])
     (creator / "episodes.json").write_text(json.dumps(rows))

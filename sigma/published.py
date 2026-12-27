@@ -32,10 +32,10 @@ FILES = ("selected.json", "report.json", "report.md", "ranked.json", "scores.jso
 STANCES = "stances.jsonl"
 MAX_BYTES = 1_000_000  # a published file this large is almost certainly not a report; keep it out of git
 EPISODE_KEYS = ("episode_id", "title", "source", "tier", "style", "published", "url", "youtube_id", "transcript_url",
-                "has_transcript", "transcript_source", "excluded", "image_url", "show_image_url", "user_pick", "speakers", "topics")
+                "has_transcript", "transcript_source", "media_seconds", "excluded", "image_url", "show_image_url", "user_pick", "speakers", "topics")
 
 
-LINK_KEYS = ("youtube_url", "apple_url", "spotify_url", "spotify_kind")
+LINK_KEYS = ("youtube_url", "youtube_length", "apple_url", "spotify_url", "spotify_kind")
 
 
 def episodes(manifest: dict, found: dict | None = None, edits: dict | None = None) -> list[dict]:
@@ -205,7 +205,7 @@ def _export_claims(run_dir: Path, run_name: str, listed: list[dict]) -> list[dic
     """The run's claims, each on the video its episode's row in `listed` (episodes.json) names, or on none when that has none."""
     from . import library
 
-    videos = {row["episode_id"]: row.get("youtube_url") for row in listed}
+    listed_rows = {row["episode_id"]: row for row in listed}
 
     with tempfile.TemporaryDirectory(prefix="sigma-publication-check-") as temp:
         db = Path(temp) / "library.sqlite"
@@ -214,9 +214,9 @@ def _export_claims(run_dir: Path, run_name: str, listed: list[dict]) -> list[dic
         for row in library.query_claims(db=db, limit=0):
             row.pop("transcript_path", None)
             row["run"] = run_name
-            if row.get("episode_id") in videos:
-                youtube = videos[row["episode_id"]]
-                row["youtube_url"], row["link"] = youtube, library.ts_link(youtube or row.get("url"), row.get("timestamp"))
+            if episode := listed_rows.get(row.get("episode_id")):
+                youtube = episode.get("youtube_url")
+                row["youtube_url"], row["link"] = youtube, library.moment_link(library.video_clock(episode), youtube or row.get("url"), row.get("timestamp"))
             rows.append(row)
     return rows
 
@@ -325,6 +325,10 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
             spotify_kind = cached.get("spotify_kind")
             if spotify_kind is not None and (spotify_kind not in {"show", "episode"} or not cached.get("spotify_url")):
                 raise ValueError(f"[published] episodes.json has an invalid link cache for {public_run.name}")
+            length = cached.get("youtube_length")
+            if length is not None and not (isinstance(length, dict) and set(length) == {"video", "seconds"} and isinstance(length["video"], str)
+                                           and isinstance(length["seconds"], int) and length["seconds"] > 0):
+                raise ValueError(f"[published] episodes.json has an invalid link cache for {public_run.name}")
             for key in ("youtube_url", "apple_url", "spotify_url"):
                 if key in cached and not _valid_cached_link(key, cached[key], spotify_kind):
                     raise ValueError(f"[published] episodes.json has an invalid link cache for {public_run.name}")
@@ -343,9 +347,7 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
             from . import themes
 
             try:
-                expected_themes = themes.export(source_run, youtube_urls={
-                    row["episode_id"]: row["youtube_url"] for row in actual_episodes if row.get("youtube_url")
-                })
+                expected_themes = themes.export(source_run, rows={row["episode_id"]: row for row in actual_episodes})
                 actual_themes = json.loads(public_themes.read_text(encoding="utf-8"))
             except (OSError, ValueError, json.JSONDecodeError) as exc:
                 raise ValueError(f"[published] themes.json source check failed for {public_run.name}") from exc
@@ -693,8 +695,7 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
     edits = editor.load(run_dir)
     found = resolve_links(run_dir, manifest, previous, resolver)
     listed = episodes(manifest, found, edits)
-    youtube = {e["episode_id"]: u for e in listed if (u := e.get("youtube_url"))}
-    resolved_themes = themes.export(run_dir, top=top, youtube_urls=youtube)
+    resolved_themes = themes.export(run_dir, top=top, rows={e["episode_id"]: e for e in listed})
     rows = _export_claims(run_dir, dest.name, listed)
     if problems := restated_problems(rows, f"published/{dest.name}"):  # the publish gate: ingest merges these, so this means a bug
         raise ValueError("[published] the same point is listed twice:\n" + "\n".join(problems[:10]))

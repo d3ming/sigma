@@ -28,8 +28,9 @@ def make_run(root: Path, name="2026-10-20", claim="Nvidia HBM supply is sold out
     (run / "ep2.md").write_text("## Transcript\n\n[0:00:05] Amazon Trainium demand is rising.\n")
     (run / "manifest.json").write_text(json.dumps({"run_at": "2026-10-20T10:00:00", "kind": "weekly", "episodes": [
         {"episode_id": "ep1", "file": "ep1.md", "title": "Jensen Huang on HBM", "source": "Show A", "tier": 1,
-         "published": "2026-10-19", "url": "https://a.example/ep1", "youtube_id": "abc123", "has_transcript": True,
-         "fallback_text": False, "transcript_source": "podcast:transcript", "transcript_url": "https://a.example/ep1.vtt"},
+         "published": "2026-10-19", "url": "https://a.example/ep1", "youtube_id": "abcdefghijk", "has_transcript": True,
+         "fallback_text": False, "transcript_source": "whisper (75 min)", "transcript_url": "https://a.example/ep1.vtt", "media_seconds": 4500,
+         "listen_links": {"youtube_length": {"video": "abcdefghijk", "seconds": 4501}}},
         {"episode_id": "ep2", "file": "ep2.md", "title": "Trainium demand", "source": "Show B", "tier": 2,
          "published": "2026-10-10", "url": "https://b.example/ep2", "has_transcript": True}]}))
     (run / "ranked.json").write_text(json.dumps({"week_of": "2026-10-19", "run_dir": str(run), "ranked_by": "t", "episodes": [
@@ -45,7 +46,7 @@ def make_run(root: Path, name="2026-10-20", claim="Nvidia HBM supply is sold out
         "key_insights": ["One.", "Two.", "Three."], "essential": [
             {"episode_id": "ep1", "headline": "Jensen on HBM", "show": "Show A", "guests": "Jensen Huang"}], "episodes": [
         {"episode_id": "ep1", "headline": "Jensen on HBM", "url": "https://a.example/ep1",
-         "youtube_url": "https://www.youtube.com/watch?v=abc123",
+         "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
          "signal": [{"text": "Oracle capex doubles next year.", "speaker": "Jensen Huang", "timestamp": 30},
                     {"text": "Oracle capex doubles next year.", "speaker": "Jensen Huang", "timestamp": 30},
                     {"text": "Oracle capex doubles next year.", "speaker": "Jensen Huang", "timestamp": 30}],
@@ -115,7 +116,11 @@ def test_query_by_ticker_person_date_show_and_text(tmp_path, lib):
     assert lib("query", "--text", 'AND OR "unterminated NEAR(') == []  # FTS syntax in the text is not an error
     assert lib("query")[0]["matched_by"] is None
     c = lib("query", "--text", "HBM")[0]
-    assert c["link"] == "https://www.youtube.com/watch?v=abc123&t=70s"
+    assert c["link"] == "https://www.youtube.com/watch?v=abcdefghijk&t=70s"
+    # stated rule: only the length of the audio that was transcribed counts, to the second; never the one a feed advertises
+    video = {"youtube_length": {"video": "abcdefghijk", "seconds": 4501}, "transcript_source": "whisper (75 min)"}
+    assert library.video_clock({**video, "media_seconds": 4500}) == {"video": "abcdefghijk", "offset": 0}
+    assert library.video_clock({**video, "media_seconds": 4499}) is None and library.video_clock({**video, "duration": 4501}) is None
     assert c["transcript_url"] == "https://a.example/ep1.vtt" and c["transcript_path"].endswith("ep1.md")
     assert lib("query", "--person", "Jassy")[0]["link"] == "https://b.example/ep2"
     validator().validate(lib("query", "--limit", "0"))
@@ -196,13 +201,13 @@ def test_a_later_run_without_a_transcript_keeps_what_an_earlier_run_found(tmp_pa
     row = con.execute("SELECT * FROM episodes WHERE episode_id='ep1'").fetchone()
     con.close()
     assert row["has_transcript"] == 1 and row["transcript_path"].endswith("ep1.md")
-    assert row["youtube_url"].endswith("abc123") and row["url"] == "https://a.example/ep1" and row["tier"] == 1 and row["score"] == 8
+    assert row["youtube_url"].endswith("abcdefghijk") and row["url"] == "https://a.example/ep1" and row["tier"] == 1 and row["score"] == 8
     before = lib("stats")
     main(["library", "ingest", str(w), "--db", lib.db])  # re-ingest in either order stays idempotent and still preserves
     main(["library", "ingest", str(root / "2026-10-20"), "--db", lib.db])
     after = lib("stats")
     assert before["transcript_chunks"] == after["transcript_chunks"] and before["episodes"] == after["episodes"]
-    assert lib("query", "--text", "HBM")[0]["youtube_url"].endswith("abc123")
+    assert lib("query", "--text", "HBM")[0]["youtube_url"].endswith("abcdefghijk")
 
 
 def test_reading_while_an_ingest_holds_the_write_lock_and_a_missing_library(tmp_path, lib):

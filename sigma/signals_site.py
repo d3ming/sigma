@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Callable
 
 from . import signals_sentiment
-from .library import moment_link
 from .markup import doc, esc, file_of, human_date, md_of, ml, mlink, mt, plural, safe_url, write
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -50,11 +49,6 @@ def load(published: Path) -> tuple[dict, dict]:
         except (OSError, ValueError):
             continue
         if isinstance(d, dict) and d.get("date") == f.stem and isinstance(d.get("signals"), list):
-            rows = {e["episode_id"]: e for p in published.glob(f"{f.stem}*/episodes.json")
-                    for e in json.loads(p.read_text(encoding="utf-8")) if e.get("transcript_source")}
-            for s in d["signals"]:
-                if s.get("source_kind") != "x":
-                    s["link"] = moment_link(rows.get(s.get("source_id")) or {}, s.get("link"), s.get("timestamp_s"))
             days[f.stem] = d
     idx = {}
     try:

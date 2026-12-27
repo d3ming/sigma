@@ -139,7 +139,7 @@ def test_stated_rule_home_insights_and_detail_summary_are_separate():
                "published": "2026-01-01", "url": "https://example.invalid/episode", "page": "/episodes/rss_edit.html",
                "score": 7, "reason": "A useful conversation", "claims": [], "runs": [], "youtube_url": "https://www.youtube.com/watch?v=abcdefghijk",
                "apple_url": None, "spotify_url": None, "spotify_kind": None, "transcript_url": None,
-               "key_insights": [insight], "dense_summary": [section], "editor_source": "whisper (youtube audio)",
+               "key_insights": [insight], "dense_summary": [section], "editor_source": "whisper (youtube audio)", "_editor_clock": {"video": "abcdefghijk", "offset": 0},
                "show_image_url": "https://example.invalid/show.jpg"}
     fragment, detail = site.claims_fragment(episode), site.episode_page(episode)
     assert "Homepage insight text" in fragment and section["text"] not in fragment
@@ -154,6 +154,6 @@ def test_stated_rule_home_insights_and_detail_summary_are_separate():
     assert encoded["key_insights"] == [insight] and encoded["dense_summary"] == [section]
     assert encoded["show_image_url"] == episode["show_image_url"]
     assert "## Key insights" in site.episode_md(episode) and section["text"] in site.episode_md(episode)
-    podcast = {**episode, "editor_source": "whisper podcast audio"}
+    podcast = {**episode, "editor_source": "whisper podcast audio", "_editor_clock": None}
     assert "t=12s" not in site.claims_fragment(podcast) and "t=0s" not in site.episode_page(podcast)
     assert "t=12s" not in site.episode_md(podcast)

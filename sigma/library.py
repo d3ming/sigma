@@ -45,7 +45,9 @@ CREATE TABLE IF NOT EXISTS scores (
 PRAGMA user_version = 2;
 """
 # Columns added after the first release; connect(write=True) adds them to an older file.
-COLUMNS = {"episodes": (("reason", "TEXT"), ("scored_run", "TEXT"), ("scored_rubric", "INTEGER")),
+COLUMNS = {"episodes": (("reason", "TEXT"), ("scored_run", "TEXT"), ("scored_rubric", "INTEGER"), ("clock_video", "TEXT"),
+                        ("clock_offset", "INTEGER")),
+           "claims": (("clock_video", "TEXT"), ("clock_offset", "INTEGER")),
            "scores": (("rubric", "INTEGER"), ("style", "TEXT"), ("transcript_sha256", "TEXT"), ("transcript_end", "INTEGER"),
                       ("media_seconds", "INTEGER"))}  # rubric: version of prompts/rank.md (influencer rows: rank-influencer.md);
 # a missing one is version 1. style: NULL or 'interview' for the episode score, 'influencer' for influencer episodes,
@@ -137,14 +139,29 @@ def opens_at_a_time(url: str | None) -> bool:
     return bool(yt_id(url)) and bool(START.search(url))
 
 
-def moment_link(row: dict, link: str | None, ts: int | None) -> str | None:
-    """`link`, opening at `ts` only when that video is known to share the timestamps' clock: `row`, the episode's row in the run the
-    timestamp comes from, says its transcript was made from that same video. Podcast audio carries ads and cuts the video does
-    not, and a matching length does not rule them out, so any other link loses its start time."""
+SAME_LENGTH = 1
+
+
+def video_clock(row: dict) -> dict | None:
+    """{"video", "offset"} when that video is known to run `offset` seconds behind the timestamps of `row`, an episode's row in the
+    run they come from: its youtube_clock was measured, its transcript was made from that video, or the audio it was made from is as
+    long as the video to the second. The advertised length does not count: ads make the real file longer. None when nothing shows it."""
+    if clock := row.get("youtube_clock"):
+        return {"video": clock["video"], "offset": clock["offset"]}
+    if "youtube" in str(row.get("transcript_source") or "").lower():
+        return {"video": row["youtube_id"], "offset": 0} if row.get("youtube_id") else None
+    media, length = row.get("media_seconds"), row.get("youtube_length") or {}
+    if media and length and abs(media - length["seconds"]) <= SAME_LENGTH:
+        return {"video": length["video"], "offset": 0}
+    return None
+
+
+def moment_link(clock: dict | None, link: str | None, ts: int | None) -> str | None:
+    """`link`, opening at `ts` only when it is the video of `clock` (video_clock); any other video link loses its start time."""
     if not link or not (video := yt_id(link)):
         return link
-    own = "youtube" in str(row.get("transcript_source") or "").lower() and row.get("youtube_id") == video
-    return ts_link(START.sub("", link), ts if own else None)
+    known = clock and clock["video"] == video and ts is not None
+    return ts_link(START.sub("", link), max(0, ts - clock["offset"]) if known else None)
 
 
 def _transcript_url(row: dict) -> str | None:
@@ -210,6 +227,7 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
         report = ranked = influencer = {}
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
 
+    edits = {e["episode_id"]: e for e in (_read(run_dir / "editor.json") or {}).get("episodes", [])}
     eps: dict[str, dict] = {}
     for row in manifest.get("episodes", []):
         yid = row.get("youtube_id")
@@ -217,6 +235,8 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
             "title": row.get("title"), "show": row.get("source"), "published": _day(row.get("published")),
             "url": row.get("url"), "youtube_url": f"https://www.youtube.com/watch?v={yid}" if yid else None,
             "transcript_url": _transcript_url(row), "tier": row.get("tier"), "score": None,
+            "clock": video_clock({**row, **(row.get("listen_links") or {}), **edits.get(row["episode_id"], {})}),
+            "links": row.get("listen_links") or {},
             "file": row.get("file") if row.get("has_transcript") and not row.get("fallback_text") else None,
         }
     own = {}  # episode_id -> (score, reason) for episodes this run scored; a weekly reuses stored scores (scored_in)
@@ -241,6 +261,9 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
                      ("transcript_url", e.get("transcript_url"))):
             if v and (k == "youtube_url" or not d.get(k)):
                 d[k] = v
+    for d in eps.values():
+        if "youtube_url" in d.get("links", {}):
+            d["youtube_url"] = d["links"]["youtube_url"]
     for e in report.get("essential", []):
         d = eps.get(e["episode_id"])
         if d is not None:
@@ -294,6 +317,10 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
                         (eid, d.get("title"), d.get("show"), d.get("published"), d.get("url"), d.get("youtube_url"),
                          d.get("transcript_url"), str(path) if has_t else None, int(has_t), d.get("tier"), None,
                          run, filed, now))
+            if "youtube_url" in d.get("links", {}) and not d["youtube_url"]:
+                con.execute("UPDATE episodes SET youtube_url=NULL WHERE episode_id=?", (eid,))
+            if has_t:
+                con.execute("UPDATE episodes SET clock_video=?, clock_offset=? WHERE episode_id=?", (*_clock_columns(d), eid))
             if has_t and transcripts:
                 _drop_chunks(con, eid)
                 for ts, text in chunk_transcript(path.read_text(errors="replace")):
@@ -314,8 +341,8 @@ def ingest_run(run_dir: str | Path, db: str | Path | None = None, transcripts: b
         for eid, source, text, speaker, ts, tickers, nov, ver, score in claims:
             d = eps.get(eid, {})
             cur = con.execute("INSERT INTO claims(episode_id, run, run_date, date, source, text, speaker, timestamp, novelty, "
-                              "verifiable, score) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                              (eid, run, filed, d.get("published") or filed, source, text, speaker, ts, nov, ver, score))
+                              "verifiable, score, clock_video, clock_offset) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                              (eid, run, filed, d.get("published") or filed, source, text, speaker, ts, nov, ver, score, *_clock_columns(d)))
             con.execute("INSERT INTO claims_fts(rowid, text, speaker, title) VALUES (?,?,?,?)",
                         (cur.lastrowid, text, speaker or "", d.get("title") or ""))
             con.executemany("INSERT INTO claim_tickers VALUES (?,?)", [(cur.lastrowid, t) for t in dict.fromkeys(tickers)])
@@ -447,6 +474,15 @@ def fts_query(text: str) -> str:
     return " ".join(f'"{p}"' for p in parts)
 
 
+def _clock_columns(episode: dict) -> tuple:
+    clock = episode.get("clock") or {}
+    return clock.get("video"), clock.get("offset")
+
+
+def _clock(r: sqlite3.Row) -> dict | None:
+    return {"video": r["clock_video"], "offset": r["clock_offset"]} if r["clock_video"] else None
+
+
 def _claim_row(r: sqlite3.Row, tickers: list[str], matched_by: str | None = None) -> dict:
     yt = r["youtube_url"]
     return {
@@ -454,7 +490,7 @@ def _claim_row(r: sqlite3.Row, tickers: list[str], matched_by: str | None = None
         "tier": r["tier"], "speaker": r["speaker"], "timestamp": r["timestamp"], "text": r["text"], "tickers": tickers,
         "novelty": r["novelty"], "verifiable": r["verifiable"], "source": r["source"], "run": r["run"],
         "score": r["score"], "url": r["url"], "youtube_url": yt, "transcript_url": r["transcript_url"],
-        "link": ts_link(yt or r["url"], r["timestamp"]), "transcript_path": r["transcript_path"],
+        "link": moment_link(_clock(r), yt or r["url"], r["timestamp"]), "transcript_path": r["transcript_path"],
         "matched_by": matched_by,
     }
 
@@ -553,7 +589,7 @@ def search_transcripts(db, text: str, since=None, until=None, person=None, limit
     """Best-matching ~60 s transcript windows, with a snippet and a link to the moment."""
     con = connect(db)
     sql = ("SELECT k.episode_id, k.ts, snippet(chunks_fts, 0, '**', '**', ' ... ', 40) AS snip, e.title, e.show, e.url, "
-           "e.youtube_url, e.transcript_url, e.transcript_path, e.published, e.tier FROM chunks_fts "
+           "e.youtube_url, e.transcript_url, e.transcript_path, e.published, e.tier, e.clock_video, e.clock_offset FROM chunks_fts "
            "JOIN chunks k ON k.id=chunks_fts.rowid LEFT JOIN episodes e ON e.episode_id=k.episode_id WHERE chunks_fts MATCH ?")
     args = [fts_query(text)]
     if since:
@@ -574,7 +610,7 @@ def search_transcripts(db, text: str, since=None, until=None, person=None, limit
         args.append(limit)
     out = [{"episode_id": r["episode_id"], "title": r["title"], "show": r["show"], "published": r["published"],
             "tier": r["tier"], "timestamp": r["ts"], "snippet": r["snip"], "url": r["url"], "youtube_url": r["youtube_url"],
-            "transcript_url": r["transcript_url"], "link": ts_link(r["youtube_url"] or r["url"], r["ts"]),
+            "transcript_url": r["transcript_url"], "link": moment_link(_clock(r), r["youtube_url"] or r["url"], r["ts"]),
             "transcript_path": r["transcript_path"]} for r in con.execute(sql, args)]
     con.close()
     return out

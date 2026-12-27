@@ -281,7 +281,7 @@ def test_published_files_and_the_site_carry_the_links_and_nothing_private(tmp_pa
     assert "private" not in (dest / "episodes.json").read_text() and "/Users/" not in (dest / "episodes.json").read_text()
     claims = [json.loads(line) for line in (dest / "claims.jsonl").read_text().splitlines()]
     b = next(c for c in claims if c["episode_id"] == "rss:b")
-    assert b["youtube_url"] == "https://www.youtube.com/watch?v=bbbbbbbbbbb" and b["link"].endswith("bbbbbbbbbbb&t=61s")
+    assert b["youtube_url"] == "https://www.youtube.com/watch?v=bbbbbbbbbbb" and b["link"].endswith("bbbbbbbbbbb")
     before = {p.name: p.read_bytes() for p in dest.iterdir() if p.is_file()}
     manifest = json.loads((run / "manifest.json").read_text())
     for title in ("our portfolio allocations", "our\nportfolio: NVDA 25%", "our\tportfolio: NVDA 25%",

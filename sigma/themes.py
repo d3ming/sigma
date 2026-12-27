@@ -155,7 +155,7 @@ def check_run(run_dir: str | Path, ranked: dict | None = None, top: int | None =
     return themes, *check(themes, ranked, run_dir, top)
 
 
-def resolve(themes: dict, ranked: dict, youtube_urls: dict | None = None) -> dict:
+def resolve(themes: dict, ranked: dict, rows: dict | None = None) -> dict:
     """The published form of a valid themes.json: each evidence item carries its claim text, speaker, show, episode title,
     timestamp and a link to the moment, and each theme says how many of the ranked episodes it came up in."""
     eps = {e["episode_id"]: e for e in ranked["episodes"]}
@@ -166,7 +166,8 @@ def resolve(themes: dict, ranked: dict, youtube_urls: dict | None = None) -> dic
         for item in t["evidence"]:
             e = eps[item["episode_id"]]
             c = e["claims"][item["claim_index"]]
-            link = library.ts_link((youtube_urls or {}).get(e["episode_id"]) or e.get("url") or None, c["timestamp"])
+            row = (rows or {}).get(e["episode_id"]) or {}
+            link = library.moment_link(library.video_clock(row), row.get("youtube_url") or e.get("url") or None, c["timestamp"])
             ev.append({"episode_id": e["episode_id"], "claim_index": item["claim_index"], "claim": c["claim"], "speaker": c["speaker"],
                        "show": e["source"], "episode_title": e["title"], "timestamp": c["timestamp"], "link": link})
         out.append({"title": t["title"], "summary": t["summary"], "stance": t["stance"],
@@ -175,7 +176,7 @@ def resolve(themes: dict, ranked: dict, youtube_urls: dict | None = None) -> dic
     return {"week_of": themes["week_of"], "run": themes["run"], "headline": themes["headline"], "themes": out}
 
 
-def export(run_dir: str | Path, top: int | None = None, youtube_urls: dict | None = None) -> dict | None:
+def export(run_dir: str | Path, top: int | None = None, rows: dict | None = None) -> dict | None:
     """The resolved themes for published/<run>/themes.json, or None when the run has no themes.json.
     Raises ThemesError (one line per problem) when the file is invalid, so nothing is written from a bad file."""
     run_dir = Path(run_dir)
@@ -184,4 +185,4 @@ def export(run_dir: str | Path, top: int | None = None, youtube_urls: dict | Non
     themes, errors, _ = check_run(run_dir, top=top)
     if errors:
         raise ThemesError("\n".join(errors))
-    return resolve(themes, ranked_mod.load(run_dir / "ranked.json"), youtube_urls)
+    return resolve(themes, ranked_mod.load(run_dir / "ranked.json"), rows)
