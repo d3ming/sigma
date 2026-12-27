@@ -485,9 +485,13 @@ def edit_cmd(args) -> None:
 
 
 def entities_cmd(args) -> None:
-    from . import entities
+    from . import entities, guide
 
     entities.check_cmd(args)
+    try:
+        guide.check(data_root(), data_root() / "runs")
+    except ValueError as e:
+        sys.exit(str(e))
 
 
 def library_cmd(args) -> None:
@@ -787,7 +791,7 @@ def _main(argv=None):
     si.add_argument("--out", default="dist")
     si.add_argument("--published", default=str(data_root() / "published"))
     si.add_argument("--base-url", default=None, help="public origin for absolute URLs (env SIGMA_BASE_URL)")
-    en = sub.add_parser("entities", help="entities.json (topics, companies, people, lenses): list what is missing")
+    en = sub.add_parser("entities", help="entities.json (topics, companies, people, lenses): list what is missing, and check the subject guides")
     esub = en.add_subparsers(dest="ent_cmd", required=True)
     ecom = argparse.ArgumentParser(add_help=False)
     ecom.add_argument("--file", help="entities file (default entities.json)")

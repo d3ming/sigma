@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Subject guide",
+  "description": "What to do about each problem on an unrated subject's page: short steps, each resting on full tips taken from published episodes. prompts/guide.md holds the writing standard.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "guests", "tips", "problems"],
+  "properties": {
+    "version": { "const": 1 },
+    "guests": {
+      "type": "object",
+      "description": "Every named speaker and who they are, in the show's own words.",
+      "additionalProperties": { "$ref": "#/$defs/text" }
+    },
+    "tips": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/tip" } },
+    "problems": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/problem" } }
+  },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1, "pattern": "^[^\"—]+$" },
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["speaker", "episode_id", "spans"],
+      "properties": {
+        "speaker": { "$ref": "#/$defs/text" },
+        "episode_id": { "$ref": "#/$defs/text" },
+        "start": { "type": "integer", "minimum": 0, "description": "Transcript second the link opens at; the first span's start when left out." },
+        "spans": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Transcript seconds the tip rests on. Every quote must be spoken inside one of them.",
+          "items": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } }
+        }
+      }
+    },
+    "tip": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "updated", "title", "sources", "do"],
+      "anyOf": [{ "required": ["example"] }, { "required": ["our_example"] }],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "updated": { "type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$", "description": "Day the tip was added or last changed. The newest one is the page's Updated date." },
+        "title": { "$ref": "#/$defs/text" },
+        "sources": { "type": "array", "minItems": 1, "description": "The guest who gives the tip first, then anyone else it credits.", "items": { "$ref": "#/$defs/source" } },
+        "do": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+        "say": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+        "example": { "$ref": "#/$defs/text", "description": "The guest's own example." },
+        "our_example": { "$ref": "#/$defs/text", "description": "Ours, shown under that label. Never about sleep, feeding, health or safety." },
+        "notes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["label", "text"],
+            "properties": { "label": { "$ref": "#/$defs/text" }, "text": { "$ref": "#/$defs/text" } }
+          }
+        }
+      }
+    },
+    "problem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "groups"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id", "description": "The page's #link. Never change one that is published." },
+        "name": { "$ref": "#/$defs/text" },
+        "guests_only": { "const": true, "description": "Set on sleep, feeding, health and safety problems: no example of ours is allowed under them." },
+        "groups": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["when", "steps"],
+            "properties": {
+              "when": { "$ref": "#/$defs/text" },
+              "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+            }
+          }
+        }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["do", "tips"],
+      "properties": {
+        "do": { "$ref": "#/$defs/text", "description": "The action, in one line." },
+        "more": { "$ref": "#/$defs/text" },
+        "say": { "type": "array", "minItems": 1, "description": "The guest's exact words, without quote marks.", "items": { "$ref": "#/$defs/text" } },
+        "ours": { "$ref": "#/$defs/text", "description": "Our own example, shown under that label." },
+        "tips": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
+      }
+    }
+  }
+}

@@ -333,7 +333,7 @@ footer{border-top:1px solid var(--line);padding:20px 0 34px}
 operator.json  site.json
 runs/&lt;run&gt;/   manifest.json  *.md (transcripts)  rank/  ranked.json  scores*.json
               themes.json  editor.json  edits/
-published/    research/  x/  requests/
+published/    research/  x/  requests/  guides/ (one per unrated subject)
 library.sqlite  same-episodes.json  transcript-withheld.json  withheld.json
 feed_cache/   (conditional-GET cache, private-words verdicts, show art)
 events/       &lt;Pacific date&gt;.jsonl</pre></details>
@@ -350,7 +350,7 @@ events/       &lt;Pacific date&gt;.jsonl</pre></details>
       <tr><td>Fetch and audio</td><td data-label="Modules"><code>fetch · transcribe · whisper · cohere · heavy · triage</code></td><td data-label="Owns">Run folders, transcript order, budgets, prefetch, decoding, the speech lock.</td></tr>
       <tr><td>Identity and copies</td><td data-label="Modules"><code>same · transcripts · claimdedupe · manifest</code></td><td data-label="Owns">Same-recording decisions, best-copy choice, repeated claims, locked manifest writes.</td></tr>
       <tr><td>Judgment plumbing</td><td data-label="Modules"><code>rank · ranked · status · report · speakers · themes · stance · scoreeval · scoreaudit</code></td><td data-label="Owns">Batches, merges, next action, score validation and audits.</td></tr>
-      <tr><td>Editing</td><td data-label="Modules"><code>edit · editor · eval_editor · article · board</code></td><td data-label="Owns">Editor drafts and their checks, editor evaluation, posts.</td></tr>
+      <tr><td>Editing</td><td data-label="Modules"><code>edit · editor · eval_editor · guide · article · board</code></td><td data-label="Owns">Editor drafts and their checks, editor evaluation, subject guides, posts.</td></tr>
       <tr><td>Grounding and privacy</td><td data-label="Modules"><code>grounding · private_words · publication_policy · transcript_publication · published · coverage</code></td><td data-label="Owns">Evidence checks, export, freeze, withholding, no-dropped-data check.</td></tr>
       <tr><td>Site</td><td data-label="Modules"><code>site · catalog · entities · tickers · trading · research · show_art · apple_art · youtube_art</code></td><td data-label="Owns">Rendering, registries, public JSON and Markdown.</td></tr>
       <tr><td>X and Signals</td><td data-label="Modules"><code>xdaily · xprune · signals_index · signals_sentiment · signals_site</code></td><td data-label="Owns">Daily edition, deletions, signal index and pages.</td></tr>

@@ -277,7 +277,7 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
 
     published_root, runs_root = Path(published_root).resolve(), Path(runs_root).resolve()
     claim_files = ("ranked.json", "scores.json", "scores-influencer.json", "report.json")
-    from . import editor
+    from . import editor, guide
 
     public_fields = set(EPISODE_KEYS) | set(LINK_KEYS) | set(EDITOR_FIELDS)
     for public_run in sorted(p for p in published_root.iterdir() if p.is_dir()):
@@ -360,6 +360,7 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
         expected = _export_claims(source_run, public_run.name, actual_episodes)
         if actual != expected:
             raise ValueError(f"[published] claims.jsonl differs from validated source run {public_run.name}")
+    guide.check(published_root.parent, runs_root)
 
 
 def validate_publication_privacy(published_root: str | Path) -> None:
@@ -523,12 +524,12 @@ def validate_publication_outputs(published_root: str | Path, x_root: str | Path)
 
 
 def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) -> None:
-    from . import same, transcript_publication
+    from . import guide, same, transcript_publication
 
     data_root, snapshot_root = Path(data_root).resolve(), Path(snapshot_root).resolve()
     (snapshot_root / "published").mkdir(parents=True, exist_ok=True)
     withheld = transcript_publication.withheld(data_root)
-    for name in ("published", "creators.json", "entities.json", "people.yaml", "sources.yaml", "show_links.yaml",
+    for name in ("published", guide.FOLDER, "creators.json", "entities.json", "people.yaml", "sources.yaml", "show_links.yaml",
                  "x-accounts.json", "research", same.RECORD, transcript_publication.POLICY):
         source = data_root / name
         if source.is_symlink() or (source.is_dir() and any(path.is_symlink() for path in source.rglob("*"))):
