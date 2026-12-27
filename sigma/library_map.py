@@ -57,6 +57,8 @@ class Recording:
     guessed: bool = False
     copies: list = field(default_factory=list)
     digest: str = ""
+    clock: dict | None = None
+    link: str | None = None
 
     @property
     def map(self) -> str:
@@ -117,7 +119,7 @@ def recordings(root: Path) -> tuple[list[Recording], list[dict]]:
         e, saved = shown.get(eid, {}), rows.get(eid, [])
         copies = transcripts.runs_copies([(run, row) for run, row in saved if row.get("has_transcript")])
         cited = e.get("_hosted_source")
-        chosen = next((c for c in copies if cited and (c.run, c.row["episode_id"]) == tuple(cited)), None) or transcripts.choose(copies)[0]
+        chosen = next((c for c in copies if cited and (c.run, c.row["episode_id"]) == tuple(cited)), None) or transcripts.choose(copies)[0] or max(copies, key=lambda c: c.end, default=None)
         if not e.get("page") and not chosen:
             continue
         row = chosen.row if chosen else saved[-1][1] if saved else {}
@@ -153,12 +155,15 @@ def _recording(root, eid, e, row, chosen, copies, public, origin, outlines, rank
         tips = [s for g in subjects if g["advice"] for tip in g["advice"]["tips"] for s in tip["sources"] if s["episode_id"] == eid]
         r.names = passages.names_of(r.turns, passages.evidence_of(r.insights, r.claims, tips), use.get("context") or "")
         video = row.get("youtube_id") or yt_id(row.get("youtube_url") or e.get("youtube_url"))
-        r.note = passages.clock_note(row.get("transcript_source"), video_clock({**row, "youtube_id": video, "youtube_clock": e.get("youtube_clock") or row.get("youtube_clock")}))
+        r.clock = video_clock({**row, "youtube_id": video, "youtube_clock": e.get("youtube_clock") or row.get("youtube_clock")})
+        r.link = f"https://www.youtube.com/watch?v={r.clock['video']}" if r.clock else row.get("url") or e.get("url")
+        short = transcripts.partial(chosen.row)
+        r.note = (f"THIS TRANSCRIPT IS INCOMPLETE: {short}. " if short else "") + passages.clock_note(row.get("transcript_source"), r.clock)
         r.copies = sorted({c.path.relative_to(root).as_posix() for c in copies if c.path != chosen.path})
     said_by = [parse_speaker(x.get("speaker"))[0] for x in [*r.insights, *r.claims]] + [name for name, _ in r.names.values()]
     listed = [s["name"] for s in e.get("speakers") or [] if isinstance(s, dict) and s.get("name")]
     r.guests = list({person_slug(n): n for n in map(passages.plain_name, [*listed, *filter(None, said_by)])}.values())
-    r.status = (f"{PRIVATE}. Private to this data root: it is on no public page, so do not quote or link it in public." if r.private
+    r.status = (f"{PRIVATE}. Its transcript and notes are private to this data root, so do not quote or link them in public. The site may list its title." if r.private
                 else "published, with its transcript" if r.public
                 else "published, but its transcript is NOT public: do not quote the words below in public.")
     return r
@@ -181,7 +186,7 @@ def episode_map(r: Recording) -> str:
         return "\n".join([*out, "- No timestamped transcript is saved in `runs/`.", ""])
     out += [f"- Whole transcript: `{r.path}`, {sum(p.chars for p in r.parts):,} characters, sha256 {r.digest[:12]}",
             f"- {r.note} A machine wrote down the words, so names and numbers can be wrong.",
-            *([f"- Names: {passages.voices(r.turns, r.names)}. Names come from this episode's checked notes, not marked in the recording."] if r.names else []),
+            *([f"- Names: {passages.voices(r.turns, r.names)}. Names come from this episode's checked notes, not the recording, and a label can also take in a clip or an ad."] if r.names else []),
             *([f"- Other saved copies, not used here: {', '.join(f'`{p}`' for p in r.copies)}"] if r.copies else [])]
     if r.overview:
         out += ["", " ".join(r.overview.split())]
@@ -230,13 +235,13 @@ def _readme(root: Path, rows: list[Recording], subjects: list[str], counts: dict
     private = sum(r.private for r in rows)
     return f"""# Sigma library: start here
 
-{plural(len(rows), 'episode')}, {len(heard)} with a saved transcript. {len(rows) - private} are on the public site and {private} are not. Made {made}.
+{plural(len(rows), 'episode')}, {len(heard)} with a saved transcript. {len(rows) - private} have a public page and {private} do not. Made {made}.
 
 Every path in this folder starts at the data root, the folder above this one: `{root}`.
 
 ## From a question to the exact words
 
-1. **You know a likely word.** `grep -rniE "word|other word" library/episodes library/subjects` finds the topic. `grep -rniE "word|other word" runs --include="*.md"` searches everything said, and its line numbers match the maps. If a command line is available, `sigma search --text "words" --subject parenting` ranks passages instead.
+1. **You know a likely word.** `grep -rniE "word|other word" library/episodes library/subjects` finds the topic. `grep -rniE "word|other word" runs --include="*.md" --exclude-dir=rank` searches everything said. A map names the copy its line numbers belong to. If a command line is available, `sigma search --text "words" --subject parenting` ranks passages instead.
 2. **You know the subject, show or person.** Open one list below. Each line ends with the episode's map.
 3. **Open the map.** It gives every part of the recording: time, topic, who speaks, size, and the lines that hold it. Stretches no summary covers are listed too, marked “Not summarized”.
 4. **Read only those lines** of the transcript, then the lines before or after if the answer runs on.
@@ -252,7 +257,7 @@ Nothing found by topic does not mean it was never said: search `runs` before you
 
 ## Private or public
 
-`{PRIVATE}` on a line or a map means the recording is private to this folder. Never quote, link or publish it. Everything else has a public page, named on its map.
+`{PRIVATE}` on a line or a map means the recording has no public page and its transcript is private to this folder. Never quote, link or publish it. Everything else has a public page, named on its map.
 
 ## Is this up to date?
 
@@ -263,7 +268,7 @@ Nothing found by topic does not mean it was never said: search `runs` before you
 def catalog(rows: list[Recording], ent: ents.Entities) -> dict[str, dict]:
     """What `sigma search` needs to say where a passage is, by episode id."""
     groups = {topic: g["id"] for g in ent.groups for topic in g["topics"]}
-    return {r.id: {"title": r.title, "show": r.show, "date": r.date, "guests": r.guests, "map": r.map, "path": r.path, "page": r.page, "public": r.public,
+    return {r.id: {"title": r.title, "show": r.show, "date": r.date, "guests": r.guests, "map": r.map, "path": r.path, "page": r.page, "public": r.public, "clock": r.clock, "link": r.link,
                    "subjects": sorted({*r.topics, *(groups[t] for t in r.topics if t in groups)}),
                    "parts": [[p.start, p.end, p.turns[0].line, p.turns[-1].line, p.name] for p in r.parts]} for r in rows}
 
@@ -377,13 +382,12 @@ def _keep_out_of_git(root: Path) -> None:
     if found.returncode:
         return
     top, exclude = found.stdout.splitlines()
-    if Path(top).resolve() != root:
+    if subprocess.run(["git", "-C", str(root), "check-ignore", "-q", f"{FOLDER}/README.md"], capture_output=True).returncode == 0:
         return
-    path, rule = root / exclude, f"/{FOLDER}/*"
+    path, rule = root / exclude, f"/{(root / FOLDER).relative_to(Path(top).resolve()).as_posix()}/*"
     lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
-    if rule not in lines:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("\n".join([*lines, rule]) + "\n", encoding="utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join([*lines, rule]) + "\n", encoding="utf-8")
 
 
 def _put(path: Path, text: bytes) -> bool:
@@ -412,6 +416,6 @@ def keep_current(root: Path) -> None:
         return
     try:
         if done := refresh(root):
-            print(f"[library] folder refreshed: {done['changed']} files changed")
+            print(f"[library] folder refreshed: {done['changed']} files changed", file=sys.stderr)
     except Exception as exc:
-        print(f"[library] warning: folder not refreshed ({type(exc).__name__}: {exc}); run sigma library map")
+        print(f"[library] warning: folder not refreshed ({type(exc).__name__}: {exc}); run sigma library map", file=sys.stderr)

@@ -477,18 +477,28 @@ def fts_query(text: str) -> str:
 
 
 def query_terms(text: str) -> tuple[list[str], list[str]]:
-    """(quoted phrases, the other words that carry meaning): "what does she say about naps" is a search for naps."""
+    """(quoted phrases, the other words that carry meaning): "what does she say about naps" is a search for naps.
+    A single letter or digit counts with the word beside it, as in "Series B" or "GPT 5"."""
     phrases = [p for p in (" ".join(m.split()) for m in re.findall(r'"([^"]+)"', text)) if p]
-    words = list(dict.fromkeys(w.strip(".-") for w in re.findall(r"\w[\w.\-]*", re.sub(r'"[^"]*"', " ", text))))
+    run = [w for w in (w.strip(".-&") for w in re.findall(r"\w[\w.\-&]*", re.sub(r'"[^"]*"', " ", text))) if w]
+    words = []
+    for i, w in enumerate(run):
+        if len(w) > 1:
+            words.append(w)
+        elif w not in ("a", "i", "I", "A") and len(run) > 1:
+            words.append(f"{run[i - 1]} {w}" if i else f"{w} {run[1]}")
+    words = list(dict.fromkeys(words)) or run
     if not phrases and not words:
         raise ValueError(f"no searchable words in {text!r}")
-    return phrases, [w for w in words if len(w) > 1 and w.lower() not in COMMON] or ([] if phrases else words)
+    return phrases, [w for w in words if w.lower() not in COMMON and (w not in SMALL)] or ([] if phrases else words)
 
 
+SMALL = set("am an as at be by do go he if in is it me my no of on or so to up us vs we".split())
 NEIGHBOR = 0.5
 ABOUT = 0.6
 ENOUGH = 0.5
 OFTEN = 0.3
+NAMED = 0.3
 
 
 def rank_passages(db, text: str, about: dict[str, str]) -> tuple[list[str], dict[str, dict]]:
@@ -517,7 +527,7 @@ def rank_passages(db, text: str, about: dict[str, str]) -> tuple[list[str], dict
                        for t, w in weight.items())
             if held < ENOUGH * asked:
                 continue
-            score = held / asked + OFTEN * often[n] / most
+            score = (held + NAMED * sum(weight[t] for t in named.get(eid, ()))) / asked + OFTEN * often[n] / most
             if score > best.get(eid, {"score": 0})["score"]:
                 best[eid] = {"episode_id": eid, "chunk": n, "timestamp": ts, "score": score,
                              "words": [t for t in weight if n in said[t] or any(m in said[t] for m in near)]}
@@ -525,6 +535,21 @@ def rank_passages(db, text: str, about: dict[str, str]) -> tuple[list[str], dict
             hit["text"] = con.execute("SELECT text FROM chunks_fts WHERE rowid = ?", (hit["chunk"],)).fetchone()[0]
             hit["until"] = owner[hit["chunk"] + 1][1] if owner.get(hit["chunk"] + 1, ("",))[0] == hit["episode_id"] else None
         return unsaid, best
+    finally:
+        con.close()
+
+
+def lines_saying(lines: list[str], terms: list[str]) -> list[int]:
+    """How many of the terms each line holds, matched the way the index matches them."""
+    con = sqlite3.connect(":memory:")
+    try:
+        con.execute("CREATE VIRTUAL TABLE said USING fts5(text, tokenize='porter unicode61')")
+        con.executemany("INSERT INTO said(rowid, text) VALUES (?, ?)", enumerate(lines))
+        found = [0] * len(lines)
+        for t in terms:
+            for (n,) in con.execute("SELECT rowid FROM said WHERE said MATCH ?", (f'"{t}"',)):
+                found[n] += 1
+        return found
     finally:
         con.close()
 

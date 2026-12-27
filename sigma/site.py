@@ -1620,7 +1620,7 @@ def part_md(e: dict, n: int) -> str:
     guests = [s["name"] for s in e.get("speakers") or [] if isinstance(s, dict) and s.get("name")]
     out = [f"# {mt(part.name)}", "", f'{part.span}, part {n + 1} of {len(parts)} of {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, '
            f'{mt(e["show"])}, {human_date(clock.publication_day(e["published"])) if e.get("published") else e["date"]}', "",
-           f"- Voices: {mt(passages.voices(part.turns, names))}." + (" Names come from this episode's checked notes, not marked in the recording." if any(t.speaker in names for t in part.turns) else ""),
+           f"- Voices: {mt(passages.voices(part.turns, names))}." + (" Names come from this episode's checked notes, not the recording, and a label can also take in a clip or an ad." if any(t.speaker in names for t in part.turns) else ""),
            *([f"- On the episode: {mt(', '.join(guests))}"] if guests else []),
            f"- {passages.clock_note(e.get('_heard_in'), e.get('_clock'))}" + (f" {mlink('Watch from here', video)}" if video else ""),
            "- A machine wrote down the words, so names and numbers can be wrong."]

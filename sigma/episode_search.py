@@ -50,18 +50,35 @@ def subject_ids(catalog: dict[str, dict], subject: str) -> set[str]:
     return found
 
 
+def spoken_near(turns: list[passages.Turn], text: str, second: int) -> list[int]:
+    """The lines of this copy that hold an indexed minute. The minute may come from another copy of the recording, on another clock, so its
+    words decide; its time does only when the two copies share no wording."""
+    tokens = lambda said: re.findall(r"\w+", said.lower())
+    heard = tokens(text)
+    grams = {tuple(heard[i:i + 4]) for i in range(len(heard) - 3)}
+    stream = [(word, i) for i, t in enumerate(turns) for word in tokens(t.said)]
+    shared = [0] * len(turns)
+    for k in range(len(stream) - 3):
+        if tuple(word for word, _ in stream[k:k + 4]) in grams:
+            shared[stream[k][1]] += 1
+    window = lambda i: [n for n in range(i, len(turns)) if turns[n].at <= turns[i].at + 2 * library.CHUNK_SECONDS]
+    if any(shared):
+        start = max((i for i in range(len(turns)) if shared[i]), key=lambda i: sum(shared[n] for n in window(i)))
+        near = window(start)
+        return [n for n in near if n <= max(m for m in near if shared[m])]
+    return window(passages.line_holding(turns, second))
+
+
 def passage(root: Path, hit: dict, known: dict | None) -> dict:
     """The words of a hit from the file the map points at, with its time, its lines and the part that holds it."""
     out = {"kind": "transcript", "timestamp": hit["timestamp"], "snippet": hit["text"], "words": hit["words"]}
     if not known or not known["parts"] or not (root / known["path"]).is_file():
         return out
     turns = passages.turns_of((root / known["path"]).read_text(encoding="utf-8", errors="replace"))
-    stems = [re.compile(rf"\b{re.escape(w[:max(4, len(w) - 2)])}", re.I) for w in hit["words"]]
-    held = lambda t: sum(bool(s.search(t.said)) for s in stems)
-    near = [i for i, t in enumerate(turns) if hit["timestamp"] - 60 <= t.at <= (hit["until"] or hit["timestamp"] + 60) + 60]
-    if not near or not (most := max(held(turns[i]) for i in near)):
-        return out
-    middle = next(i for i in near if held(turns[i]) == most)
+    near = spoken_near(turns, hit["text"], hit["timestamp"])
+    alone = library.lines_saying([turns[i].said for i in near], hit["words"])
+    joined = library.lines_saying([f"{turns[i].said} {turns[i + 1].said if i + 1 < len(turns) else ''}" for i in near], hit["words"])
+    middle = near[max(range(len(near)), key=lambda n: (2 * alone[n] + joined[n], -n))]
     first = last = middle
     while (size := sum(len(t.text) + 12 for t in turns[first:last + 1])) < PASSAGE_CHARS and (first > 0 or last + 1 < len(turns)):
         if last + 1 < len(turns) and (last - middle <= middle - first or first == 0):
@@ -143,8 +160,11 @@ def search(args, root: Path) -> dict:
         eid = row["episode_id"]
         hit = hits.get(eid)
         if row["match"] and row["match"]["kind"] == "transcript":
-            row["match"] = {**passage(root, hit, catalog.get(eid)), "url": None}
-            row["match"]["url"] = moment(local, hit["episode_id"], row["match"]["timestamp"])
+            known = catalog.get(eid)
+            row["match"] = passage(root, hit, known)
+            second = row["match"]["timestamp"]
+            row["match"]["url"] = (library.moment_link(known["clock"], known["link"], second) if row["match"].get("file")
+                                   else moment(local, hit["episode_id"], second))
         candidates = [*members[eid]]
         if hit:
             candidates.insert(0, hit["episode_id"])
@@ -153,6 +173,8 @@ def search(args, root: Path) -> dict:
             if local_copy := transcripts.locate(root, key)["chosen"]:
                 break
         row["local_transcript_path"] = local_copy["path"] if local_copy else None
+        if row["match"] and row["match"].get("file"):
+            row["local_transcript_path"] = str(root.resolve() / row["match"]["file"])
     return {"local_library": str(db.resolve()) if has_library else None, "published_site": args.site, "words_not_found": unsaid, "episodes": rows}
 
 

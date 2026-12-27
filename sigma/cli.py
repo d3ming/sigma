@@ -496,10 +496,21 @@ def entities_cmd(args) -> None:
 
 def refresh_folder(args) -> None:
     """Keep the local library folder in step with the runs after any command that may have changed them."""
-    if args.cmd in {"transcribe", "rank-merge", "export", "edit", "custom-run", "same-episodes"} or getattr(args, "lib_cmd", None) == "ingest":
+    changes = args.cmd in {"transcribe", "rank-merge", "export", "edit", "custom-run", "same-episodes", "links", "speakers"}
+    if (changes or getattr(args, "lib_cmd", None) == "ingest") and not getattr(args, "dry_run", False):
         from . import library_map
 
         library_map.keep_current(data_root())
+
+
+def run_then_refresh(command, args) -> None:
+    """A command can save part of its work and then exit with an error, so the folder is refreshed either way."""
+    try:
+        command(args)
+    except (Exception, SystemExit):
+        refresh_folder(args)
+        raise
+    refresh_folder(args)
 
 
 def library_cmd(args) -> None:
@@ -879,8 +890,7 @@ def _main(argv=None):
 
         return signals_index.signals_index_cmd(args)
     if args.cmd in own:
-        own[args.cmd](args)
-        return refresh_folder(args)
+        return run_then_refresh(own[args.cmd], args)
     if args.cmd == "site":
         from . import site
 
@@ -889,8 +899,7 @@ def _main(argv=None):
         from . import heavy
 
         heavy.nice()
-    {"scan": scan, "transcribe": transcribe_cmd, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-check": rank_check, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd](args)
-    refresh_folder(args)
+    run_then_refresh({"scan": scan, "transcribe": transcribe_cmd, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-check": rank_check, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd], args)
 
 
 if __name__ == "__main__":

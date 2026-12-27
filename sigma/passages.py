@@ -21,7 +21,9 @@ TIMED_SECONDS = 480
 MAX_CHARS = 16000
 WORDS_SHOWN = 8
 DOMINANT = 0.7
-AGREEMENT = 0.8
+AGREEMENT = 0.9
+STATED_AGREEMENT = 0.8
+SPREAD = 0.2
 LINE = re.compile(r"^\[(\d+(?::\d\d){1,2})\][ \t]*(.*)$")
 WORD = re.compile(r"[A-Za-z][A-Za-z'’\-]*[A-Za-z]")
 
@@ -178,8 +180,10 @@ STATED = re.compile(r"(Speaker \d+) is (?:(?:the )?(?:co-?)?host |(?:the )?guest
 def names_of(turns: list[Turn], evidence: list[tuple[str, int, int]], note: str = "") -> dict[str, tuple[str, int]]:
     """{numbered voice: (name, how many checked attributions agree)} from (speaker, start, end) in the run's own checked output
     and from the editor's note, where it says "Speaker 1 is …". A voice the note does not name stays unnamed when fewer than two
-    attributions fall in its turns; any voice does when they disagree about who it is."""
+    attributions fall in its turns, or when they sit close together: a news show reuses one label for guest after guest.
+    Any voice stays unnamed when they disagree about who it is."""
     votes: dict[str, Counter] = defaultdict(Counter)
+    when: dict[tuple[str, str], list[int]] = defaultdict(list)
     for name, start, end in evidence:
         name = plain_name(name)
         if not looks_like_name(name):
@@ -192,12 +196,15 @@ def names_of(turns: list[Turn], evidence: list[tuple[str, int, int]], note: str 
             voice, size = heard.most_common(1)[0]
             if numbered(voice) and size >= DOMINANT * sum(heard.values()):
                 votes[voice][name] += 1
+                when[voice, name].append(start)
     stated = {voice: plain_name(name) for voice, name in STATED.findall(note or "")}
     out = {}
     for voice in {**votes, **stated}:
         names = votes[voice] + Counter({stated[voice]: 2} if voice in stated else {})
         name, n = names.most_common(1)[0]
-        if n > 1 and n >= AGREEMENT * sum(names.values()):
+        heard_at = [t.at for t in turns if t.speaker == voice]
+        spread = voice in stated or n > 1 and max(when[voice, name]) - min(when[voice, name]) >= SPREAD * (heard_at[-1] - heard_at[0])
+        if n > 1 and n >= (STATED_AGREEMENT if voice in stated else AGREEMENT) * sum(names.values()) and spread and heard_at:
             out[voice] = (name, n)
     return out
 
