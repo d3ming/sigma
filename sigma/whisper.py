@@ -38,6 +38,8 @@ DEFAULT_MODELS = {"mlx": "CohereLabs/cohere-transcribe-2.0", "faster": "base.en"
 MODULES = {"mlx": "mlx_audio", "faster": "faster_whisper"}
 ALIASES = {"faster-whisper": "faster", "faster_whisper": "faster", "mlx-whisper": "mlx"}
 BACKEND_CHOICES = ["auto", "mlx", "faster-whisper", "faster"]
+LANGUAGE_MODELS = {"mlx": "mlx-community/whisper-large-v3-turbo", "faster": "base"}
+LANGUAGE_WINDOWS = 5
 PREFETCH = os.environ.get("SIGMA_PREFETCH", "1") != "0"  # download the next episode while the current one transcribes
 
 
@@ -110,6 +112,46 @@ def audio_seconds(path: str) -> float | None:
         return float(out)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
+
+
+class WrongLanguage(Exception):
+    """Most of the audio is in another language: a model told to write the expected one invents fluent text."""
+
+
+def heard_languages(path: str) -> list[str]:
+    """The language heard in each of LANGUAGE_WINDOWS half-minutes spread evenly over the audio."""
+    import numpy as np
+
+    seconds, clips = audio_seconds(path) or 0, []
+    for n in range(LANGUAGE_WINDOWS):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(seconds * (n + 0.5) / LANGUAGE_WINDOWS), "-t", "30", "-i", path,
+                              "-f", "s16le", "-ac", "1", "-ar", "16000", "-"], capture_output=True, timeout=300).stdout
+        if raw:
+            clips.append(np.frombuffer(raw, np.int16).astype(np.float32) / 32768)
+    if not clips:
+        return []
+    if backend() == "faster":
+        from faster_whisper import WhisperModel
+
+        listener = WhisperModel(LANGUAGE_MODELS["faster"], device="cpu", compute_type="int8", cpu_threads=threads())
+        return [listener.detect_language(clip)[0] for clip in clips]
+    import mlx.core as mx
+    from mlx_whisper.audio import N_FRAMES, log_mel_spectrogram, pad_or_trim
+    from mlx_whisper.transcribe import ModelHolder
+
+    listener = ModelHolder.get_model(LANGUAGE_MODELS["mlx"], mx.float16)
+    mels = [pad_or_trim(log_mel_spectrogram(clip, n_mels=listener.dims.n_mels), N_FRAMES, axis=-2) for clip in clips]
+    return [max(probs, key=probs.get) for probs in listener.detect_language(mx.stack(mels).astype(mx.float16))[1]]
+
+
+def check_language(path: str) -> None:
+    """Refuse audio that is mostly not in the default language. SIGMA_WHISPER_LANGUAGE states the language and skips this."""
+    if "SIGMA_WHISPER_LANGUAGE" in os.environ:
+        return
+    with timing.span("language"):
+        heard = heard_languages(path)
+    if heard.count(language()) * 2 < len(heard):
+        raise WrongLanguage(f"audio samples were heard as {', '.join(heard)}, not {language()}")
 
 
 def segments_until(segs, limit: float) -> list[dict]:
@@ -198,6 +240,7 @@ def transcribe_file(path: str, budget: Budget, converted: bool = False) -> tuple
     Returns (segments, seconds transcribed, media seconds): fewer seconds than the media means the budget cut it short."""
     limit = budget.take()
     with _locked(f"sigma whisper ({round(limit / 60)} min budget)"):
+        check_language(path)
         if backend() == "mlx":
             segs, duration = run_mlx(path, limit, converted=True) if converted else run_mlx(path, limit)
         else:

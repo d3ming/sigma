@@ -284,9 +284,9 @@ def record_failure(run_dir: Path, manifest: dict, e: dict, exc: Exception) -> di
 
 
 def decoded_unusable(e: dict) -> bool:
-    """The audio was read and gave too little text, so another attempt gives the same result (--retry-errors forces one). Any
-    other whisper_error, such as a failed download, is retried by the next transcribe run."""
-    return e.get("whisper_error") in ("short", "empty")
+    """The audio was read and gave too little text or is in another language, so another attempt gives the same result
+    (--retry-errors forces one). Any other whisper_error, such as a failed download, is retried by the next transcribe run."""
+    return e.get("whisper_error") in ("short", "empty", "WrongLanguage")
 
 
 def skip_reason(e: dict, *, top: int, skip_news: bool, reruns: bool, retry: bool, tried: set, yt_left: set, budget) -> str | None:

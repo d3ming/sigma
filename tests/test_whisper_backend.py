@@ -1,6 +1,8 @@
 import sys
 from types import SimpleNamespace
 
+import pytest
+
 from sigma import whisper
 
 
@@ -47,6 +49,7 @@ def _mlx_fakes(monkeypatch, duration, segs=None):
 
 
 def test_mlx_cuts_at_the_budget_and_trims_the_audio_only_when_it_is_shorter(monkeypatch):
+    monkeypatch.setenv("SIGMA_WHISPER_LANGUAGE", "en")
     segs = [{"start": 0.0, "end": 30.0, "text": " one "}, {"start": 90.0, "end": 120.0, "text": "two"},
             {"start": 200.0, "end": 230.0, "text": "three"}]
     seen = _mlx_fakes(monkeypatch, 230.0, segs)
@@ -65,3 +68,13 @@ def test_mlx_cuts_at_the_budget_and_trims_the_audio_only_when_it_is_shorter(monk
     seen = _mlx_fakes(monkeypatch, 600)
     assert whisper.complete(*whisper.transcribe_file("short.mp3", whisper.Budget(20))[1:])
     assert seen["trim"] == [] and seen["paths"] == ["short.mp3"]
+
+
+def test_a_hindi_dub_gets_no_english_transcript_unless_the_language_is_stated(monkeypatch):
+    _mlx_fakes(monkeypatch, 1910)
+    monkeypatch.delenv("SIGMA_WHISPER_LANGUAGE", raising=False)
+    monkeypatch.setattr(whisper, "heard_languages", lambda path: ["hi", "hi", "hi", "ur", "hi"])
+    with pytest.raises(whisper.WrongLanguage):
+        whisper.transcribe_file("dub.mp3", whisper.Budget(60))
+    monkeypatch.setenv("SIGMA_WHISPER_LANGUAGE", "hi")
+    assert whisper.transcribe_file("dub.mp3", whisper.Budget(60))[0]
