@@ -156,7 +156,7 @@ ANALYTICS = ('<script>window.va=window.va||function(){(window.vaq=window.vaq||[]
              '<script defer src="/_vercel/insights/script.js"></script>')
 
 
-def page(title: str, body: str, depth_nav: str = "", desc: str = "", md: str = "", updated: str = "") -> str:
+def page(title: str, body: str, depth_nav: str = "", desc: str = "", md: str = "", updated: str = "", data_json: str = "") -> str:
     """`updated` is the newest date or timestamp behind the page (the newest run for the home page and issue pages, the episode's date,
     the newest claim for a ticker or person, the newest item the board counts, an X edition's scan-window end); it prints as one muted
     line at the top of the footer. Never the build clock, so a rebuild with no new data changes nothing."""
@@ -170,6 +170,8 @@ def page(title: str, body: str, depth_nav: str = "", desc: str = "", md: str = "
     d = f'<meta name="description" content="{esc(desc)}">' if desc else ""
     if md:
         d += f'<link rel="alternate" type="text/markdown" href="{esc(md)}">'
+    if data_json:
+        d += f'<link rel="alternate" type="application/json" href="{esc(data_json)}">'
     d += '<link rel="describedby" type="text/plain" href="/llms.txt">'
     as_markdown = f'<a class="skip" href="{esc(md)}">Read this page as Markdown</a>' if md else ""
     maker = f'<a class="maker" href="{esc(X_PROFILE)}" rel="me noopener noreferrer">{X_LOGO}{esc(MAKER)}</a>' if MAKER and X_PROFILE else ""
@@ -1405,7 +1407,8 @@ def subject_page(group: dict, eps: list[dict], advice: dict | None, reg: dict) -
             + (disagreements_html(advice, reg) if advice else "")
             + f'<section class="subject-episodes" id="episodes" aria-labelledby="episodes-h"><h2 id="episodes-h">{"Episode" if len(eps) == 1 else "Episodes"}</h2>'
               f'<ul>{listed}</ul>{note}</section>' + (book_shelf_html(advice, reg) if advice else "") + '</div>' + (COPY_PAGE if picker else ""))
-    return page(f'{group["name"]} · {SITE}', body, group["id"], group["about"], md=md_of(subject_path(group)), updated=changed)
+    return page(f'{group["name"]} · {SITE}', body, group["id"], group["about"], md=md_of(subject_path(group)), updated=changed,
+                data_json=subject_json_path(group) if advice else "")
 
 
 # ---------------------------------------------------------------- Markdown
@@ -1582,6 +1585,14 @@ def person_md(p: dict, reg: dict, prof: dict | None = None) -> str:
     return doc(out + long_page_index(p["claims"], reg, body) + body)
 
 
+def subject_json_path(group: dict) -> str:
+    return f"/{group['id']}.json"
+
+
+def data_through(eps: list[dict]) -> str:
+    return max(clock.publication_day(e["published"]) for e in eps)[:10]
+
+
 def problem_path(group: dict, problem: dict) -> str:
     return f"{subject_path(group)}{problem['id']}.md"
 
@@ -1693,9 +1704,49 @@ def playbook_md(group: dict, advice: dict, reg: dict) -> list[str]:
     return out
 
 
+def subject_json(group: dict, eps: list[dict], advice: dict, reg: dict) -> str:
+    tips = {t["id"]: t for t in advice["tips"]}
+
+    def episode_urls(ids: list) -> list[str]:
+        return [absu(md_of(reg[i]["page"])) for i in ids if (reg.get(i) or {}).get("page")]
+
+    def step(s: dict) -> dict:
+        return {"do": s["do"], "more": s.get("more", ""), "say": s.get("say", []), "our_example": s.get("ours", ""),
+                "if_not": guide.fallbacks(s), "speakers": spoken_names(s, tips)}
+
+    def side(s: dict) -> dict:
+        at = guide.side_timestamp(s)
+        cited = episode_urls([guide.side_episode(s)])
+        return {"school": s.get("school", ""), "authors": authors_text(s.get("authors")), "position": s.get("position", ""),
+                "episode_md_url": cited[0] if cited else "", "timestamp": at if cited and isinstance(at, int) else None,
+                "source_url": safe_url(s.get("source_url")), "source_label": s.get("source_label", "")}
+
+    return dump({
+        "subject": group["id"], "title": group["name"], "data_through": data_through(eps), "episode_count": len(eps),
+        "urls": {"html": absu(subject_path(group)), "markdown": absu(md_of(subject_path(group))),
+                 "json": absu(subject_json_path(group)), "llms_txt": absu("/llms.txt")},
+        "agent_guide": guide.agent_guide(advice),
+        "problems": [{"id": p["id"], "name": p["name"], "deep_md_url": absu(problem_path(group, p)),
+                      "groups": [{"when": g["when"], "steps": [step(s) for s in g["steps"]]} for g in p["groups"]]}
+                     for p in advice["problems"]],
+        "disagreements": [{"topic": d.get("topic", ""), "summary": d.get("summary", ""), "sides": [side(s) for s in d.get("sides") or []]}
+                          for d in guide.disagreements(advice)],
+        "references": [{"title": r.get("title", ""), "authors": authors_text(r.get("authors")), "school": r.get("school", ""),
+                        "url": safe_url(r.get("url")), "use_for": guide.as_lines(r.get("use_for")), "age_range": r.get("age_range", ""),
+                        "tier": r.get("tier", ""), "problem_ids": r.get("problem_ids") or [],
+                        "episode_md_urls": episode_urls(r.get("episode_ids") or [])} for r in guide.references(advice)],
+        "episodes": [{"id": e["id"], "title": e.get("title") or e["id"], "show": e["show"],
+                      "date": clock.publication_day(e["published"])[:10], "md_url": absu(md_of(e["page"]))} for e in eps]})
+
+
 def subject_md(group: dict, eps: list[dict], advice: dict | None, reg: dict) -> str:
     url = absu(subject_path(group))
     out = [f'# {mt(group["name"])}', "", *([mt(group["about"]), ""] if group["about"] else []),
+           *([f"For agents: structured JSON at {mlink(subject_json_path(group), absu(subject_json_path(group)))}. "
+              f"Full site map: {mlink('/llms.txt', absu('/llms.txt'))}.", ""] if advice else []),
+           "## Data window & citing", "",
+           f"- Data through {data_through(eps)}, {plural(len(eps), 'published episode')}; quotes are machine-transcribed.",
+           "- Cite as: `<Episode title>, <Speaker> (<MM:SS>), <episode url>`", "",
            f"- Page: {url}", f'- Updated: {human_date(guide.updated(advice) if advice else eps[0]["date"])}', *([f'- {mt(group["note"])}'] if group["note"] else []), ""]
     if advice:
         out += playbook_md(group, advice, reg)
@@ -2441,6 +2492,9 @@ def _build(published: Path, out: Path, entities_file: Path, research_posts: list
         rows = subject_episodes(group, reg)
         advice = guide.load(published.parent, group["id"])
         emit(subject_path(group), subject_page(group, rows, advice, allreg), subject_md(group, rows, advice, allreg), guide.updated(advice) if advice else rows[0]["date"])
+        if advice:
+            write(out / file_of(subject_json_path(group)), subject_json(group, rows, advice, allreg))
+            sm.append((subject_json_path(group), guide.updated(advice)))
         for problem in advice["problems"] if advice else []:
             write(out / file_of(problem_path(group, problem)), doc(problem_md(group, problem, advice, allreg, 1)))
         if any(e.get("_parts") for e in rows):

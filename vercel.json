@@ -28,7 +28,52 @@
       "headers": [
         {
           "key": "Link",
-          "value": "</llms.txt>; rel=\"describedby\"; type=\"text/plain\""
+          "value": "</llms.txt>; rel=\"llms-txt\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\""
+        }
+      ]
+    },
+    {
+      "source": "/((?!.*\\.(?:md|txt|json|jsonl|xml|html|css|js|png|jpg|jpeg|ico|svg|webp)$).*)",
+      "headers": [
+        {
+          "key": "Vary",
+          "value": "Accept"
+        }
+      ]
+    },
+    {
+      "source": "/",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</llms.txt>; rel=\"llms-txt\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </index.md>; rel=\"alternate\"; type=\"text/markdown\""
+        }
+      ]
+    },
+    {
+      "source": "/episodes/:id([^/.]+)(/?)",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</llms.txt>; rel=\"llms-txt\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </episodes/:id.md>; rel=\"alternate\"; type=\"text/markdown\""
+        }
+      ]
+    },
+    {
+      "source": "/parenting(/?)",
+      "headers": [
+        {
+          "key": "Link",
+          "value": "</llms.txt>; rel=\"llms-txt\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </parenting.md>; rel=\"alternate\"; type=\"text/markdown\", </parenting.json>; rel=\"alternate\"; type=\"application/json\""
+        }
+      ]
+    },
+    {
+      "source": "/(.*)\\.md",
+      "headers": [
+        {
+          "key": "X-Robots-Tag",
+          "value": "noindex"
         }
       ]
     }
@@ -41,6 +86,39 @@
     {
       "source": "/episodes/:id/:part(t\\d+)",
       "destination": "/episodes/:id"
+    }
+  ],
+  "routes": [
+    {
+      "src": "^/$",
+      "has": [
+        {
+          "type": "header",
+          "key": "accept",
+          "value": ".*text/markdown.*"
+        }
+      ],
+      "headers": {
+        "Vary": "Accept",
+        "Link": "</llms.txt>; rel=\"llms-txt\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </index.md>; rel=\"alternate\"; type=\"text/markdown\""
+      },
+      "dest": "/index.md"
+    },
+    {
+      "src": "^/(?!.*\\.(?:md|txt|json|jsonl|xml|html|css|js|png|jpg|jpeg|ico|svg|webp)$)(.*[^/])/?$",
+      "has": [
+        {
+          "type": "header",
+          "key": "accept",
+          "value": ".*text/markdown.*"
+        }
+      ],
+      "headers": {
+        "Vary": "Accept",
+        "Link": "</llms.txt>; rel=\"llms-txt\", </llms.txt>; rel=\"describedby\"; type=\"text/plain\", </$1.md>; rel=\"alternate\"; type=\"text/markdown\""
+      },
+      "dest": "/$1.md",
+      "check": true
     }
   ]
 }

@@ -961,3 +961,50 @@ def test_subject_playbook_is_short_the_deep_page_keeps_full_tips_and_html_carrie
     assert "agent-guide" not in plain_html and "Read more: Meltdowns" in plain_html
     bare = site.subject_md(group, [ep], None, reg)
     assert "## Episodes" in bare and "## Playbook" not in bare
+    assert "parenting.json" not in bare and "parenting.json" not in site.subject_page(group, [ep], None, reg)
+
+    head = html.split("</head>")[0]
+    assert '<link rel="alternate" type="text/markdown" href="/parenting.md">' in head
+    assert '<link rel="alternate" type="application/json" href="/parenting.json">' in head
+    top = short.split("## How to use this guide")[0]
+    assert "structured JSON at [/parenting.json](https://example.invalid/parenting.json)" in top
+    assert "## Data window & citing" in top and "Data through 2026-01-01, 1 published episode; quotes are machine-transcribed" in top
+    assert "Cite as: `<Episode title>, <Speaker> (<MM:SS>), <episode url>`" in top
+
+    hidden = json.loads(json.dumps(advice))
+    hidden["references"][0]["episode_ids"].append("rss:unpublished")
+    hidden["disagreements"][0]["sides"][0]["evidence_episode_id"] = "rss:unpublished"
+    text = site.subject_json(group, [ep], hidden, reg)
+    data = json.loads(text)
+    assert set(data) == {"subject", "title", "data_through", "episode_count", "urls", "agent_guide", "problems",
+                         "disagreements", "references", "episodes"}
+    assert set(data["urls"]) == {"html", "markdown", "json", "llms_txt"}
+    assert data["data_through"] == "2026-01-01" and data["episode_count"] == 1
+    assert data["problems"][0]["deep_md_url"] == "https://example.invalid/parenting/meltdowns.md"
+    assert data["problems"][0]["groups"][0]["steps"][0]["if_not"] == ["Put the cup down and wait, then try once more."]
+    assert [e["id"] for e in data["episodes"]] == ["rss:talk"] and "unpublished" not in text
+
+
+def test_vercel_serves_markdown_to_agents_that_ask_and_keeps_it_out_of_search():
+    """Vercel applies `rewrites` only after looking for a file, so negotiation has to sit in `routes` to beat the HTML page,
+    and a matched route never reaches `headers`, so it carries its own Vary."""
+    config = json.loads((site.ROOT / "vercel.json").read_text())
+
+    def markdown_for(path: str) -> str | None:
+        for r in config["routes"]:
+            assert r["has"] == [{"type": "header", "key": "accept", "value": ".*text/markdown.*"}]
+            assert r["headers"]["Vary"] == "Accept"
+            if m := re.search(r["src"], path):
+                return r["dest"].replace("$1", m[1] if m.groups() else "")
+        return None
+
+    for path, twin in (("/", "/index.md"), ("/parenting", "/parenting.md"), ("/parenting/", "/parenting.md"),
+                       ("/parenting/meltdowns", "/parenting/meltdowns.md"), ("/episodes/rss_a", "/episodes/rss_a.md"),
+                       ("/episodes/rss_a/", "/episodes/rss_a.md"), ("/episodes/rss_a/t12", "/episodes/rss_a/t12.md"),
+                       ("/tickers/BRK.B", "/tickers/BRK.B.md")):
+        assert markdown_for(path) == twin, path
+    for path in ("/style.css", "/llms.txt", "/parenting.md", "/parenting.json", "/sitemap.xml", "/show-art/a.jpg"):
+        assert markdown_for(path) is None, path
+    headers = {r["source"]: {h["key"]: h["value"] for h in r["headers"]} for r in config["headers"]}
+    assert headers["/(.*)\\.md"] == {"X-Robots-Tag": "noindex"}
+    assert 'rel="llms-txt"' in headers["/(.*)"]["Link"]
