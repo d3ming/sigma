@@ -18,7 +18,7 @@ from .creators import norm_show
 from .tickers import normalize as norm_ticker
 from . import signals_sentiment, signals_site
 from .publication_policy import MIN_SCORE
-from . import article, guide, passages, trading
+from . import article, guide, passages, trading, voices as voice_mod
 from . import research as public_research
 from .collection import add_passages, collect, hosted_transcripts, newest_first, subject_episodes
 from .paths import data_root
@@ -1265,24 +1265,45 @@ def tip_html(tip: dict, reg: dict, guests: dict) -> str:
 
 def passage_page(e: dict, n: int) -> str:
     """One stretch of a recording in its own words, for the reader a tip sends here."""
-    parts, names, subject = e["_parts"], e["_voices"], e.get("_subject")
+    parts, names, voice_map, subject = e["_parts"], e["_voices"], e.get("_voice_map"), e.get("_subject")
     part = parts[n]
     said: list[list] = []
+    any_named = False
     for t in part.turns:
-        voice = names[t.speaker][0] if t.speaker in names else t.speaker
-        if not said or said[-1][0] != voice or len(said[-1][1]) >= 6:
-            said.append([voice, [], t.at])
+        if voice_map:
+            resolved, _ = voice_mod.resolve(t.speaker, t.at, voice_map)
+            raw = t.speaker
+            if resolved and resolved != raw:
+                any_named = True
+            key = (resolved or raw, raw)
+        else:
+            resolved = names[t.speaker][0] if t.speaker in names else None
+            raw = t.speaker
+            if resolved:
+                any_named = True
+            key = (resolved or raw, raw)
+        if not said or said[-1][0] != key or len(said[-1][1]) >= 6:
+            said.append([key, [], t.at])
         said[-1][1].append(f'<span id="t{t.at}">{esc(t.said)}</span>')
     before, words = None, []
-    for voice, lines, at in said:
-        words.append((f"<h2>{esc(voice)}</h2>" if voice and voice != before else "") + f"<p><small>{fmt_ts(at)}</small> {' '.join(lines)}</p>")
-        before = voice
+    for key, lines, at in said:
+        shown, raw = key
+        if shown and key != before:
+            if raw and shown != raw:
+                heading = f'<h2 data-raw-speaker="{esc(raw)}">{esc(shown)} <small>({esc(raw)})</small></h2>'
+            else:
+                heading = f"<h2>{esc(shown)}</h2>"
+        else:
+            heading = ""
+        words.append(heading + f"<p><small>{fmt_ts(at)}</small> {' '.join(lines)}</p>")
+        before = key
     link = lambda p, label: f'<a href="{esc(part_path(e, p).removesuffix(".html"))}">{label}: {esc(p.name)}</a>'
     near = ([link(parts[n - 1], "Before")] if n else []) + ([link(parts[n + 1], "After")] if n + 1 < len(parts) else [])
     back = f'<p class="subject-back"><a href="{esc(subject_path(subject))}">{esc(subject["name"])}</a></p>' if subject else ""
     note = passages.clock_note(e.get("_heard_in"), e.get("_clock")) + " A machine wrote down the words, so some can be wrong."
-    if any(t.speaker in names for t in part.turns):
-        note += " Names are matched from the checked write-up."
+    if any_named:
+        note += (" Speaker names are verified against transcript evidence; raw speaker labels are shown in parentheses."
+                 if voice_map else " Names are matched from the checked write-up.")
     body = (f'<article class="subject passage">{back}<h1>{esc(part.name)}</h1>'
             f'<p class="subject-updated">{part.span} in <a href="{esc(e["page"])}">{esc(e.get("title") or e["id"])}</a>, '
             f'{esc(e["show"])}, {esc(human_date(clock.publication_day(e["published"])))}</p>{"".join(words)}'
@@ -1613,14 +1634,20 @@ def part_video(e: dict, part: passages.Part) -> str:
 
 def part_md(e: dict, n: int) -> str:
     """One part of a transcript, with enough around it to be read, quoted and placed without opening anything else."""
-    parts, names = e["_parts"], e["_voices"]
+    parts, names, voice_map = e["_parts"], e["_voices"], e.get("_voice_map")
     part = parts[n]
     link = lambda p: mlink(f"{p.span} {p.name}", absu(part_path(e, p, "md")))
     video = part_video(e, part)
     guests = [s["name"] for s in e.get("speakers") or [] if isinstance(s, dict) and s.get("name")]
+    if voice_map:
+        voice_line = f"- Voices: {mt(voice_mod.describe_voices(part.turns, voice_map, include_evidence=True))}."
+    else:
+        voice_line = f"- Voices: {mt(passages.voices(part.turns, names))}." + (
+            " Names come from this episode's checked notes, not the recording, and a label can also take in a clip or an ad."
+            if any(t.speaker in names for t in part.turns) else "")
     out = [f"# {mt(part.name)}", "", f'{part.span}, part {n + 1} of {len(parts)} of {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, '
            f'{mt(e["show"])}, {human_date(clock.publication_day(e["published"])) if e.get("published") else e["date"]}', "",
-           f"- Voices: {mt(passages.voices(part.turns, names))}." + (" Names come from this episode's checked notes, not the recording, and a label can also take in a clip or an ad." if any(t.speaker in names for t in part.turns) else ""),
+           voice_line,
            *([f"- On the episode: {mt(', '.join(guests))}"] if guests else []),
            f"- {passages.clock_note(e.get('_heard_in'), e.get('_clock'))}" + (f" {mlink('Watch from here', video)}" if video else ""),
            "- A machine wrote down the words, so names and numbers can be wrong."]
@@ -1629,7 +1656,17 @@ def part_md(e: dict, n: int) -> str:
     if n + 1 < len(parts):
         out.append(f"- After: {link(parts[n + 1])}")
     out += ["", "## Exact words", ""]
-    return doc(out + [mt(f"[{t.at // 3600}:{t.at // 60 % 60:02d}:{t.at % 60:02d}] {t.text}") + "  " for t in part.turns])
+
+    def turn_line(t: passages.Turn) -> str:
+        stamp = f"[{t.at // 3600}:{t.at // 60 % 60:02d}:{t.at % 60:02d}]"
+        if voice_map and t.speaker:
+            shown = voice_mod.format_speaker(t.speaker, t.at, voice_map, keep_raw=True)
+            return mt(f"{stamp} {shown}: {t.said}") + "  "
+        if not voice_map and t.speaker and t.speaker in names:
+            return mt(f"{stamp} {names[t.speaker][0]} ({t.speaker}): {t.said}") + "  "
+        return mt(f"{stamp} {t.text}") + "  "
+
+    return doc(out + [turn_line(t) for t in part.turns])
 
 
 def map_md(e: dict) -> list[str]:

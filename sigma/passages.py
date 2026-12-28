@@ -11,6 +11,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+from . import voices as voice_mod
 from .catalog import looks_like_name
 from .grounding import explicit_speaker
 from .markup import COMMON, fmt_ts, mt, plural
@@ -216,8 +217,10 @@ def evidence_of(insights: list[dict], claims: list[dict], tips: list[dict]) -> l
             + [(t["speaker"], a, b) for t in tips for a, b in t["spans"]])
 
 
-def voices(turns: list[Turn], names: dict[str, tuple[str, int]]) -> str:
+def voices(turns: list[Turn], names: dict) -> str:
     """Who speaks in these lines, saying plainly which voices have no known name."""
+    if isinstance(names, dict) and "voices" in names:
+        return voice_mod.describe_voices(turns, names)
     heard = list(dict.fromkeys(t.speaker for t in turns if t.speaker))
     if not heard:
         return "the transcript does not mark who is speaking"
