@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import clock, guide, passages, same, transcript_publication, transcripts
+from . import clock, guide, passages, same, transcript_publication, transcripts, voices
 from . import entities as ents
 from .catalog import episode_path, parse_speaker, person_slug
 from .collection import collect, hosted_transcripts, subject_episodes
@@ -31,7 +31,7 @@ FOLDER = "library"
 STATE = "state.json"
 PRIVATE = "UNPUBLISHED"
 NOTICE = "Written by `sigma library map` from the saved runs. Do not edit: the next refresh replaces it."
-INPUTS = ("published/**/*.json", "runs/*/manifest.json", "runs/*/editor.json", "runs/*/ranked.json", "runs/*/*.md", "guides/*.json",
+INPUTS = ("published/**/*.json", "runs/*/manifest.json", "runs/*/editor.json", "runs/*/ranked.json", "runs/*/voices.json", "runs/*/*.md", "guides/*.json",
           "entities.json", same.RECORD, transcript_publication.POLICY, "withheld.json", "site.json", "sources.yaml")
 
 
@@ -48,6 +48,7 @@ class Recording:
     turns: list = field(default_factory=list)
     parts: list = field(default_factory=list)
     names: dict = field(default_factory=dict)
+    voice_map: dict | None = None
     note: str = ""
     overview: str = ""
     insights: list = field(default_factory=list)
@@ -89,6 +90,11 @@ def _outlines(root: Path) -> dict[tuple[str, str], dict]:
             for e in _read(path, {}).get("episodes", [])}
 
 
+def _voices_maps(root: Path) -> dict[tuple[str, str], dict]:
+    return {(path.parent.name, e["episode_id"]): e for path in sorted((root / "runs").glob("*/voices.json"))
+            for e in _read(path, {}).get("episodes", [])}
+
+
 def _ranked_claims(root: Path) -> dict[tuple[str, str], list[dict]]:
     return {(path.parent.name, e["episode_id"]): [{"text": c["claim"], "speaker": c.get("speaker"), "timestamp": c.get("timestamp")} for c in e.get("claims") or []]
             for path in sorted((root / "runs").glob("*/ranked.json")) for e in _read(path, {}).get("episodes", [])}
@@ -112,7 +118,7 @@ def recordings(root: Path) -> tuple[list[Recording], list[dict]]:
     rows: dict[str, list[tuple[Path, dict]]] = defaultdict(list)
     for run, row in transcripts.manifest_rows(root / "runs"):
         rows[kept.get(row["episode_id"], row["episode_id"])].append((run, row))
-    outlines, ranked = _outlines(root), _ranked_claims(root)
+    outlines, ranked, vmaps = _outlines(root), _ranked_claims(root), _voices_maps(root)
     subjects = [{**g, "advice": guide.load(root, g["id"])} for g in ent.groups if not g["rated"]]
     out = []
     for eid in rows.keys() | shown.keys():
@@ -123,11 +129,11 @@ def recordings(root: Path) -> tuple[list[Recording], list[dict]]:
         if not e.get("page") and not chosen:
             continue
         row = chosen.row if chosen else saved[-1][1] if saved else {}
-        out.append(_recording(root, eid, e, row, chosen, copies, public, origin, outlines, ranked, ent, subjects))
+        out.append(_recording(root, eid, e, row, chosen, copies, public, origin, outlines, ranked, vmaps, ent, subjects))
     return sorted(out, key=lambda r: (r.date, r.id), reverse=True), subjects
 
 
-def _recording(root, eid, e, row, chosen, copies, public, origin, outlines, ranked, ent, subjects) -> Recording:
+def _recording(root, eid, e, row, chosen, copies, public, origin, outlines, ranked, vmaps, ent, subjects) -> Recording:
     published_on = e.get("published") or row.get("published")
     r = Recording(eid, e.get("title") or row.get("title") or eid, e.get("show") or row.get("source") or "",
                   clock.publication_day(published_on)[:10] if published_on else e.get("date") or "", "",
@@ -150,17 +156,22 @@ def _recording(root, eid, e, row, chosen, copies, public, origin, outlines, rank
             r.topics, r.guessed = named["topics"][:1], True
     if chosen:
         r.path = chosen.path.relative_to(root).as_posix()
-        r.turns = passages.turns_of(raw.decode("utf-8", errors="replace"))
+        vmap = vmaps.get(key)
+        if vmap and vmap.get("source_sha256") != r.digest:
+            vmap = None
+        r.voice_map = vmap
+        r.turns = voices.apply_diarization(passages.turns_of(raw.decode("utf-8", errors="replace")), vmap)
         r.parts = passages.cut(r.turns, use.get("dense_summary") or [])
         tips = [s for g in subjects if g["advice"] for tip in g["advice"]["tips"] for s in tip["sources"] if s["episode_id"] == eid]
-        r.names = passages.names_of(r.turns, passages.evidence_of(r.insights, r.claims, tips), use.get("context") or "")
+        r.names = vmap if vmap else passages.names_of(r.turns, passages.evidence_of(r.insights, r.claims, tips), use.get("context") or "")
         video = row.get("youtube_id") or yt_id(row.get("youtube_url") or e.get("youtube_url"))
         r.clock = video_clock({**row, "youtube_id": video, "youtube_clock": e.get("youtube_clock") or row.get("youtube_clock")})
         r.link = f"https://www.youtube.com/watch?v={r.clock['video']}" if r.clock else row.get("url") or e.get("url")
         short = transcripts.partial(chosen.row)
         r.note = (f"THIS TRANSCRIPT IS INCOMPLETE: {short}. " if short else "") + passages.clock_note(row.get("transcript_source"), r.clock)
         r.copies = sorted({c.path.relative_to(root).as_posix() for c in copies if c.path != chosen.path})
-    said_by = [parse_speaker(x.get("speaker"))[0] for x in [*r.insights, *r.claims]] + [name for name, _ in r.names.values()]
+    named_from_voices = voices.named_people(r.voice_map) if r.voice_map else [name for name, _ in r.names.values()]
+    said_by = [parse_speaker(x.get("speaker"))[0] for x in [*r.insights, *r.claims]] + named_from_voices
     listed = [s["name"] for s in e.get("speakers") or [] if isinstance(s, dict) and s.get("name")]
     r.guests = list({person_slug(n): n for n in map(passages.plain_name, [*listed, *filter(None, said_by)])}.values())
     r.status = (f"{PRIVATE}. Its transcript and notes are private to this data root, so do not quote or link them in public. The site may list its title." if r.private
@@ -184,9 +195,13 @@ def episode_map(r: Recording) -> str:
            f"- Status: {r.status}", f"- Episode id: `{r.id}`", *([f"- Public page: {r.page}"] if r.page else [])]
     if not r.parts:
         return "\n".join([*out, "- No timestamped transcript is saved in `runs/`.", ""])
+    voice_line = ([f"- Voices: {voices.describe_voices(r.turns, r.voice_map, include_evidence=True)}. Stored in `runs/{r.path.split('/')[1]}/voices.json`."]
+                  if r.voice_map else
+                  [f"- Names: {passages.voices(r.turns, r.names)}. Names come from this episode's checked notes, not the recording, and a label can also take in a clip or an ad."]
+                  if r.names else [])
     out += [f"- Whole transcript: `{r.path}`, {sum(p.chars for p in r.parts):,} characters, sha256 {r.digest[:12]}",
             f"- {r.note} A machine wrote down the words, so names and numbers can be wrong.",
-            *([f"- Names: {passages.voices(r.turns, r.names)}. Names come from this episode's checked notes, not the recording, and a label can also take in a clip or an ad."] if r.names else []),
+            *voice_line,
             *([f"- Other saved copies, not used here: {', '.join(f'`{p}`' for p in r.copies)}"] if r.copies else [])]
     if r.overview:
         out += ["", " ".join(r.overview.split())]
@@ -310,7 +325,7 @@ def pages(root: Path) -> tuple[dict[str, str], dict[str, dict]]:
 def _inputs(root: Path) -> dict[str, str]:
     """A fingerprint of everything the folder is made from, the code included."""
     found = {path.relative_to(root).as_posix(): path.stat() for pattern in INPUTS for path in root.glob(pattern)}
-    code = hashlib.sha256(b"".join(Path(__file__).with_name(name).read_bytes() for name in ("library_map.py", "passages.py", "collection.py", "catalog.py")))
+    code = hashlib.sha256(b"".join(Path(__file__).with_name(name).read_bytes() for name in ("library_map.py", "passages.py", "collection.py", "catalog.py", "voices.py")))
     return {**{name: f"{s.st_size}-{s.st_mtime_ns}" for name, s in sorted(found.items())}, "code": code.hexdigest()}
 
 

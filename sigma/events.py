@@ -35,7 +35,7 @@ QUIET = {"status", "doctor", "find", "library_query", "library_stats", "score_au
 # Anchored at the start of the line so data a command prints (a claim, a title) never marks the run as warn.
 PROBLEM = re.compile(r"^\[[\w-]+\] (?:\d\d:\d\d:\d\d )?(?:warning:|invalid:|FAILED\b)")
 MAX_WARN, WARN_CHARS, ERR_CHARS = 5, 200, 500
-SUBCOMMANDS = {"x": "x_cmd", "library": "lib_cmd", "source": "src_cmd", "entities": "ent_cmd", "score-eval": "eval_cmd"}
+SUBCOMMANDS = {"x": "x_cmd", "library": "lib_cmd", "source": "src_cmd", "entities": "ent_cmd", "score-eval": "eval_cmd", "voices": "voices_cmd"}
 
 _active: dict = {}  # the command being wrapped by run_command(): step, run, quiet, notes, tee
 

@@ -30,6 +30,7 @@ class Source:
     itunes_id: int | None = None  # Apple collection id; person-search hits on this show inherit its tier
     news: bool = False  # daily news/market-recap show: not whispered unless transcribe --news
     aliases: list[str] = field(default_factory=list)  # other names Apple or YouTube list the show under
+    hosts: list[str] = field(default_factory=list)
 
     @property
     def order(self) -> list[str]:

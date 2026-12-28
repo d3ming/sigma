@@ -10,7 +10,7 @@ the episode, and is its record: score against the anchors below, never against t
 
 You are one reader. Input: `rank/influencer-N-in.json`, written by `sigma rank-prep` (episodes from sources marked
 `style: influencer`, condensed to a `[timestamp]` every 30 s). Output: `rank/influencer-N-out.json`, a JSON list of
-`{episode_id, source_sha256, title, url, source, tier, published, score, reason, claims, speakers}`, one entry per input episode, in the same
+`{episode_id, source_sha256, title, url, source, tier, published, score, reason, claims, speakers, voices}`, one entry per input episode, in the same
 shape as `rank/batch-N-out.json` (`schema/ranked.schema.json`). Cite timestamps from the condensed text.
 
 Copy each `source_sha256` from the input you read. If the input changes, reread and rescore the episode.
@@ -96,6 +96,12 @@ and give no claims.
   full name as the title, description or transcript writes it; `role` only the words they use for that person, left out when
   none. Leave out a speaker the texts name only by first name or not at all. `rank-merge` stops on a name those texts do not
   contain. An empty list is valid. This is identity only and does not change the score.
+- `voices`: when the transcript carries `Speaker N:` labels, map every numbered label heard in it to either
+  `{"name": "Full Name", "evidence": {"at": <int seconds>, "quote": "<verbatim 4-15 words near at proving it>"}}` or
+  `{"name": null, "reason": "<why unknown>"}` (with optional non-overlapping `"segments"` when one label cleanly covers
+  separate people or stretches separated by ads). Check start, middle and end of each label; leave mixed or uncertain voices
+  unknown, and never invent a surname not in the episode texts or `hosts` field. Omit or set `{}` when the transcript has no
+  `Speaker N:` labels. This does not change the score.
 - Never write advice in Sigma's voice. Attribute the view to the creator in `reason` and `claim`.
 - Public statements a speaker makes about their own trades, portfolio weights or positions may be included with
   attribution to that speaker. Never include the owner's private holdings, account balances or position sizes.

@@ -229,19 +229,77 @@ def locate(root: Path, episode_id: str) -> dict:
         title = skipped[0][0].row.get("title")
 
     def item(c: Copy, why: str | None = None) -> dict:
-        return {"path": str(c.path), "run": c.run, "minutes": minutes(c.end), "media_minutes": minutes(media_seconds(c.row)),
-                "transcript_source": c.row.get("transcript_source"), **({"reason": why} if why else {})}
+        row = {"path": str(c.path), "run": c.run, "minutes": minutes(c.end), "media_minutes": minutes(media_seconds(c.row)),
+               "transcript_source": c.row.get("transcript_source"), **({"reason": why} if why else {})}
+        if not why:
+            from . import voices
+
+            sha = hashlib.sha256(c.path.read_bytes()).hexdigest()
+            vmap = voices.load(c.path.parent, check=False).get(c.row["episode_id"])
+            if vmap and vmap.get("source_sha256") == sha:
+                row["voices"] = vmap.get("voices") or {}
+                row["voices_path"] = str(c.path.parent / voices.FILE)
+        return row
 
     return {"episode_id": episode_id, "title": title, "data_root": str(root),
             "chosen": item(best) if best else None, "skipped": [item(c, why) for c, why in skipped] + unavailable}
 
 
 def render(found: dict) -> str:
+    from .markup import fmt_ts
+
     c = found["chosen"]
     lines = [f"{found['episode_id']}  {found['title'] or 'no copy in runs/'}",
              f"use: {c['path']}  {c['minutes']} of {c['media_minutes'] or '?'} min" if c else "no complete transcript in runs/"]
+    if c and c.get("voices"):
+        summary = []
+        for label, info in c["voices"].items():
+            if info.get("name"):
+                ev = info.get("evidence") or {}
+                at = f" (line {ev['line']}, {fmt_ts(ev['at'])})" if ev.get("line") else (f" ({fmt_ts(ev['at'])})" if "at" in ev else "")
+                summary.append(f"{label} = {info['name']}{at}")
+            elif segs := info.get("segments"):
+                desc = ", ".join(f"{s['name']} ({fmt_ts(s['start'])}–{fmt_ts(s['end'])})" for s in segs)
+                summary.append(f"{label}: {desc}")
+            else:
+                summary.append(f"{label} = unknown ({info.get('reason') or 'name not known'})")
+        lines.append("voices: " + "; ".join(summary))
+        if c.get("voices_path"):
+            lines.append(f"voices file: {c['voices_path']}")
     lines.append(f"data root: {found['data_root']} (set SIGMA_DATA_ROOT to select another)")
     for s in found["skipped"]:
         length = f"  {s['minutes']} min" if s["minutes"] is not None else ""
         lines.append(f"skipped: {s['path'] or s['run']}{length}  {s['reason']}")
     return "\n".join(lines)
+
+
+def render_text(found: dict, *, raw: bool = False) -> str:
+    """Print the chosen transcript with diarization and resolved speaker names inline (keeping raw labels in parentheses)."""
+    from . import voices
+    from .markup import fmt_ts
+    from .transcribe import explicit_speaker
+
+    c = found["chosen"]
+    if not c:
+        return ""
+    path = Path(c["path"])
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if raw:
+        return text
+    vmaps = voices.load(path.parent, check=False)
+    sha = hashlib.sha256(path.read_bytes()).hexdigest()
+    entry = next((v for v in vmaps.values() if v.get("source_sha256") == sha), None)
+    if not entry:
+        return text
+    head, sep, _ = text.partition("## Transcript")
+    lines = voices.attach_labels(voices.parse_lines(text), entry.get("diarization"))
+    out = [head + "## Transcript", ""] if sep else []
+    for _, at, body in lines:
+        sp = explicit_speaker(body)
+        if sp:
+            said = body.partition(":")[2].strip()
+            shown = voices.format_speaker(sp, at, entry, keep_raw=True)
+            out.append(f"[{fmt_ts(at)}] {shown}: {said}")
+        else:
+            out.append(f"[{fmt_ts(at)}] {body}")
+    return "\n".join(out) + "\n"

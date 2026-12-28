@@ -9,7 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import entities as ents
-from . import guide, passages, same, transcript_publication
+from . import guide, passages, same, transcript_publication, voices
 from .catalog import (build_episodes, claim_date, claim_ts, enrich, is_private, load_runs, merge_same_episodes, person_slug, public_tickers,
                       replace_editorial, uniq_claims)
 from .creators import norm_show
@@ -214,21 +214,27 @@ def hosted_transcripts(root: Path, found: SimpleNamespace) -> dict[str, tuple[st
 
 
 def add_passages(root: Path, found: SimpleNamespace, texts: dict[str, str]) -> None:
-    """Cut each episode's transcript into parts and name the voices its own checked attributions identify."""
+    """Cut each episode's transcript into parts and attach its canonical voice map (falling back to checked attributions only
+    for runs that have no voices.json yet)."""
     advice = [g for group in found.subjects if (g := guide.load(root, group["id"]))]
     joined = {*found.merged.values(), *found.social_merged.values()}
     listed: dict[str, dict] = {}
+    run_voices: dict[str, dict[str, dict]] = {}
     for eid, text in texts.items():
         e = found.allreg[eid]
-        turns = passages.turns_of(text)
         run, source_id = e["_hosted_source"]
+        if run not in run_voices:
+            run_voices[run] = voices.load(root / "published" / run, check=False)
+        voice_entry = run_voices[run].get(source_id) or run_voices[run].get(eid)
+        turns = voices.apply_diarization(passages.turns_of(text), voice_entry)
         if run not in listed:
             listed[run] = {row["episode_id"]: row for row in json.loads((root / "published" / run / "episodes.json").read_text(encoding="utf-8"))}
         row = listed[run].get(source_id, {})
         own = [c for c in e["claims"] if eid not in joined or c.get("run") == run]
         tips = [s for g in advice for tip in g["tips"] for s in tip["sources"] if s["episode_id"] == eid]
         e["_parts"] = passages.cut(turns, e.get("dense_summary") or [])
-        e["_voices"] = passages.names_of(turns, passages.evidence_of(e.get("key_insights") or [], own, tips), e.get("context") or "")
+        e["_voice_map"] = voice_entry
+        e["_voices"] = voice_entry if voice_entry else passages.names_of(turns, passages.evidence_of(e.get("key_insights") or [], own, tips), e.get("context") or "")
         e["_clock"] = video_clock({**row, "youtube_id": row.get("youtube_id") or yt_id(row.get("youtube_url")), "youtube_clock": e.get("youtube_clock") or row.get("youtube_clock")})
         e["_heard_in"] = row.get("transcript_source")
         e["_own_claims"] = own

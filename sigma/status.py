@@ -209,6 +209,11 @@ def _custom(run, arg, manifest, out, finish, picks):
     st["transcribe"] = "done"
     if tr["errors"]:
         out["notes"].append(f"{tr['errors']} episode(s) failed to transcribe (whisper_error); `transcribe --retry-errors` retries them")
+    from . import voices
+
+    if unmapped := voices.missing(run):
+        return finish("voices", "command", f"Identify the voices in {len(unmapped)} transcribed episode(s) before analysis.",
+                      f"sigma voices read {shlex.quote(arg)}", "prompts/speakers.md")
     return finish("analyse", "agent", f"{tr['transcribed']} of {tr['total']} episodes have a transcript. What to do with them is up to "
                   f"the agent: read the episode .md files in {arg}/ and write the analysis.")
 
@@ -257,6 +262,11 @@ def _owner_picks(run, arg, out, finish, ids):
         return finish("edit", "command", "Write a source-checked editorial for each owner pick, regardless of score.",
                       f"sigma edit {arg}", "prompts/edit.md")
     out["stages"]["edit"] = "done"
+    from . import voices
+
+    if unmapped := [r for r in voices.missing(run) if r["episode_id"] in ids]:
+        return finish("voices", "command", f"Identify every numbered voice in {len(unmapped)} pick(s) before export.",
+                      f"sigma voices read {arg}", "prompts/speakers.md")
     exported = data_root() / "published" / run.name
     rows = _json(exported / "episodes.json") or []
     if (not _export_matches(run, exported)
@@ -271,7 +281,7 @@ def _owner_picks(run, arg, out, finish, ids):
 def _export_matches(run, exported):
     from . import editor, rank
 
-    for name in ("ranked.json", rank.INFLUENCER_FILE, editor.FILE):
+    for name in ("ranked.json", rank.INFLUENCER_FILE, editor.FILE, "voices.json"):
         src, dest = run / name, exported / name
         if src.is_file() != dest.is_file() or (src.is_file() and src.read_bytes() != dest.read_bytes()):
             return False
@@ -426,6 +436,11 @@ def _ranked(run, arg, manifest, out, finish, kind):
                       f"{editor.MIN_SCORE}+ that have none (one Codex run each, checked, then merged into editor.json).",
                       f"sigma edit {arg}", "prompts/edit.md")
     st["edit"] = "done"
+    from . import voices
+
+    if unmapped := voices.missing(run):
+        return finish("voices", "command", f"Identify every numbered voice in {len(unmapped)} episode(s) missing from voices.json before export.",
+                      f"sigma voices read {q}", "prompts/speakers.md")
     exported = data_root() / "published" / run.name
     if not _export_matches(run, exported):
         command = f"sigma export {q} --top 15"

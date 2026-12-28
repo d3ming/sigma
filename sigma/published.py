@@ -28,7 +28,7 @@ from urllib.parse import urlsplit
 from .paths import data_root
 from .publication_policy import EDITOR_FIELDS, publication_writer
 
-FILES = ("selected.json", "report.json", "report.md", "ranked.json", "scores.json", "scores-influencer.json", "editor.json")
+FILES = ("selected.json", "report.json", "report.md", "ranked.json", "scores.json", "scores-influencer.json", "editor.json", "voices.json")
 STANCES = "stances.jsonl"
 MAX_BYTES = 1_000_000  # a published file this large is almost certainly not a report; keep it out of git
 EPISODE_KEYS = ("episode_id", "title", "source", "tier", "style", "published", "url", "youtube_id", "transcript_url",
@@ -277,7 +277,7 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
 
     published_root, runs_root = Path(published_root).resolve(), Path(runs_root).resolve()
     claim_files = ("ranked.json", "scores.json", "scores-influencer.json", "report.json")
-    from . import editor, guide
+    from . import editor, guide, voices
 
     public_fields = set(EPISODE_KEYS) | set(LINK_KEYS) | set(EDITOR_FIELDS)
     for public_run in sorted(p for p in published_root.iterdir() if p.is_dir()):
@@ -305,6 +305,11 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
         if public_editor.is_file() != source_editor.is_file() or (public_editor.is_file() and
                 (public_editor.is_symlink() or public_editor.read_bytes() != source_editor.read_bytes())):
             raise ValueError(f"[published] editor.json differs from source run {public_run.name}")
+        voices.load(source_run, sources_path=published_root.parent / "sources.yaml", allow_pending=False)
+        public_voices, source_voices = public_run / voices.FILE, source_run / voices.FILE
+        if public_voices.is_file() != source_voices.is_file() or (public_voices.is_file() and
+                (public_voices.is_symlink() or public_voices.read_bytes() != source_voices.read_bytes())):
+            raise ValueError(f"[published] voices.json differs from source run {public_run.name}")
         manifest = json.loads(manifest_path.read_text())
         episodes_file = public_run / "episodes.json"
         if not episodes_file.is_file():
@@ -570,6 +575,11 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
             if editor_source.is_symlink():
                 raise ValueError(f"[published] editor.json missing from source run {public_run.name}")
             shutil.copy2(editor_source, dest_run / "editor.json")
+        voices_source = source_run / "voices.json"
+        if voices_source.is_file():
+            if voices_source.is_symlink():
+                raise ValueError(f"[published] voices.json missing from source run {public_run.name}")
+            shutil.copy2(voices_source, dest_run / "voices.json")
         theme_source = source_run / "themes.json"
         if theme_source.is_file():
             if theme_source.is_symlink():
@@ -583,6 +593,8 @@ def freeze_publication_inputs(data_root: str | Path, snapshot_root: str | Path) 
         } if exported.is_file() else set()
         if editor_source.is_file():
             cited_episodes.update(e["episode_id"] for e in json.loads(editor_source.read_text())["episodes"])
+        if voices_source.is_file():
+            cited_episodes.update(e["episode_id"] for e in json.loads(voices_source.read_text())["episodes"])
         for filename in claim_files:
             source = source_run / filename
             if not source.is_file():
@@ -672,7 +684,7 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
     episodes.json and claims.jsonl also carry per-episode listen links (see resolve_links for `resolver`).
     A run with a themes.json also gets the resolved themes.json (themes.py); `top` limits its evidence to the top N
     ranked episodes. An invalid themes.json raises ThemesError before anything is replaced."""
-    from . import editor, themes
+    from . import editor, themes, voices
 
     run_dir = Path(run_dir).resolve()
     dest = Path(root or data_root() / "published") / (name or run_dir.name)
@@ -692,8 +704,11 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
             raise ValueError(f"[published] {p.name} looks private ({hits}); fix it in the run folder, never in published/")
         if p.name == editor.FILE and p.stat().st_size > MAX_BYTES:
             raise ValueError(f"[published] editor.json exceeds the {MAX_BYTES // 1000} KB publication limit")
+        if p.name == voices.FILE and p.stat().st_size > MAX_BYTES:
+            raise ValueError(f"[published] voices.json exceeds the {MAX_BYTES // 1000} KB publication limit")
     validate_claim_inputs(run_dir)
     edits = editor.load(run_dir)
+    voices.load(run_dir, allow_pending=False)
     found = resolve_links(run_dir, manifest, previous, resolver)
     listed = episodes(manifest, found, edits)
     resolved_themes = themes.export(run_dir, top=top, rows={e["episode_id"]: e for e in listed})

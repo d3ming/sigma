@@ -92,9 +92,16 @@ def after_stage(run_dir: Path, ingest: bool = False, top: int | None = None, nam
 
 def transcribe_cmd(args) -> None:
     run_dir = transcribe_run(args)
-    from . import same
+    from . import same, voices, whisper
 
     same.record_run(run_dir)
+    if whisper.backend() == "mlx" and not os.environ.get("SIGMA_NO_DIARIZE"):
+        try:
+            dstat = voices.diarize_run(run_dir)
+            if dstat["diarized"]:
+                print(f"[voices] {run_dir.name}: diarized {dstat['diarized']} unlabelled transcript(s) into voices.json")
+        except Exception as exc:
+            print(f"[voices] warning: diarization skipped ({type(exc).__name__}: {exc})")
     if os.environ.get("SIGMA_NO_LIBRARY"):
         return
     from . import library
@@ -129,7 +136,7 @@ def record_speakers(run: Path) -> dict:
 def speakers_cmd(args) -> None:
     import shutil
 
-    from . import edit
+    from . import edit, voices
 
     run = Path(args.run)
     try:
@@ -138,11 +145,47 @@ def speakers_cmd(args) -> None:
                 sys.exit("[speakers] codex is not installed")
             edit.read_speakers(run, args.only, args.jobs)
         r = record_speakers(run)
+        v = voices.record_run(run)
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         sys.exit(f"[speakers] {exc}")
-    print(f"[speakers] {args.run}: {r['named']} of {r['episodes']} episodes name a speaker")
+    print(f"[speakers] {args.run}: {r['named']} of {r['episodes']} episodes name a speaker"
+          + (f"; voices.json: {v['episodes']} episode(s), {v['named']} named, {v['unknown']} unknown" if v["episodes"] else ""))
     if (data_root() / "published" / run.resolve().name / "episodes.json").is_file():
         print(f"[speakers] published/{run.resolve().name} is out of date: run `sigma export {args.run}` before publishing")
+
+
+def voices_cmd(args) -> None:
+    import shutil
+
+    from . import edit, voices
+
+    run = Path(args.run)
+    try:
+        if args.voices_cmd == "check":
+            checked = voices.load(run, allow_pending=not args.strict)
+            unmapped = voices.missing(run)
+            print(f"[voices] {args.run}: {len(checked)} episode(s) valid"
+                  + (f"; {len(unmapped)} still missing from voices.json" if unmapped else "; all numbered episodes covered"))
+            if unmapped and args.strict:
+                sys.exit(1)
+            return
+        if args.voices_cmd == "diarize":
+            stat = voices.diarize_run(run, args.only)
+            print(f"[voices] {args.run}: diarized {stat['diarized']}, skipped {stat['skipped']}, failed {len(stat['failed'])}")
+            for f in stat["failed"]:
+                print(f"[voices] failed {f['episode_id']}: {f['reason']}", file=sys.stderr)
+            return
+        if not shutil.which("codex"):
+            sys.exit("[voices] codex is not installed")
+        ids = args.only or [r["episode_id"] for r in voices.missing(run)]
+        if ids:
+            edit.read_speakers(run, ids, args.jobs, effort=args.effort)
+        r = record_speakers(run)
+        v = voices.record_run(run)
+        print(f"[voices] {args.run}: {v['episodes']} episode(s) in voices.json ({v['named']} named, {v['unknown']} unknown); "
+              f"{r['named']} of {r['episodes']} manifest rows name a speaker")
+    except (ValueError, FileNotFoundError, RuntimeError) as exc:
+        sys.exit(f"[voices] {exc}")
 
 
 def themes_check(args) -> None:
@@ -250,6 +293,9 @@ def rank_merge(args) -> None:
         print(f"[rank-merge] warning: {w}")
     try:
         record_speakers(run)
+        from . import voices
+
+        voices.record_run(run)
     except (ValueError, FileNotFoundError) as exc:
         sys.exit(f"[rank-merge] {exc}")
     out = run / "ranked.json"
@@ -408,6 +454,11 @@ def transcript_cmd(args) -> None:
     from . import transcripts
 
     found = transcripts.locate(data_root(), args.episode_id)
+    if args.text:
+        if not found["chosen"]:
+            sys.exit(1)
+        sys.stdout.write(transcripts.render_text(found, raw=args.raw))
+        return
     print(json.dumps(found, indent=1, ensure_ascii=False) if args.json else transcripts.render(found))
     if not found["chosen"]:
         sys.exit(1)
@@ -496,7 +547,7 @@ def entities_cmd(args) -> None:
 
 def refresh_folder(args) -> None:
     """Keep the local library folder in step with the runs after any command that may have changed them."""
-    changes = args.cmd in {"transcribe", "rank-merge", "export", "edit", "custom-run", "same-episodes", "links", "speakers"}
+    changes = args.cmd in {"transcribe", "rank-merge", "export", "edit", "custom-run", "same-episodes", "links", "speakers", "voices"}
     if (changes or getattr(args, "lib_cmd", None) == "ingest") and not getattr(args, "dry_run", False):
         from . import library_map
 
@@ -693,6 +744,19 @@ def _main(argv=None):
     sk.add_argument("--read", action="store_true", help="first have Codex read each episode's description and transcript (prompts/speakers.md) into rank/speakers-<id>-out.json; the ones already read are skipped")
     sk.add_argument("--only", nargs="+", metavar="EPISODE_ID", help="with --read: read only these episodes, again")
     sk.add_argument("--jobs", type=int, default=4, help="with --read: Codex runs at a time")
+    vc = sub.add_parser("voices", help="map numbered speakers in a run to grounded names or unknown reasons in voices.json")
+    vsub = vc.add_subparsers(dest="voices_cmd", required=True)
+    vck = vsub.add_parser("check", help="validate voices.json against source transcripts")
+    vck.add_argument("run")
+    vck.add_argument("--strict", action="store_true", help="exit 1 if any numbered episode is missing from voices.json")
+    vrd = vsub.add_parser("read", help="have Codex identify speakers and voices (prompts/speakers.md) and write voices.json")
+    vrd.add_argument("run")
+    vrd.add_argument("--only", nargs="+", metavar="EPISODE_ID")
+    vrd.add_argument("--jobs", type=int, default=4)
+    vrd.add_argument("--effort", default="medium", choices=["low", "medium", "high"])
+    vdr = vsub.add_parser("diarize", help="attach local Nemotron-3-Diarization turns in voices.json to unlabelled transcripts without modifying .md files")
+    vdr.add_argument("run")
+    vdr.add_argument("--only", nargs="+", metavar="EPISODE_ID")
     rp = sub.add_parser("rank-prep", help="condense transcripts the library has not scored and split them into reader batches")
     rp.add_argument("run")
     rp.add_argument("--batches", type=int, default=4)
@@ -802,9 +866,11 @@ def _main(argv=None):
     sm_.add_argument("--not-same", nargs=2, metavar=("ID", "ID"), help="record that two episodes differ; undoes a merge and stays that way")
     sm_.add_argument("--json", action="store_true")
     tx = sub.add_parser("transcript", help="find the fullest complete transcript of an episode",
-                        description="Searches SIGMA_DATA_ROOT/runs (default: this checkout's data/runs). Reports the selected root and why copies were skipped. Exits 1 if no complete transcript was found.")
+                        description="Searches SIGMA_DATA_ROOT/runs (default: this checkout's data/runs). Reports the selected root, voice map, and why copies were skipped. Exits 1 if no complete transcript was found.")
     tx.add_argument("episode_id")
     tx.add_argument("--json", action="store_true")
+    tx.add_argument("--text", action="store_true", help="print the transcript with resolved speaker names inline")
+    tx.add_argument("--raw", action="store_true", help="with --text: print the unmodified transcript file")
     ed = sub.add_parser("edit", help="write the full editor.json entry (prompts/edit.md) for each owner pick (any score, no ranked.json needed), or else each ranked episode scoring --min-score or more, that has none: one Codex run each, checked alone, then merged",
                         description="Model and effort come from .codex/agents/podcast-editor.toml. Each draft is saved in <run>/edits/ and merged into editor.json only after `python -m sigma.editor` checks it against its transcript; a failed check is fed back to Codex up to --fixes times.")
     ed.add_argument("run")
@@ -899,7 +965,7 @@ def _main(argv=None):
         from . import heavy
 
         heavy.nice()
-    run_then_refresh({"scan": scan, "transcribe": transcribe_cmd, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-check": rank_check, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "library": library_cmd}[args.cmd], args)
+    run_then_refresh({"scan": scan, "transcribe": transcribe_cmd, "export": export, "links": links, "show-links": show_links, "rank-prep": rank_prep, "rank-check": rank_check, "rank-merge": rank_merge, "stance-prep": stance_cmd, "stance-merge": stance_cmd, "tickers-refresh": tickers_refresh_cmd, "score-eval": score_eval_cmd, "themes-check": themes_check, "speakers": speakers_cmd, "voices": voices_cmd, "library": library_cmd}[args.cmd], args)
 
 
 if __name__ == "__main__":

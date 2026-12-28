@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/d3ming/sigma/schema/voices.schema.json",
+  "title": "Sigma episode speaker voice map",
+  "description": "Maps each raw numbered speaker label in a run's transcripts to either a grounded full name with transcript evidence, time-bounded segments, or an explicit unknown reason. Optionally holds diarization turns for transcripts whose source file has no inline speaker labels.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "episodes"],
+  "properties": {
+    "version": {"type": "integer", "const": 1},
+    "episodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["episode_id", "source_sha256", "voices"],
+        "properties": {
+          "episode_id": {"type": "string", "minLength": 1},
+          "source_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "diarization": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["model", "audio_seconds", "turns"],
+            "properties": {
+              "model": {"type": "string", "minLength": 1},
+              "audio_seconds": {"type": "number", "exclusiveMinimum": 0},
+              "turns": {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "array",
+                  "minItems": 3,
+                  "maxItems": 3,
+                  "prefixItems": [
+                    {"type": "number", "minimum": 0},
+                    {"type": "number", "minimum": 0},
+                    {"type": "string", "pattern": "^Speaker \\d+$"}
+                  ]
+                }
+              }
+            }
+          },
+          "voices": {
+            "type": "object",
+            "additionalProperties": false,
+            "patternProperties": {
+              "^Speaker \\d+$": {"$ref": "#/$defs/voice"}
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "quote"],
+      "properties": {
+        "at": {"type": "integer", "minimum": 0},
+        "line": {"type": "integer", "minimum": 1},
+        "quote": {"type": "string", "minLength": 6}
+      }
+    },
+    "segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "name", "evidence"],
+      "properties": {
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 0},
+        "name": {"type": "string", "minLength": 3},
+        "role": {"type": "string", "minLength": 1},
+        "evidence": {"$ref": "#/$defs/evidence"}
+      }
+    },
+    "voice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"type": ["string", "null"], "minLength": 3},
+        "role": {"type": "string", "minLength": 1},
+        "reason": {"type": "string", "minLength": 3},
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "segments": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/segment"}
+        }
+      },
+      "allOf": [
+        {
+          "if": {"properties": {"name": {"type": "string"}}},
+          "then": {"required": ["evidence"], "not": {"required": ["segments"]}}
+        },
+        {
+          "if": {"properties": {"name": {"type": "null"}}},
+          "then": {"required": ["reason"]}
+        }
+      ]
+    }
+  }
+}

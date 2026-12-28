@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from . import library, library_map, passages, same, transcripts, xlinks
+from . import library, library_map, passages, same, transcripts, voices, xlinks
 from .catalog import exported_links
 from .links import get_json
 from .markup import fmt_ts
@@ -69,12 +69,29 @@ def spoken_near(turns: list[passages.Turn], text: str, second: int) -> list[int]
     return window(passages.line_holding(turns, second))
 
 
-def passage(root: Path, hit: dict, known: dict | None) -> dict:
-    """The words of a hit from the file the map points at, with its time, its lines and the part that holds it."""
+def _voice_entry_for(root: Path, rel_path: str, eid: str) -> dict | None:
+    import hashlib
+
+    p = root / rel_path
+    if not p.is_file():
+        return None
+    vmaps = voices.load(p.parent, check=False)
+    if not vmaps:
+        return None
+    sha = hashlib.sha256(p.read_bytes()).hexdigest()
+    cand = vmaps.get(eid)
+    if cand and cand.get("source_sha256") == sha:
+        return cand
+    return next((v for v in vmaps.values() if v.get("source_sha256") == sha), None)
+
+
+def passage(root: Path, hit: dict, known: dict | None, eid: str = "") -> dict:
+    """The words of a hit from the file the map points at, with its time, its lines, resolved speaker names and the part that holds it."""
     out = {"kind": "transcript", "timestamp": hit["timestamp"], "snippet": hit["text"], "words": hit["words"]}
     if not known or not known["parts"] or not (root / known["path"]).is_file():
         return out
-    turns = passages.turns_of((root / known["path"]).read_text(encoding="utf-8", errors="replace"))
+    voice_entry = _voice_entry_for(root, known["path"], eid or hit.get("episode_id") or "")
+    turns = voices.apply_diarization(passages.turns_of((root / known["path"]).read_text(encoding="utf-8", errors="replace")), voice_entry)
     near = spoken_near(turns, hit["text"], hit["timestamp"])
     alone = library.lines_saying([turns[i].said for i in near], hit["words"])
     joined = library.lines_saying([f"{turns[i].said} {turns[i + 1].said if i + 1 < len(turns) else ''}" for i in near], hit["words"])
@@ -86,8 +103,17 @@ def passage(root: Path, hit: dict, known: dict | None) -> dict:
         else:
             first -= 1
     part = next((p for p in reversed(known["parts"]) if p[0] <= turns[middle].at), known["parts"][0])
-    return {**out, "timestamp": turns[middle].at, "snippet": "\n".join(f"[{fmt_ts(t.at)}] {t.text}" for t in turns[first:last + 1]),
+    chosen_turns = turns[first:last + 1]
+
+    def fmt_line(t: passages.Turn) -> str:
+        if voice_entry and t.speaker:
+            shown = voices.format_speaker(t.speaker, t.at, voice_entry, keep_raw=True)
+            return f"[{fmt_ts(t.at)}] {shown}: {t.said}"
+        return f"[{fmt_ts(t.at)}] {t.text}"
+
+    return {**out, "timestamp": turns[middle].at, "snippet": "\n".join(fmt_line(t) for t in chosen_turns),
             "file": known["path"], "lines": [turns[first].line, turns[last].line], "map": known["map"],
+            **({"voices": voices.describe_voices(chosen_turns, voice_entry)} if voice_entry else {}),
             "part": {"title": part[4], "start": part[0], "end": part[1], "lines": part[2:4],
                      "url": f"{known['page'].removesuffix('.md')}/t{part[0]}.md" if known["public"] else None}}
 
@@ -143,7 +169,8 @@ def search(args, root: Path) -> dict:
             continue
         if args.person:
             people = names.get(urlsplit(live.get("page") or "").path, [])
-            known = [title, *people, *(name for key in ids for name in speakers.get(key, []))]
+            guests = (catalog.get(eid) or {}).get("guests") or []
+            known = [title, *people, *guests, *(name for key in ids for name in speakers.get(key, []))]
             if not any(args.person.casefold() in name.casefold() for name in known):
                 continue
         match = text_match(terms, row, hits.get(eid), title, show)
@@ -161,7 +188,7 @@ def search(args, root: Path) -> dict:
         hit = hits.get(eid)
         if row["match"] and row["match"]["kind"] == "transcript":
             known = catalog.get(eid)
-            row["match"] = passage(root, hit, known)
+            row["match"] = passage(root, hit, known, eid)
             second = row["match"]["timestamp"]
             row["match"]["url"] = (library.moment_link(known["clock"], known["link"], second) if row["match"].get("file")
                                    else moment(local, hit["episode_id"], second))

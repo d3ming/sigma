@@ -174,28 +174,98 @@ def safe(episode_id: str) -> str:
     return episode_id.replace(":", "_")
 
 
-def read_speakers(run_dir: str | Path, ids: list[str] | None = None, jobs: int = 4) -> list[str]:
-    """Have Codex read each episode's description and whole transcript (prompts/speakers.md) and write rank/speakers-<id>-out.json,
-    for the episodes that have a transcript and no such file yet, or just `ids`. Returns the ids it read. Run `speakers.record_run` after."""
-    run_dir = Path(run_dir)
+def read_speakers(run_dir: str | Path, ids: list[str] | None = None, jobs: int = 4, *, effort: str = "medium", fixes: int = 1) -> list[str]:
+    """Have Codex read each episode's description and whole transcript (prompts/speakers.md) and write rank/speakers-<id>-out.json
+    containing both `speakers` and `voices`. Episodes already read are skipped unless named in `ids`. Validates `voices` against the
+    source transcript and retries up to `fixes` times on validation errors. Run `speakers.record_run` and `voices.record_run` after."""
+    from . import paths, voices
+    from .markup import fmt_ts
+
+    run_dir = Path(run_dir).resolve()
     rank = run_dir / "rank"
     rank.mkdir(exist_ok=True)
     man = json.loads((run_dir / "manifest.json").read_text())
+    existing_voices = voices.load(run_dir, check=False)
+    local_sp = run_dir.resolve().parent.parent / "sources.yaml"
+    sources_p = local_sp if local_sp.is_file() else (paths.data_root() / "sources.yaml")
+    show_hosts = voices.hosts_by_show(sources_p)
     todo = [e for e in man["episodes"] if e.get("file") and (run_dir / e["file"]).is_file()
             and (e["episode_id"] in ids if ids else not (rank / f"speakers-{safe(e['episode_id'])}-out.json").exists())]
     template = (ROOT / "prompts" / "speakers.md").read_text()
-    model, effort, _ = agent()
+    model = agent()[0]
+
+    def check_out(e: dict, out: Path, diar: dict | None) -> str | None:
+        try:
+            rows = json.loads(out.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return f"output is not valid JSON: {exc}"
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            return "output must be a JSON list with one episode object"
+        row = rows[0]
+        if row.get("episode_id") != e["episode_id"]:
+            return f"episode_id {row.get('episode_id')!r} != {e['episode_id']!r}"
+        if not isinstance(row.get("voices"), dict):
+            return "missing voices object"
+        src = run_dir / e["file"]
+        entry = {"episode_id": e["episode_id"], "source_sha256": hashlib.sha256(src.read_bytes()).hexdigest(), "voices": row["voices"]}
+        if diar:
+            entry["diarization"] = diar
+        try:
+            voices.validate(run_dir, {"version": 1, "episodes": [entry]}, sources_path=sources_p, allow_pending=False)
+        except ValueError as exc:
+            return str(exc)
+        if row.get("speakers"):
+            from . import speakers
+
+            hosts = show_hosts.get(" ".join(voices.words(e.get("source") or "")), [])
+            try:
+                speakers.speakers_of(row["speakers"], [], e.get("title"), e.get("description"),
+                                     src.read_text(encoding="utf-8", errors="replace"), e["episode_id"],
+                                     show=e.get("source") or "", hosts=hosts)
+            except ValueError as exc:
+                return str(exc)
+        return None
 
     def one(e: dict) -> str:
-        out = rank / f"speakers-{safe(e['episode_id'])}-out.json"
-        out.unlink(missing_ok=True)
-        facts = {"episode_id": e["episode_id"], "title": e.get("title") or "", "description": e.get("description") or "",
-                 "transcript": (run_dir / e["file"]).resolve(), "out": out.resolve()}
-        failure = codex(template.format(**facts), rank, rank / f"speakers-{safe(e['episode_id'])}.log")
-        if failure or not out.is_file():
-            raise RuntimeError(f"{e['episode_id']}: {failure or 'the reader wrote no output'}")
-        return e["episode_id"]
+        from .grounding import words
 
+        out = rank / f"speakers-{safe(e['episode_id'])}-out.json"
+        log = rank / f"speakers-{safe(e['episode_id'])}.log"
+        src = (run_dir / e["file"]).resolve()
+        diar = (existing_voices.get(e["episode_id"]) or {}).get("diarization")
+        raw_text = src.read_text(encoding="utf-8", errors="replace")
+        lines = voices.attach_labels(voices.parse_lines(raw_text), diar)
+        labels = voices.heard_numbered(lines)
+        read_path = src
+        if diar:
+            head, sep, _ = raw_text.partition("## Transcript")
+            if sep and lines:
+                read_path = (rank / f"speakers-{safe(e['episode_id'])}-transcript.md").resolve()
+                read_path.write_text(head + "## Transcript\n\n" + "\n".join(f"[{fmt_ts(at)}] {body}" for _, at, body in lines) + "\n", encoding="utf-8")
+        hosts = show_hosts.get(" ".join(words(e.get("source") or "")), [])
+        facts = {"episode_id": e["episode_id"], "title": e.get("title") or "", "show": e.get("source") or "",
+                 "hosts": ", ".join(hosts) if hosts else "none", "description": e.get("description") or "",
+                 "transcript": read_path, "labels": ", ".join(labels) if labels else "none", "out": out.resolve()}
+        base_prompt = template.format(**facts)
+        err = None
+        for attempt in range(fixes + 1):
+            out.unlink(missing_ok=True)
+            prompt = base_prompt if attempt == 0 else (
+                f"{base_prompt}\n\nYour previous output failed validation with this error:\n{err}\n\n"
+                "Fix the error and rewrite the JSON file. Remember: every named voice needs a verbatim quote from near `at`, "
+                f"full name grounded in the episode texts or configured show hosts, and every numbered label in `{facts['labels']}` must be present."
+            )
+            failure = codex(prompt, rank, log, settings=(model, effort))
+            if failure or not out.is_file():
+                err = failure or "the reader wrote no output"
+                continue
+            err = check_out(e, out, diar)
+            if err is None:
+                return e["episode_id"]
+        raise RuntimeError(f"{e['episode_id']}: {err}")
+
+    if not todo:
+        return []
     print(f"[speakers] {len(todo)} episode(s) to read with {model} ({effort}), {jobs} at a time")
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         return list(pool.map(one, todo))

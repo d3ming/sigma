@@ -65,16 +65,19 @@ def role_grounded(role: str, hay: str) -> bool:
     return bool(words) and all(f" {w} " in hay for w in words)
 
 
-def speakers_of(raw, people, title, description, transcript: str, source: str) -> list[dict]:
+def speakers_of(raw, people, title, description, transcript: str, source: str, show: str = "", hosts: list[str] | tuple[str, ...] = ()) -> list[dict]:
     """The reader's speakers as manifest rows. `raw` is a list of {name, role} (a bare string is a name); `source` names the file
-    it came from. A name the episode's own text does not contain in full, or a first name alone, stops the work.
+    it came from. A name the episode's own text (or configured show hosts) does not contain in full, or a first name alone, stops the work.
     Two named speakers written with one surname ("Ann and Bo Lee") each count as in full."""
     listed = {norm(n): p for p in people for n in p.names}
-    text, described = f" {norm(f'{title} {description} {transcript}')} ", f" {norm(f'{description} {transcript}')} "
+    host_names = {norm(h) for h in hosts or ()}
+    text, described = f" {norm(f'{show} {title} {description} {transcript}')} ", f" {norm(f'{description} {transcript}')} "
     out: list[dict] = []
     heard = {norm(g if isinstance(g, str) else g.get("name")) for g in raw or [] if isinstance(g, (str, dict))}
 
     def written(name: str) -> bool:
+        if norm(name) in host_names:
+            return True
         first, _, last = norm(name).partition(" ")
         paired = (n.partition(" ") for n in heard)
         return f" {norm(name)} " in text or any(
@@ -97,12 +100,15 @@ def speakers_of(raw, people, title, description, transcript: str, source: str) -
     return out
 
 
-def record_run(run_dir: str | Path, people) -> dict:
+def record_run(run_dir: str | Path, people, sources_path: Path | None = None) -> dict:
     """Write `speakers` onto every manifest row of the run from the readers' rank/*-out.json. An episode no reader named speakers
     for keeps the ones an earlier merge recorded (its score was reused). Returns {"episodes": n, "named": n with a speaker}."""
-    from . import manifest
+    from . import manifest, paths, voices
 
-    run_dir = Path(run_dir)
+    run_dir = Path(run_dir).resolve()
+    local_sp = run_dir.parent.parent / "sources.yaml"
+    sp = sources_path if sources_path is not None else (local_sp if local_sp.is_file() else (paths.data_root() / "sources.yaml"))
+    hosts_by_show = voices.hosts_by_show(sp)
     reader: dict[str, tuple[str, list]] = {}
     for f in sorted((run_dir / "rank").glob("*-out.json")):
         rows = json.loads(f.read_text())
@@ -122,7 +128,8 @@ def record_run(run_dir: str | Path, people) -> dict:
                 transcript = (run_dir / e["file"]).read_text()
             source, raw = reader.get(e["episode_id"]) or (
                 "manifest.json", [s for s in e.get("speakers") or [] if s.get("matched_by") == "rank"])
-            rows = speakers_of(raw, people, e.get("title"), e.get("description"), transcript, f"{source} {e['episode_id']}")
+            rows = speakers_of(raw, people, e.get("title"), e.get("description"), transcript, f"{source} {e['episode_id']}",
+                               show=e.get("source") or "", hosts=hosts_by_show.get(norm(e.get("source") or ""), ()))
             stat["episodes"] += 1
             stat["named"] += bool(rows)
             if rows:
