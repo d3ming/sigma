@@ -16,6 +16,16 @@ def numbered(name: str) -> bool:
     return bool(re.fullmatch(r"speaker\s*\d+(?:\s*\([^)]*\))?", name.strip(), re.I))
 
 
+def explicit_speaker(text: str) -> str | None:
+    m = re.match(
+        r"^([A-Z][A-Za-z0-9.'’\-]*(?:\s+(?:[A-Z][A-Za-z0-9.'’\-]*|speaker|host|guest|interviewer|moderator|analyst|ceo|cfo|of|de|van)){1,5}"
+        r"(?:\s+\([A-Za-z0-9 ._'-]{1,40}\))?):\s+\S", text)
+    if m:
+        return m.group(1).strip()
+    role = re.match(r"^(Host|Guest|Interviewer|Moderator|Analyst|CEO|CFO|Speaker\s+\d+):\s+\S", text, re.I)
+    return role.group(1).strip() if role else None
+
+
 def to_seconds(stamp: str) -> float:
     m = TS.match(stamp.strip())
     if not m:

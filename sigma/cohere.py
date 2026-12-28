@@ -85,7 +85,7 @@ def segments(words: list[dict], turns: list) -> list:
                 continue
         groups.append((who, [word]))
     return [SimpleNamespace(start=group[0]["start"], end=group[-1]["end"], text="".join(w["text"] for w in group).strip(),
-                            speaker=f"Speaker {numbers[who]}" if len(numbers) > 1 else None)
+                            speaker=f"Speaker {numbers[who]}" if who is not None else None)
             for who, group in groups]
 
 

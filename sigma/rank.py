@@ -113,12 +113,27 @@ def unprepped(run_dir: Path, manifest: dict) -> list[dict]:
 
 
 def _item(run_dir: Path, out: Path, e: dict) -> dict:
+    from . import paths, voices
+
     source = (run_dir / e["file"]).read_bytes()
-    (out / "cond" / e["file"]).write_text(condense(source.decode()))
-    return {"episode_id": e["episode_id"], "file": f"{RANK_DIR}/cond/{e['file']}", "title": e["title"],
-            "source": e["source"], "tier": e["tier"], "style": e.get("style") or "interview", "published": e["published"], "url": e["url"],
-            "source_sha256": hashlib.sha256(source).hexdigest(),
-            "minutes": e.get("transcript_minutes"), "transcript_source": e.get("transcript_source")}
+    text = source.decode()
+    if entry := voices.load(run_dir, check=False).get(e["episode_id"]):
+        if entry.get("diarization"):
+            head, sep, _ = text.partition("## Transcript")
+            labeled = voices.attach_labels(voices.parse_lines(text), entry["diarization"])
+            if sep and labeled:
+                from .markup import fmt_ts
+
+                text = head + "## Transcript\n\n" + "\n".join(f"[{fmt_ts(at)}] {body}" for _, at, body in labeled) + "\n"
+    (out / "cond" / e["file"]).write_text(condense(text))
+    hosts = voices.hosts_for(e.get("source") or "", paths.data_root() / "sources.yaml")
+    row = {"episode_id": e["episode_id"], "file": f"{RANK_DIR}/cond/{e['file']}", "title": e["title"],
+           "source": e["source"], "tier": e["tier"], "style": e.get("style") or "interview", "published": e["published"], "url": e["url"],
+           "source_sha256": hashlib.sha256(source).hexdigest(),
+           "minutes": e.get("transcript_minutes"), "transcript_source": e.get("transcript_source")}
+    if hosts:
+        row["hosts"] = hosts
+    return row
 
 
 def _deal(todo: list[dict], n: int) -> list[list[dict]]:
@@ -265,8 +280,8 @@ def reader_problem(batch: list[dict], rows: list[dict]) -> str | None:
 
 def check_reader(out: Path) -> list[str]:
     """Every problem `sigma export` and `rank-merge` would find in one reader output (rank/<name>-out.json), before the merge:
-    copied runs, timestamps, speaker labels, numbers and speaker names. The run is the folder holding rank/."""
-    from . import report, speakers
+    copied runs, timestamps, speaker labels, numbers, speaker names and voice maps. The run is the folder holding rank/."""
+    from . import paths, report, speakers, voices
 
     run_dir = out.resolve().parent.parent
     rows = json.loads(out.read_text())
@@ -278,15 +293,29 @@ def check_reader(out: Path) -> list[str]:
     man = {e["episode_id"]: e for e in json.loads((run_dir / "manifest.json").read_text())["episodes"]}
     errors, warnings = report.ranked_check({"episodes": [{**r, "claims": r.get("claims") or []} for r in rows]}, run_dir)
     problems = [msg for _, _, msg in errors] + warnings
+    saved_voices = voices.load(run_dir, check=False)
+    sources_p = paths.data_root() / "sources.yaml"
     for r in rows:
         e = man.get(r["episode_id"])
-        if e is None or not r.get("speakers"):
+        if e is None:
             continue
         transcript = (run_dir / e["file"]).read_text() if e.get("file") and (run_dir / e["file"]).is_file() else ""
-        try:
-            speakers.speakers_of(r["speakers"], [], e.get("title"), e.get("description"), transcript, f"{r['episode_id']}")
-        except ValueError as exc:
-            problems.append(str(exc))
+        if r.get("speakers"):
+            try:
+                speakers.speakers_of(r["speakers"], [], e.get("title"), e.get("description"), transcript, f"{r['episode_id']}",
+                                     show=e.get("source") or "", hosts=voices.hosts_for(e.get("source") or "", sources_p))
+            except ValueError as exc:
+                problems.append(str(exc))
+        if isinstance(r.get("voices"), dict) and e.get("file") and (run_dir / e["file"]).is_file():
+            entry = {"episode_id": r["episode_id"], "source_sha256": hashlib.sha256((run_dir / e["file"]).read_bytes()).hexdigest(),
+                     "voices": r["voices"]}
+            if prev := saved_voices.get(r["episode_id"]):
+                if prev.get("diarization"):
+                    entry["diarization"] = prev["diarization"]
+            try:
+                voices.validate(run_dir, {"version": 1, "episodes": [entry]}, sources_path=sources_p)
+            except ValueError as exc:
+                problems.append(str(exc))
     return problems
 
 

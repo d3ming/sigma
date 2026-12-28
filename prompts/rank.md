@@ -8,7 +8,7 @@ it and later runs reuse it. So score against the absolute anchors below; never a
 You are one reader. Input: `rank/batch-N-in.json` (or `rank/eval-in.json`, a blind re-score of already-scored episodes
 that measures drift), written by `sigma rank-prep` (episodes with real transcripts, condensed to a `[timestamp]` every
 30 s). Output: the same name ending `-out.json`, a JSON list of `{episode_id, source_sha256, title, url, source,
-tier, published, score, reason, claims, speakers}`, one entry per input episode. Cite timestamps from the condensed text.
+tier, published, score, reason, claims, speakers, voices}`, one entry per input episode. Cite timestamps from the condensed text.
 `rank-merge` combines the batches into `ranked.json` (`schema/ranked.schema.json`) and rejects ids it does not know;
 `sigma export` rejects timestamps or numbers the transcripts do not support. Merge does not rescale scores, so score against
 the absolute anchors below, not against the other episodes in your batch.
@@ -104,6 +104,14 @@ Keep score-band comparisons internal. The viewer-facing summary describes the ep
   full name as the title, description or transcript writes it; `role` only the words they use for that person, left out when
   none. Leave out a speaker the texts name only by first name or not at all. `rank-merge` stops on a name those texts do not
   contain. An empty list is valid. This is identity only and does not change the score.
+- `voices`: when the transcript carries `Speaker N:` labels, map every numbered label heard in it to either
+  `{"name": "Full Name", "evidence": {"at": <int seconds>, "quote": "<verbatim 4-15 words near at proving it>"}}` or
+  `{"name": null, "reason": "<why unknown: ad read, clip, multiple speakers, surname absent>"}` (with optional non-overlapping
+  `"segments": [{"start": s, "end": e, "name": "Full Name", "evidence": {"at": s, "quote": "..."}}]` when one label cleanly
+  covers distinct people or stretches separated by ads). Check start, middle and end of each label: a wrong name is worse than
+  leaving a voice unknown. Isolated 1-2 line diarizer backchannels do not make a single-speaker voice mixed, but never assign a
+  top-level name when two people hold substantive turns under one label, and never invent a surname not in the episode texts or
+  `hosts` field. Omit or set `{}` when the transcript has no `Speaker N:` labels. This does not change the score.
 - Order by score, then by tier, then by recency. `rank` starts at 1.
 - Never include the owner's holdings, weights or portfolio data in `ranked.json`, and never add a holdings-style field (`holdings`, `weight`, `market_pct`). A guest's public statement about their own portfolio is a claim to attribute in prose.
 
