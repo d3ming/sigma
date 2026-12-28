@@ -26,8 +26,10 @@ FILE = "voices.json"
 TS_SLACK = 30
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schema" / "voices.schema.json"
 LINE_RE = re.compile(r"^\[(\d+(?::\d\d){1,2})\][ \t]*(.*)$")
-EVIDENCE_WINDOW = 25
+EVIDENCE_WINDOW = 35
+SPEAKER_EVIDENCE_SLACK = 120
 SEGMENT_EVIDENCE_SLACK = 90
+MIN_QUOTE_WORDS = 3
 DIARIZE_GAP = 0.5
 LENGTH_SLACK_SECONDS = 90
 LENGTH_SLACK_SHARE = 0.05
@@ -116,18 +118,24 @@ def heard_numbered(lines: list[tuple[int, int, str]]) -> list[str]:
     return out
 
 
-def _similar_word(a: str, b: str) -> bool:
+def _similar_surname(a: str, b: str, *, threshold: float = 0.80) -> bool:
     if a == b:
         return True
-    if len(a) < 3 or len(b) < 3:
+    if len(a) < 5 or len(b) < 5:
         return False
-    return SequenceMatcher(None, a, b).ratio() >= 0.72
+    return SequenceMatcher(None, a, b).ratio() >= threshold
+
+
+def _first_match(first: str, tok: str) -> bool:
+    if first == tok:
+        return True
+    return len(first) >= 5 and len(tok) >= 5 and SequenceMatcher(None, first, tok).ratio() >= 0.85
 
 
 def name_grounded(name: str, text_tokens: list[str], hay_norm: str, show_hosts: list[str] | None = None,
                   peer_names: set[str] | None = None) -> bool:
-    """True when the full name appears in the episode's own metadata/transcript (allowing STT phonetic drift on surnames when
-    the first name is present nearby, or paired surnames like 'Ann and Bo Lee'), or is listed in the show's configured hosts."""
+    """True when the full name appears in the episode's own metadata/transcript (allowing narrow STT phonetic drift on long
+    adjacent surnames, or paired surnames like 'Ann and Bo Lee'), or is listed in the show's configured hosts."""
     clean = plain_name(name)
     normed = _norm(clean)
     parts = normed.split()
@@ -143,29 +151,31 @@ def name_grounded(name: str, text_tokens: list[str], hay_norm: str, show_hosts: 
         if len(p_parts) >= 2 and p_parts[-1] == last and f" {first} and {p_parts[0]} {last} " in hay_norm:
             return True
     for i, tok in enumerate(text_tokens):
-        if _similar_word(first, tok):
-            window = text_tokens[i + 1:i + 5]
-            if any(_similar_word(last, w) for w in window):
+        if _first_match(first, tok):
+            adj = text_tokens[i + 1:i + 3]
+            if any(_similar_surname(last, w) for w in adj):
+                return True
+            if len(adj) == 2 and len(last) >= 8 and _similar_surname(last, adj[0] + adj[1], threshold=0.75):
                 return True
     return False
 
 
 def _evidence_matches(ev: dict, lines: list[tuple[int, int, str]]) -> tuple[bool, int | None]:
-    """Check that `ev['quote']` occurs in the transcript within EVIDENCE_WINDOW seconds of `ev['at']`. Returns (ok, matched_line)."""
+    """Check that `ev['quote']` occurs as whole words in the transcript within EVIDENCE_WINDOW seconds of `ev['at']`."""
     at = ev["at"]
     q_words = words(ev["quote"])
-    if not q_words:
+    if len(q_words) < MIN_QUOTE_WORDS:
         return False, None
-    needle = " ".join(q_words)
+    needle = f" {' '.join(q_words)} "
     near = [(ln, sec, body) for ln, sec, body in lines if abs(sec - at) <= EVIDENCE_WINDOW]
     if not near:
         return False, None
-    joined = " ".join(words(" ".join(body.partition(":")[2] if explicit_speaker(body) else body for _, _, body in near)))
+    joined = f" {' '.join(words(' '.join(body.partition(':')[2] if explicit_speaker(body) else body for _, _, body in near)))} "
     if needle not in joined:
         return False, None
     for ln, _, body in near:
         said = body.partition(":")[2] if explicit_speaker(body) else body
-        if needle in " ".join(words(said)):
+        if needle in f" {' '.join(words(said))} ":
             return True, ln
     best = min(near, key=lambda x: abs(x[1] - at))
     return True, best[0]
@@ -180,7 +190,8 @@ def _check_name_value(name: str, where: str, text_tokens: list[str], hay_norm: s
         raise ValueError(f"{where}: {name!r} is not grounded in the episode show, title, description or transcript")
 
 
-def validate_episode(entry: dict, row: dict, source: Path, show_hosts: list[str] | None = None) -> dict:
+def validate_episode(entry: dict, row: dict, source: Path, show_hosts: list[str] | None = None,
+                     *, allow_pending: bool = True) -> dict:
     """Validate one episode entry against its source `.md` file; returns the validated entry."""
     eid = entry["episode_id"]
     if not source.is_file():
@@ -195,18 +206,27 @@ def validate_episode(entry: dict, row: dict, source: Path, show_hosts: list[str]
     last_ts = lines[-1][1]
     heard = set(heard_numbered(lines))
     mapped = set(entry["voices"].keys())
-    if missing := sorted(heard - mapped):
-        raise ValueError(f"voices: {eid}: unmapped speaker label(s): {', '.join(missing)}")
+    if allow_pending and entry.get("diarization") and not mapped:
+        return entry
+    if missing_labels := sorted(heard - mapped):
+        raise ValueError(f"voices: {eid}: unmapped speaker label(s): {', '.join(missing_labels)}")
     if extra := sorted(mapped - heard):
         raise ValueError(f"voices: {eid}: speaker label(s) not in transcript: {', '.join(extra)}")
     hay = " ".join(str(x or "") for x in (row.get("source"), row.get("title"), row.get("description"), text))
     text_tokens = words(hay)
     hay_norm = f" {' '.join(text_tokens)} "
+    speaker_times: dict[str, list[int]] = {}
+    for _, sec, body in lines:
+        if sp := explicit_speaker(body):
+            speaker_times.setdefault(sp, []).append(sec)
     peers = {v["name"] for v in entry["voices"].values() if v.get("name")}
     peers |= {s["name"] for v in entry["voices"].values() for s in v.get("segments") or [] if s.get("name")}
     for label, info in entry["voices"].items():
         where = f"voices: {eid} {label}"
+        times = speaker_times.get(label, [])
         if info.get("name") is not None:
+            if info.get("segments"):
+                raise ValueError(f"{where}: cannot set both top-level name and segments")
             _check_name_value(info["name"], where, text_tokens, hay_norm, show_hosts, peers)
             ev = info.get("evidence")
             if not ev or ev["at"] > last_ts + TS_SLACK:
@@ -214,6 +234,8 @@ def validate_episode(entry: dict, row: dict, source: Path, show_hosts: list[str]
             ok, _ = _evidence_matches(ev, lines)
             if not ok:
                 raise ValueError(f"{where}: evidence quote {ev['quote']!r} not found near {fmt_ts(ev['at'])}")
+            if not any(abs(t - ev["at"]) <= SPEAKER_EVIDENCE_SLACK for t in times):
+                raise ValueError(f"{where}: {label} does not speak within {SPEAKER_EVIDENCE_SLACK}s of evidence at {fmt_ts(ev['at'])}")
         else:
             if not str(info.get("reason") or "").strip():
                 raise ValueError(f"{where}: unnamed voice requires a reason")
@@ -223,8 +245,8 @@ def validate_episode(entry: dict, row: dict, source: Path, show_hosts: list[str]
             swhere = f"{where} segments[{i}]"
             if seg["start"] > seg["end"] or seg["end"] > last_ts + TS_SLACK:
                 raise ValueError(f"{swhere}: invalid time range {seg['start']}..{seg['end']}")
-            if seg["start"] < prev_end:
-                raise ValueError(f"{swhere}: overlapping segments")
+            if seg["start"] <= prev_end:
+                raise ValueError(f"{swhere}: overlapping or touching segments")
             prev_end = seg["end"]
             _check_name_value(seg["name"], swhere, text_tokens, hay_norm, show_hosts, peers)
             ev = seg["evidence"]
@@ -233,6 +255,8 @@ def validate_episode(entry: dict, row: dict, source: Path, show_hosts: list[str]
             ok, _ = _evidence_matches(ev, lines)
             if not ok:
                 raise ValueError(f"{swhere}: evidence quote {ev['quote']!r} not found near {fmt_ts(ev['at'])}")
+            if not any(seg["start"] <= t <= seg["end"] for t in times):
+                raise ValueError(f"{swhere}: {label} does not speak inside {seg['start']}..{seg['end']}s")
     return entry
 
 
@@ -253,9 +277,6 @@ def hosts_for(show: str, sources_path: Path | None) -> list[str]:
     return hosts_by_show(sources_path).get(_norm(show), [])
 
 
-_hosts_by_show = hosts_by_show
-
-
 def _default_sources(run_dir: Path) -> Path | None:
     candidate = run_dir.parent.parent / "sources.yaml"
     if candidate.is_file():
@@ -266,7 +287,17 @@ def _default_sources(run_dir: Path) -> Path | None:
     return fallback if fallback.is_file() else None
 
 
-def validate(run_dir: str | Path, data: dict, sources_path: Path | None = None) -> dict[str, dict]:
+def _dump_voices(data: dict) -> str:
+    raw = json.dumps(data, indent=1, ensure_ascii=False)
+    return re.sub(
+        r"\[\n\s+(\d+(?:\.\d+)?),\n\s+(\d+(?:\.\d+)?),\n\s+(\"Speaker \d+\")\n\s+\]",
+        r"[\1, \2, \3]",
+        raw,
+    ) + "\n"
+
+
+def validate(run_dir: str | Path, data: dict, sources_path: Path | None = None,
+             *, allow_pending: bool = True) -> dict[str, dict]:
     """Validate a voices.json object against schema, privacy rules and source transcripts. Returns {episode_id: entry}."""
     run_dir = Path(run_dir).resolve()
     try:
@@ -286,15 +317,17 @@ def validate(run_dir: str | Path, data: dict, sources_path: Path | None = None) 
         if eid in out or eid not in rows:
             raise ValueError(f"voices: duplicate or unknown episode {eid}")
         row = rows[eid]
-        source = (run_dir / row.get("file", "")).resolve()
+        file_rel = row.get("file") or ""
+        source = (run_dir / file_rel).resolve() if file_rel else run_dir
         if run_dir not in source.parents:
-            raise ValueError(f"voices: {eid}: transcript escapes run directory")
-        validate_episode(ep, row, source, hosts.get(_norm(row.get("source") or "")))
+            raise ValueError(f"voices: {eid}: transcript missing or escapes run directory")
+        validate_episode(ep, row, source, hosts.get(_norm(row.get("source") or "")), allow_pending=allow_pending)
         out[eid] = ep
     return out
 
 
-def load(run_dir: str | Path, *, check: bool = True, sources_path: Path | None = None) -> dict[str, dict]:
+def load(run_dir: str | Path, *, check: bool = True, sources_path: Path | None = None,
+         allow_pending: bool = True) -> dict[str, dict]:
     """Load `{episode_id: entry}` from `<run_dir>/voices.json`, or `{}` when absent."""
     run_dir = Path(run_dir).resolve()
     path = run_dir / FILE
@@ -304,7 +337,7 @@ def load(run_dir: str | Path, *, check: bool = True, sources_path: Path | None =
         raise ValueError("voices.json must be a regular file")
     data = json.loads(path.read_text(encoding="utf-8"))
     if check:
-        return validate(run_dir, data, sources_path=sources_path)
+        return validate(run_dir, data, sources_path=sources_path, allow_pending=allow_pending)
     return {e["episode_id"]: e for e in data.get("episodes", []) if isinstance(e, dict) and e.get("episode_id")}
 
 
@@ -316,7 +349,7 @@ def save_episode(run_dir: str | Path, entry: dict, *, sources_path: Path | None 
     validate(run_dir, {"version": 1, "episodes": [entry]}, sources_path=sources_path)
     data["episodes"] = [e for e in data.get("episodes", []) if e.get("episode_id") != entry["episode_id"]] + [entry]
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.write_text(_dump_voices(data), encoding="utf-8")
     os.replace(tmp, path)
     return entry
 
@@ -443,6 +476,8 @@ def record_run(run_dir: str | Path, sources_path: Path | None = None) -> dict:
     existing = load(run_dir, check=False)
     reader_voices: dict[str, tuple[str, dict]] = {}
     for f in sorted((run_dir / "rank").glob("*-out.json")):
+        if f.name == "eval-out.json":
+            continue
         rows = json.loads(f.read_text(encoding="utf-8"))
         if not isinstance(rows, list):
             continue
@@ -453,13 +488,18 @@ def record_run(run_dir: str | Path, sources_path: Path | None = None) -> dict:
     episodes = dict(existing)
     for eid, (_, vmap) in reader_voices.items():
         row = by_id[eid]
-        src = run_dir / row["file"]
-        if not src.is_file():
+        file_rel = row.get("file") or ""
+        if not file_rel:
+            continue
+        src = (run_dir / file_rel).resolve()
+        if run_dir not in src.parents or not src.is_file():
+            continue
+        prev = existing.get(eid)
+        if not vmap and prev and (prev.get("voices") or prev.get("diarization")):
             continue
         entry = {"episode_id": eid, "source_sha256": hashlib.sha256(src.read_bytes()).hexdigest(), "voices": vmap}
-        if prev := existing.get(eid):
-            if prev.get("diarization"):
-                entry["diarization"] = prev["diarization"]
+        if prev and prev.get("diarization"):
+            entry["diarization"] = prev["diarization"]
         entry = fill_lines(entry, src)
         episodes[eid] = entry
         stat["episodes"] += 1
@@ -475,7 +515,7 @@ def record_run(run_dir: str | Path, sources_path: Path | None = None) -> dict:
     validate(run_dir, data, sources_path=sources_path)
     path = run_dir / FILE
     tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+    tmp.write_text(_dump_voices(data), encoding="utf-8")
     os.replace(tmp, path)
     return stat
 
@@ -500,12 +540,16 @@ def diarize_audio(audio_url: str | None, youtube_id: str | None, transcript_path
     """Run local Nemotron-3-Diarization only and return `(diarization_dict, error_reason)`.
     Never modifies `transcript_path`, deletes downloaded audio immediately, refuses mismatched audio lengths, and never
     bypasses YouTube bot checks."""
-    from . import cohere, whisper
+    import sys
+
+    from . import cohere, heavy, whisper
 
     if not audio_url and not youtube_id:
         return None, "no audio_url or youtube_id"
     if whisper.backend() != "mlx":
         return None, "mlx_audio diarization is unavailable on this machine"
+    if sys.platform == "darwin" and "/opt/homebrew/bin" not in os.environ.get("PATH", ""):
+        os.environ["PATH"] = f"/opt/homebrew/bin:{os.environ.get('PATH', '')}"
     lines = parse_lines(transcript_path.read_text(encoding="utf-8", errors="replace"))
     if not lines:
         return None, "no timestamped transcript lines"
@@ -538,8 +582,9 @@ def diarize_audio(audio_url: str | None, youtube_id: str | None, transcript_path
         if not wav:
             return None, "ffmpeg conversion to 16 kHz wav failed"
         try:
-            vad = cohere.load("vad", cohere.SPEAKER_MODEL)
-            segs = vad.generate(wav).segments
+            with heavy.held("diarize"):
+                vad = cohere.load("vad", cohere.SPEAKER_MODEL)
+                segs = vad.generate(wav).segments
         finally:
             try:
                 os.unlink(wav)
@@ -563,8 +608,8 @@ def diarize_run(run_dir: str | Path, ids: list[str] | None = None) -> dict:
         if not row.get("has_transcript") or row.get("fallback_text") or not row.get("file"):
             stats["skipped"] += 1
             continue
-        src = run_dir / row["file"]
-        if not src.is_file():
+        src = (run_dir / row["file"]).resolve()
+        if run_dir not in src.parents or not src.is_file():
             stats["skipped"] += 1
             continue
         prev = existing.get(eid) or {}
@@ -575,17 +620,18 @@ def diarize_run(run_dir: str | Path, ids: list[str] | None = None) -> dict:
         if any(explicit_speaker(body) for _, _, body in lines):
             stats["skipped"] += 1
             continue
-        diar, err = diarize_audio(row.get("audio_url"), row.get("youtube_id"), src, row.get("media_seconds"))
+        tsrc = (row.get("transcript_source") or "").lower()
+        yt_id = row.get("youtube_id") or (eid.split(":", 1)[1] if eid.startswith("yt:") else None)
+        use_audio_url = None if ("youtube" in tsrc and yt_id) else row.get("audio_url")
+        diar, err = diarize_audio(use_audio_url, yt_id, src, row.get("media_seconds"))
         if err:
             stats["failed"].append({"episode_id": eid, "reason": err})
             continue
-        labels = heard_numbered(attach_labels(lines, diar))
-        voices_map = {sp: {"name": None, "reason": "diarized, awaiting voice identification"} for sp in labels}
         entry = {
             "episode_id": eid,
             "source_sha256": hashlib.sha256(src.read_bytes()).hexdigest(),
             "diarization": diar,
-            "voices": voices_map,
+            "voices": {},
         }
         save_episode(run_dir, entry)
         stats["diarized"] += 1

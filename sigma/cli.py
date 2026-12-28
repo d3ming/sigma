@@ -145,7 +145,7 @@ def speakers_cmd(args) -> None:
                 sys.exit("[speakers] codex is not installed")
             edit.read_speakers(run, args.only, args.jobs)
         r = record_speakers(run)
-        v = voices.record_run(run, sources_path=data_root() / "sources.yaml")
+        v = voices.record_run(run)
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
         sys.exit(f"[speakers] {exc}")
     print(f"[speakers] {args.run}: {r['named']} of {r['episodes']} episodes name a speaker"
@@ -160,10 +160,9 @@ def voices_cmd(args) -> None:
     from . import edit, voices
 
     run = Path(args.run)
-    sources_p = data_root() / "sources.yaml"
     try:
         if args.voices_cmd == "check":
-            checked = voices.load(run, sources_path=sources_p)
+            checked = voices.load(run, allow_pending=not args.strict)
             unmapped = voices.missing(run)
             print(f"[voices] {args.run}: {len(checked)} episode(s) valid"
                   + (f"; {len(unmapped)} still missing from voices.json" if unmapped else "; all numbered episodes covered"))
@@ -182,7 +181,7 @@ def voices_cmd(args) -> None:
         if ids:
             edit.read_speakers(run, ids, args.jobs, effort=args.effort)
         r = record_speakers(run)
-        v = voices.record_run(run, sources_path=sources_p)
+        v = voices.record_run(run)
         print(f"[voices] {args.run}: {v['episodes']} episode(s) in voices.json ({v['named']} named, {v['unknown']} unknown); "
               f"{r['named']} of {r['episodes']} manifest rows name a speaker")
     except (ValueError, FileNotFoundError, RuntimeError) as exc:
@@ -296,7 +295,7 @@ def rank_merge(args) -> None:
         record_speakers(run)
         from . import voices
 
-        voices.record_run(run, sources_path=data_root() / "sources.yaml")
+        voices.record_run(run)
     except (ValueError, FileNotFoundError) as exc:
         sys.exit(f"[rank-merge] {exc}")
     out = run / "ranked.json"

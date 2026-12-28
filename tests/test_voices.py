@@ -95,15 +95,70 @@ def test_stated_rule_voice_map_grounding_and_mixed_segments(tmp_path):
 
     bad_overlap = json.loads(json.dumps(good))
     bad_overlap["episodes"][0]["voices"]["Speaker 3"]["segments"].append({
-        "start": 610, "end": 625, "name": "Jane Doe",
+        "start": 620, "end": 625, "name": "Jane Doe",
         "evidence": {"at": 600, "quote": "I'm Sam Roe joining for the second segment"},
     })
     with pytest.raises(ValueError):
         voices.validate(run, bad_overlap)
 
+    bad_both = json.loads(json.dumps(good))
+    bad_both["episodes"][0]["voices"]["Speaker 3"]["name"] = "Sam Roe"
+    bad_both["episodes"][0]["voices"]["Speaker 3"]["evidence"] = {"at": 600, "quote": "I'm Sam Roe joining for the second segment"}
+    with pytest.raises(ValueError):
+        voices.validate(run, bad_both)
+
+    bad_short_quote = json.loads(json.dumps(good))
+    bad_short_quote["episodes"][0]["voices"]["Speaker 1"]["evidence"]["quote"] = "am Alex"
+    with pytest.raises(ValueError):
+        voices.validate(run, bad_short_quote)
+
+    bad_wrong_speaker_time = json.loads(json.dumps(good))
+    bad_wrong_speaker_time["episodes"][0]["voices"]["Speaker 1"]["evidence"] = {
+        "at": 600, "quote": "I'm Sam Roe joining for the second segment",
+    }
+    with pytest.raises(ValueError):
+        voices.validate(run, bad_wrong_speaker_time)
+
     md.write_text(md_text + "[0:11:00] Speaker 2: Extra line.\n", encoding="utf-8")
     with pytest.raises(ValueError):
         voices.validate(run, good)
+
+
+def test_failure_seen_name_grounded_rejects_fabricated_names_in_ordinary_prose():
+    """Failure seen in diff review: loose fuzzy matching grounded invented names like 'John Chen' against 'join us when'."""
+    cases = [
+        ("John Chen", "Please join us when we talk about markets."),
+        ("Sam Ford", "The same thing for every investor."),
+        ("Ben Hill", "It has been a long time will see."),
+        ("Mark Wood", "The market is good and would grow."),
+        ("Jane Doe", "Wait does this pass? Jane does not have a surname."),
+    ]
+    for name, prose in cases:
+        toks = voices.words(prose)
+        assert not voices.name_grounded(name, toks, f" {' '.join(toks)} "), f"falsely grounded {name!r}"
+    good_toks = voices.words("Your thoughts, David Freeberg, on the three clips.")
+    assert voices.name_grounded("David Friedberg", good_toks, f" {' '.join(good_toks)} ")
+
+
+def test_failure_seen_pending_diarization_stays_missing_and_blocked_from_export(tmp_path):
+    """Failure seen in diff review: diarization-only entries must stay in voices.missing() and fail allow_pending=False."""
+    md_text = (
+        "# Unlabelled Talk\n\n## Transcript\n"
+        "[0:00:02] Welcome everyone, I am Jane Doe.\n"
+        "[0:00:15] Great to join you, Jane, I am Sam Roe.\n"
+    )
+    run, _, sha = _make_run(tmp_path, md_text, description="Jane Doe and Sam Roe talk.")
+    pending = {
+        "episode_id": "rss:ep1",
+        "source_sha256": sha,
+        "diarization": {"model": "test-diarizer", "audio_seconds": 25.0,
+                        "turns": [[0.0, 12.0, "Speaker 1"], [12.5, 25.0, "Speaker 2"]]},
+        "voices": {},
+    }
+    voices.save_episode(run, pending)
+    assert [r["episode_id"] for r in voices.missing(run)] == ["rss:ep1"]
+    with pytest.raises(ValueError):
+        voices.load(run, allow_pending=False)
 
 
 def test_stated_rule_diarization_attaches_labels_without_modifying_transcript(tmp_path):
@@ -171,7 +226,6 @@ def test_stated_rule_one_edit_in_voices_updates_passages_site_library_search_and
     library.ingest_run(run, db=tmp_path / "library.sqlite")
 
     passage_md = next((tmp_path / "out" / "episodes" / "rss_ep1").rglob("*.md")).read_text(encoding="utf-8")
-    ep_html_src = next((tmp_path / "out" / "episodes").glob("rss_ep1.html")).read_text(encoding="utf-8")
     found = site.collect(tmp_path / "published", entities.load(None), "https://example.invalid")
     site.add_passages(tmp_path, found, {"rss:ep1": md_text})
     passage_html = site.passage_page(found.allreg["rss:ep1"], 0)
@@ -182,7 +236,7 @@ def test_stated_rule_one_edit_in_voices_updates_passages_site_library_search_and
     located = transcripts.locate(tmp_path, "rss:ep1")
 
     assert "Jane Doe (Speaker 2):" in passage_md and "Speaker 3:" in passage_md
-    assert "Jane Doe" in passage_html and "(Speaker 2)" in passage_html and ep_html_src
+    assert "Jane Doe" in passage_html and "(Speaker 2)" in passage_html
     assert "Jane Doe" in ep_map and "Pat Lee" in ep_map
     assert res["episodes"] and "Jane Doe (Speaker 2):" in res["episodes"][0]["match"]["snippet"]
     assert located["chosen"]["voices"]["Speaker 2"]["name"] == "Jane Doe"

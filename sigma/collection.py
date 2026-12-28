@@ -224,8 +224,7 @@ def add_passages(root: Path, found: SimpleNamespace, texts: dict[str, str]) -> N
         e = found.allreg[eid]
         run, source_id = e["_hosted_source"]
         if run not in run_voices:
-            pub_v = voices.load(root / "published" / run, check=False)
-            run_voices[run] = pub_v or voices.load(root / "runs" / run, check=False)
+            run_voices[run] = voices.load(root / "published" / run, check=False)
         voice_entry = run_voices[run].get(source_id) or run_voices[run].get(eid)
         turns = voices.apply_diarization(passages.turns_of(text), voice_entry)
         if run not in listed:

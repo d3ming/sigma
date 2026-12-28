@@ -126,7 +126,9 @@ def _item(run_dir: Path, out: Path, e: dict) -> dict:
 
                 text = head + "## Transcript\n\n" + "\n".join(f"[{fmt_ts(at)}] {body}" for _, at, body in labeled) + "\n"
     (out / "cond" / e["file"]).write_text(condense(text))
-    hosts = voices.hosts_for(e.get("source") or "", paths.data_root() / "sources.yaml")
+    local_sp = run_dir.resolve().parent.parent / "sources.yaml"
+    sources_p = local_sp if local_sp.is_file() else (paths.data_root() / "sources.yaml")
+    hosts = voices.hosts_for(e.get("source") or "", sources_p)
     row = {"episode_id": e["episode_id"], "file": f"{RANK_DIR}/cond/{e['file']}", "title": e["title"],
            "source": e["source"], "tier": e["tier"], "style": e.get("style") or "interview", "published": e["published"], "url": e["url"],
            "source_sha256": hashlib.sha256(source).hexdigest(),
@@ -294,7 +296,8 @@ def check_reader(out: Path) -> list[str]:
     errors, warnings = report.ranked_check({"episodes": [{**r, "claims": r.get("claims") or []} for r in rows]}, run_dir)
     problems = [msg for _, _, msg in errors] + warnings
     saved_voices = voices.load(run_dir, check=False)
-    sources_p = paths.data_root() / "sources.yaml"
+    local_sp = run_dir.parent.parent / "sources.yaml"
+    sources_p = local_sp if local_sp.is_file() else (paths.data_root() / "sources.yaml")
     for r in rows:
         e = man.get(r["episode_id"])
         if e is None:
@@ -306,16 +309,19 @@ def check_reader(out: Path) -> list[str]:
                                      show=e.get("source") or "", hosts=voices.hosts_for(e.get("source") or "", sources_p))
             except ValueError as exc:
                 problems.append(str(exc))
-        if isinstance(r.get("voices"), dict) and e.get("file") and (run_dir / e["file"]).is_file():
-            entry = {"episode_id": r["episode_id"], "source_sha256": hashlib.sha256((run_dir / e["file"]).read_bytes()).hexdigest(),
-                     "voices": r["voices"]}
-            if prev := saved_voices.get(r["episode_id"]):
-                if prev.get("diarization"):
-                    entry["diarization"] = prev["diarization"]
-            try:
-                voices.validate(run_dir, {"version": 1, "episodes": [entry]}, sources_path=sources_p)
-            except ValueError as exc:
-                problems.append(str(exc))
+        if "voices" in r and r["voices"] is not None:
+            if not isinstance(r["voices"], dict):
+                problems.append(f"{r['episode_id']}: voices must be a JSON object")
+            elif e.get("file") and (run_dir / e["file"]).is_file():
+                entry = {"episode_id": r["episode_id"], "source_sha256": hashlib.sha256((run_dir / e["file"]).read_bytes()).hexdigest(),
+                         "voices": r["voices"]}
+                if prev := saved_voices.get(r["episode_id"]):
+                    if prev.get("diarization"):
+                        entry["diarization"] = prev["diarization"]
+                try:
+                    voices.validate(run_dir, {"version": 1, "episodes": [entry]}, sources_path=sources_p, allow_pending=False)
+                except ValueError as exc:
+                    problems.append(str(exc))
     return problems
 
 

@@ -103,19 +103,12 @@ def speakers_of(raw, people, title, description, transcript: str, source: str, s
 def record_run(run_dir: str | Path, people, sources_path: Path | None = None) -> dict:
     """Write `speakers` onto every manifest row of the run from the readers' rank/*-out.json. An episode no reader named speakers
     for keeps the ones an earlier merge recorded (its score was reused). Returns {"episodes": n, "named": n with a speaker}."""
-    from . import manifest, paths
+    from . import manifest, paths, voices
 
     run_dir = Path(run_dir).resolve()
-    hosts_by_show: dict[str, list[str]] = {}
     local_sp = run_dir.parent.parent / "sources.yaml"
     sp = sources_path if sources_path is not None else (local_sp if local_sp.is_file() else (paths.data_root() / "sources.yaml"))
-    if sp and sp.is_file():
-        from .config import load_sources
-
-        for src in load_sources(sp)[0]:
-            if src.hosts:
-                for n in (src.name, *src.aliases):
-                    hosts_by_show[norm(n)] = list(src.hosts)
+    hosts_by_show = voices.hosts_by_show(sp)
     reader: dict[str, tuple[str, list]] = {}
     for f in sorted((run_dir / "rank").glob("*-out.json")):
         rows = json.loads(f.read_text())

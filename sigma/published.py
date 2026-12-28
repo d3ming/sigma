@@ -305,7 +305,7 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
         if public_editor.is_file() != source_editor.is_file() or (public_editor.is_file() and
                 (public_editor.is_symlink() or public_editor.read_bytes() != source_editor.read_bytes())):
             raise ValueError(f"[published] editor.json differs from source run {public_run.name}")
-        voices.load(source_run, sources_path=published_root.parent / "sources.yaml")
+        voices.load(source_run, sources_path=published_root.parent / "sources.yaml", allow_pending=False)
         public_voices, source_voices = public_run / voices.FILE, source_run / voices.FILE
         if public_voices.is_file() != source_voices.is_file() or (public_voices.is_file() and
                 (public_voices.is_symlink() or public_voices.read_bytes() != source_voices.read_bytes())):
@@ -704,9 +704,11 @@ def export(run_dir: str | Path, root: str | Path | None = None, name: str | None
             raise ValueError(f"[published] {p.name} looks private ({hits}); fix it in the run folder, never in published/")
         if p.name == editor.FILE and p.stat().st_size > MAX_BYTES:
             raise ValueError(f"[published] editor.json exceeds the {MAX_BYTES // 1000} KB publication limit")
+        if p.name == voices.FILE and p.stat().st_size > MAX_BYTES:
+            raise ValueError(f"[published] voices.json exceeds the {MAX_BYTES // 1000} KB publication limit")
     validate_claim_inputs(run_dir)
     edits = editor.load(run_dir)
-    voices.load(run_dir, sources_path=data_root() / "sources.yaml")
+    voices.load(run_dir, allow_pending=False)
     found = resolve_links(run_dir, manifest, previous, resolver)
     listed = episodes(manifest, found, edits)
     resolved_themes = themes.export(run_dir, top=top, rows={e["episode_id"]: e for e in listed})

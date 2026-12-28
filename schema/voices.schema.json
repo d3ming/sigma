@@ -59,7 +59,7 @@
       "properties": {
         "at": {"type": "integer", "minimum": 0},
         "line": {"type": "integer", "minimum": 1},
-        "quote": {"type": "string", "minLength": 2}
+        "quote": {"type": "string", "minLength": 6}
       }
     },
     "segment": {
@@ -92,7 +92,7 @@
       "allOf": [
         {
           "if": {"properties": {"name": {"type": "string"}}},
-          "then": {"required": ["evidence"]}
+          "then": {"required": ["evidence"], "not": {"required": ["segments"]}}
         },
         {
           "if": {"properties": {"name": {"type": "null"}}},

@@ -70,15 +70,18 @@ def spoken_near(turns: list[passages.Turn], text: str, second: int) -> list[int]
 
 
 def _voice_entry_for(root: Path, rel_path: str, eid: str) -> dict | None:
+    import hashlib
+
     p = root / rel_path
     if not p.is_file():
         return None
     vmaps = voices.load(p.parent, check=False)
-    if eid in vmaps:
-        return vmaps[eid]
-    import hashlib
-
+    if not vmaps:
+        return None
     sha = hashlib.sha256(p.read_bytes()).hexdigest()
+    cand = vmaps.get(eid)
+    if cand and cand.get("source_sha256") == sha:
+        return cand
     return next((v for v in vmaps.values() if v.get("source_sha256") == sha), None)
 
 

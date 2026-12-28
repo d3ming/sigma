@@ -1640,7 +1640,7 @@ def part_md(e: dict, n: int) -> str:
     video = part_video(e, part)
     guests = [s["name"] for s in e.get("speakers") or [] if isinstance(s, dict) and s.get("name")]
     if voice_map:
-        voice_line = f"- Voices: {mt(voice_mod.describe_voices(part.turns, voice_map, include_evidence=True))}."
+        voice_line = f"- Voices: {mt(voice_mod.describe_voices(part.turns, voice_map, include_evidence=False))}."
     else:
         voice_line = f"- Voices: {mt(passages.voices(part.turns, names))}." + (
             " Names come from this episode's checked notes, not the recording, and a label can also take in a clip or an ad."

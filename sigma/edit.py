@@ -188,15 +188,7 @@ def read_speakers(run_dir: str | Path, ids: list[str] | None = None, jobs: int =
     existing_voices = voices.load(run_dir, check=False)
     local_sp = run_dir.resolve().parent.parent / "sources.yaml"
     sources_p = local_sp if local_sp.is_file() else (paths.data_root() / "sources.yaml")
-    show_hosts: dict[str, list[str]] = {}
-    if sources_p.is_file():
-        from .config import load_sources
-        from .grounding import words
-
-        for src in load_sources(sources_p)[0]:
-            if src.hosts:
-                for n in (src.name, *src.aliases):
-                    show_hosts[" ".join(words(n))] = list(src.hosts)
+    show_hosts = voices.hosts_by_show(sources_p)
     todo = [e for e in man["episodes"] if e.get("file") and (run_dir / e["file"]).is_file()
             and (e["episode_id"] in ids if ids else not (rank / f"speakers-{safe(e['episode_id'])}-out.json").exists())]
     template = (ROOT / "prompts" / "speakers.md").read_text()
@@ -219,9 +211,19 @@ def read_speakers(run_dir: str | Path, ids: list[str] | None = None, jobs: int =
         if diar:
             entry["diarization"] = diar
         try:
-            voices.validate(run_dir, {"version": 1, "episodes": [entry]}, sources_path=sources_p)
+            voices.validate(run_dir, {"version": 1, "episodes": [entry]}, sources_path=sources_p, allow_pending=False)
         except ValueError as exc:
             return str(exc)
+        if row.get("speakers"):
+            from . import speakers
+
+            hosts = show_hosts.get(" ".join(voices.words(e.get("source") or "")), [])
+            try:
+                speakers.speakers_of(row["speakers"], [], e.get("title"), e.get("description"),
+                                     src.read_text(encoding="utf-8", errors="replace"), e["episode_id"],
+                                     show=e.get("source") or "", hosts=hosts)
+            except ValueError as exc:
+                return str(exc)
         return None
 
     def one(e: dict) -> str:
@@ -236,9 +238,10 @@ def read_speakers(run_dir: str | Path, ids: list[str] | None = None, jobs: int =
         labels = voices.heard_numbered(lines)
         read_path = src
         if diar:
-            read_path = (rank / f"speakers-{safe(e['episode_id'])}-transcript.md").resolve()
-            head, _, _ = raw_text.partition("## Transcript")
-            read_path.write_text(head + "## Transcript\n\n" + "\n".join(f"[{fmt_ts(at)}] {body}" for _, at, body in lines) + "\n", encoding="utf-8")
+            head, sep, _ = raw_text.partition("## Transcript")
+            if sep and lines:
+                read_path = (rank / f"speakers-{safe(e['episode_id'])}-transcript.md").resolve()
+                read_path.write_text(head + "## Transcript\n\n" + "\n".join(f"[{fmt_ts(at)}] {body}" for _, at, body in lines) + "\n", encoding="utf-8")
         hosts = show_hosts.get(" ".join(words(e.get("source") or "")), [])
         facts = {"episode_id": e["episode_id"], "title": e.get("title") or "", "show": e.get("source") or "",
                  "hosts": ", ".join(hosts) if hosts else "none", "description": e.get("description") or "",
@@ -250,7 +253,7 @@ def read_speakers(run_dir: str | Path, ids: list[str] | None = None, jobs: int =
             prompt = base_prompt if attempt == 0 else (
                 f"{base_prompt}\n\nYour previous output failed validation with this error:\n{err}\n\n"
                 "Fix the error and rewrite the JSON file. Remember: every named voice needs a verbatim quote from near `at`, "
-                "full name grounded in the episode texts or configured show hosts, and every numbered label in `{labels}` must be present."
+                f"full name grounded in the episode texts or configured show hosts, and every numbered label in `{facts['labels']}` must be present."
             )
             failure = codex(prompt, rank, log, settings=(model, effort))
             if failure or not out.is_file():

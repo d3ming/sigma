@@ -234,7 +234,9 @@ def locate(root: Path, episode_id: str) -> dict:
         if not why:
             from . import voices
 
-            if vmap := voices.load(c.path.parent, check=False).get(c.row["episode_id"]):
+            sha = hashlib.sha256(c.path.read_bytes()).hexdigest()
+            vmap = voices.load(c.path.parent, check=False).get(c.row["episode_id"])
+            if vmap and vmap.get("source_sha256") == sha:
                 row["voices"] = vmap.get("voices") or {}
                 row["voices_path"] = str(c.path.parent / voices.FILE)
         return row
