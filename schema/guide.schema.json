@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "Subject guide",
-  "description": "What to do about each problem on an unrated subject's page: short steps, each resting on full tips taken from published episodes. prompts/guide.md holds the writing standard.",
+  "description": "What to do about each problem on an unrated subject's page: short steps, each resting on full tips taken from published episodes. prompts/guide.md holds the writing standard. The short subject page (parenting.md) is the playbook an agent reads in one pass: agent_guide first, then the per-problem steps, disagreements and references; each problem's full tips live on its own deep page.",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "guests", "tips", "problems"],
@@ -13,11 +13,78 @@
       "additionalProperties": { "$ref": "#/$defs/text" }
     },
     "tips": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/tip" } },
-    "problems": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/problem" } }
+    "problems": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/problem" } },
+    "agent_guide": { "$ref": "#/$defs/agent_guide" },
+    "when_to_call_doctor": { "$ref": "#/$defs/text_or_list", "description": "Safety red flags for an agent reading the short page. The same block may sit inside agent_guide; both places are read and merged." },
+    "disagreements": { "type": "array", "items": { "$ref": "#/$defs/disagreement" } },
+    "references": { "type": "array", "items": { "$ref": "#/$defs/reference" }, "description": "The References and Books shelf. `books` is the same list under its other name; both are read and merged." },
+    "books": { "type": "array", "items": { "$ref": "#/$defs/reference" } }
   },
   "$defs": {
     "text": { "type": "string", "minLength": 1, "pattern": "^[^\"—]+$" },
+    "text_or_list": {
+      "anyOf": [
+        { "$ref": "#/$defs/text" },
+        { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } }
+      ]
+    },
     "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+    "url": { "type": "string", "pattern": "^https?://\\S+$" },
+    "agent_guide": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "How an agent should use the short playbook, and when to stop and call a doctor instead. Rendered at the top of the short page and the HTML page.",
+      "properties": {
+        "how_to_use": { "$ref": "#/$defs/text_or_list" },
+        "when_to_call_doctor": { "$ref": "#/$defs/text_or_list" },
+        "red_flags": { "$ref": "#/$defs/text_or_list" }
+      }
+    },
+    "disagreement": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "summary", "sides"],
+      "properties": {
+        "topic": { "$ref": "#/$defs/text" },
+        "summary": { "$ref": "#/$defs/text" },
+        "sides": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["school", "authors", "position"],
+            "properties": {
+              "school": { "$ref": "#/$defs/text" },
+              "authors": { "$ref": "#/$defs/text_or_list" },
+              "position": { "$ref": "#/$defs/text" },
+              "evidence_episode_id": { "$ref": "#/$defs/text" },
+              "evidence_timestamp": { "type": "integer", "minimum": 0, "description": "Transcript second the position rests on. Together with evidence_episode_id it grounds the side when no source_url is given." },
+              "episode_id": { "$ref": "#/$defs/text", "description": "Short name for evidence_episode_id." },
+              "timestamp": { "type": "integer", "minimum": 0, "description": "Short name for evidence_timestamp." },
+              "source_url": { "$ref": "#/$defs/url" },
+              "source_label": { "$ref": "#/$defs/text" }
+            }
+          }
+        }
+      }
+    },
+    "reference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "authors", "school", "use_for", "url"],
+      "properties": {
+        "title": { "$ref": "#/$defs/text" },
+        "authors": { "$ref": "#/$defs/text_or_list" },
+        "school": { "$ref": "#/$defs/text" },
+        "use_for": { "$ref": "#/$defs/text_or_list", "description": "The problems this book owns, in words for the reader." },
+        "url": { "$ref": "#/$defs/url" },
+        "age_range": { "$ref": "#/$defs/text" },
+        "episode_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/text" } },
+        "problem_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" }, "description": "Problems this book owns, by problem id; shown on each one's playbook entry." },
+        "tier": { "enum": ["core", "second_shelf", "in_sigma"] }
+      }
+    },
     "source": {
       "type": "object",
       "additionalProperties": false,
@@ -46,6 +113,8 @@
         "sources": { "type": "array", "minItems": 1, "description": "The guest who gives the tip first, then anyone else it credits.", "items": { "$ref": "#/$defs/source" } },
         "do": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
         "say": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" } },
+        "if_not": { "$ref": "#/$defs/text", "description": "What to do instead when the step does not work, in the guest's advice." },
+        "if_that_fails": { "$ref": "#/$defs/text", "description": "The same fallback under its other name; both may be given and both are shown." },
         "example": { "$ref": "#/$defs/text", "description": "The guest's own example." },
         "our_example": { "$ref": "#/$defs/text", "description": "Ours, shown under that label. Never about sleep, feeding, health or safety." },
         "notes": {
@@ -90,6 +159,8 @@
         "do": { "$ref": "#/$defs/text", "description": "The action, in one line." },
         "more": { "$ref": "#/$defs/text" },
         "say": { "type": "array", "minItems": 1, "description": "The guest's exact words, without quote marks.", "items": { "$ref": "#/$defs/text" } },
+        "if_not": { "$ref": "#/$defs/text", "description": "What to do or say if that does not work. Shown as \"If that fails\" after the step." },
+        "if_that_fails": { "$ref": "#/$defs/text", "description": "The same fallback under its other name; both may be given and both are shown." },
         "ours": { "$ref": "#/$defs/text", "description": "Our own example, shown under that label." },
         "tips": { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/id" } }
       }

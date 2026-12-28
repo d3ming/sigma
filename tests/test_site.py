@@ -868,3 +868,96 @@ def test_duplicate_pick_keeps_the_chosen_writeup_and_its_clock(other, same):
     episode, = catalog.build_episodes(runs).values()
     assert episode["user_pick"] and episode["key_insights"] == [{"title": "chosen", "start": 95}]
     assert episode["_hosted_source"] == ("chosen", "rss:chosen")
+
+
+def test_subject_playbook_is_short_the_deep_page_keeps_full_tips_and_html_carries_each_new_section(monkeypatch):
+    """Stated shape for a subject guide: the short page is the agent's playbook (how to use it and when to call a
+    doctor first, short steps with their fallback, where schools disagree, the book shelf), each problem's deep page
+    keeps the full tips and timestamps, and the HTML page links out to that deep page from each problem."""
+    monkeypatch.setattr(site, "BASE_URL", "https://example.invalid")
+    group = {"id": "parenting", "name": "Parenting", "topics": ["parenting"], "rated": False,
+             "about": "What to do, kindly.", "note": ""}
+    ep = {"id": "rss:talk", "page": "/episodes/rss_talk.html", "title": "Talk <b>One</b>", "show": "Example show",
+          "published": "2026-01-01", "date": "2026-01-01"}
+    reg = {"rss:talk": ep}
+    advice = {
+        "version": 1, "guests": {"Ann Example": "a coach", "Bo Example": "a clinician"},
+        "agent_guide": {"how_to_use": ["Start with the short steps, then open the problem page for the exact words.",
+                                       "Always name the child's age when you ask."],
+                        "when_to_call_doctor": ["Call a pediatrician for breathing trouble."],
+                        "red_flags": ["A fever in a baby under three months."]},
+        "when_to_call_doctor": ["Call promptly for dehydration."],
+        "tips": [
+            {"id": "cup-first", "updated": "2026-01-02", "title": "Offer the cup first",
+             "do": ["Offer a cup.", "Say the game is done."], "say": ["The game is done."],
+             "if_not": "Set the cup down and wait a minute.", "example": "We used the red cup at home every night.",
+             "sources": [{"speaker": "Ann Example", "episode_id": "rss:talk", "spans": [[0, 50]], "start": 0}]},
+            {"id": "stay-near", "updated": "2026-01-03", "title": "Stay near during storms", "do": ["Stay in the room."],
+             "sources": [{"speaker": "Bo Example", "episode_id": "rss:talk", "spans": [[60, 120]], "start": 60}],
+             "example": "I sat on the floor until breathing slowed."}],
+        "problems": [
+            {"id": "meltdowns", "name": "Meltdowns", "groups": [{"when": "In the moment", "steps": [
+                {"do": "Offer a cup.", "more": "One cup, held out calmly.", "say": ["The game is done."],
+                 "if_not": "Put the cup down and wait, then try once more.", "tips": ["cup-first"]},
+                {"do": "Stay near.", "if_that_fails": "Lower your voice and crouch to their level.", "tips": ["stay-near"]}]}]},
+            {"id": "bedtime", "name": "Bedtime", "guests_only": True, "groups": [{"when": "Lights out", "steps": [
+                {"do": "Stay near till sleepy.", "tips": ["stay-near"]}]}]}],
+        "disagreements": [{"topic": "Time outs", "summary": "Schools differ on leaving a child alone.", "sides": [
+            {"school": "Gentle", "authors": ["Ann Example"], "position": "Stay close until calm <b>returns</b>.",
+             "evidence_episode_id": "rss:talk", "evidence_timestamp": 10},
+            {"school": "Firm", "authors": "Bo Example", "position": "Step out briefly and return.",
+             "source_url": "https://example.com/firm", "source_label": "Publisher page"}]}],
+        "references": [
+            {"title": "Calm Homes", "authors": "Ann Example", "school": "Gentle", "use_for": "Meltdowns and bedtime",
+             "url": "https://example.com/calm", "age_range": "1 to 4", "episode_ids": ["rss:talk"],
+             "problem_ids": ["meltdowns"], "tier": "core"},
+            {"title": "Firm Boundaries", "authors": ["Bo Example"], "school": "Firm", "use_for": "Boundaries",
+             "url": "https://example.com/firm-book", "tier": "second_shelf"}],
+        "books": [{"title": "In Sigma Book", "authors": "Bo Example", "school": "Firm",
+                   "use_for": "Boundaries in episodes", "url": "https://example.com/in-sigma",
+                   "episode_ids": ["rss:talk"], "tier": "in_sigma"}]}
+    short = site.subject_md(group, [ep], advice, reg)
+    deep = "\n".join(site.problem_md(group, advice["problems"][0], advice, reg, 1))
+    html = site.subject_page(group, [ep], advice, reg)
+
+    assert "## How to use this guide" in short
+    assert short.index("## How to use this guide") < short.index("## Playbook") < short.index("## Where schools disagree") < short.index("## References & Books")
+    for line in ("Call a pediatrician for breathing trouble.", "A fever in a baby under three months.",
+                 "Call promptly for dehydration."):
+        assert line in short and line in html
+    assert "[full page](https://example.invalid/parenting/meltdowns.md)" in short
+    assert "Books for this problem: [Calm Homes](https://example.com/calm)" in short
+    for fallback in ("If that fails: Put the cup down and wait, then try once more.",
+                     "If that fails: Lower your voice and crouch to their level."):
+        assert fallback in short and fallback in deep and fallback in html
+    assert "We used the red cup at home every night." not in short and "Set the cup down and wait a minute." not in short
+    assert "Full tips" not in short and "Exact words" not in short
+    assert "We used the red cup at home every night." in deep and "Set the cup down and wait a minute." in deep
+    assert "0:00 in the audio" in deep
+    assert "0:10" in short and "[Publisher page](https://example.com/firm)" in short
+    refs_md = short.split("## References & Books", 1)[1]
+    assert "https://example.invalid/episodes/rss_talk.md" in refs_md
+    assert refs_md.index("### Gentle") < refs_md.index("Calm Homes") < refs_md.index("### Firm") < refs_md.index("Firm Boundaries") < refs_md.index("In Sigma Book")
+    assert "<b>returns</b>" not in short and "<b>returns</b>" not in html and "<b>One</b>" not in html
+
+    assert 'class="agent-guide"' in html and "When to call a doctor" in html
+    assert 'href="/parenting/meltdowns.md"' in html and "Read more: Meltdowns" in html and "Read more: Bedtime" in html
+    assert 'class="step-ifnot"' in html
+    assert 'id="disagreements"' in html and "0:10" in html and 'href="https://example.com/firm"' in html
+    refs = html.split('id="references"', 1)[1]
+    assert "Calm Homes" in refs and 'href="https://example.com/calm"' in refs and 'href="/episodes/rss_talk.html"' in refs
+    assert refs.index("Calm Homes") < refs.index("Firm Boundaries") < refs.index("In Sigma Book")
+
+    plain = json.loads(json.dumps(advice))
+    for field in ("agent_guide", "when_to_call_doctor", "disagreements", "references", "books"):
+        plain.pop(field)
+    plain["problems"][0]["groups"][0]["steps"][0].pop("if_not")
+    plain["problems"][0]["groups"][0]["steps"][1].pop("if_that_fails")
+    plain["tips"][0].pop("if_not")
+    plain_short = site.subject_md(group, [ep], plain, reg)
+    plain_html = site.subject_page(group, [ep], plain, reg)
+    assert "## How to use this guide" in plain_short and "## Playbook" in plain_short
+    assert "## Where schools disagree" not in plain_short and "## References & Books" not in plain_short
+    assert "agent-guide" not in plain_html and "Read more: Meltdowns" in plain_html
+    bare = site.subject_md(group, [ep], None, reg)
+    assert "## Episodes" in bare and "## Playbook" not in bare

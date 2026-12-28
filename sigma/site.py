@@ -1214,7 +1214,8 @@ def spoken_names(step: dict, tips: dict) -> str:
 
 
 def tip_parts(tip: dict) -> list[tuple[str, str | list[str]]]:
-    parts = [("Do this", tip["do"]), ("Say", tip.get("say")), (f'{tip["sources"][0]["speaker"]}’s example', tip.get("example")),
+    parts = [("Do this", tip["do"]), ("Say", tip.get("say")), *(("If that fails", x) for x in guide.fallbacks(tip)),
+             (f'{tip["sources"][0]["speaker"]}’s example', tip.get("example")),
              ("Our example", tip.get("our_example")), *((n["label"], n["text"]) for n in tip.get("notes", []))]
     return [(label, body) for label, body in parts if body]
 
@@ -1290,22 +1291,87 @@ def passage_page(e: dict, n: int) -> str:
     return page(f"{part.name} · {SITE}", body, subject["id"] if subject else "podcasts", md=md_of(part_path(e, part)), updated=e["date"])
 
 
+TIER_LABELS = {"core": "Core", "second_shelf": "Second shelf", "in_sigma": "In Sigma"}
+
+
+def authors_text(value) -> str:
+    return ", ".join(guide.as_lines(value))
+
+
+def episode_link_html(episode_id: str, reg: dict) -> str:
+    e = reg.get(episode_id) or {}
+    return f'<a href="{esc(e["page"])}">{esc(e.get("title") or episode_id)}</a>' if e.get("page") else esc(episode_id)
+
+
+def side_cite_html(side: dict, reg: dict) -> str:
+    bits = []
+    episode_id, at = guide.side_episode(side), guide.side_timestamp(side)
+    stamp = fmt_ts(at) if isinstance(at, int) and not isinstance(at, bool) else ""
+    if episode_id:
+        bits.append(episode_link_html(episode_id, reg) + (f' <span class="ts">{esc(stamp)}</span>' if stamp else ""))
+    if url := safe_url(side.get("source_url")):
+        bits.append(ext_link(url, side.get("source_label") or "Source"))
+    return f'<span class="side-cite">{" · ".join(bits)}</span>' if bits else ""
+
+
+def disagreements_html(advice: dict, reg: dict) -> str:
+    items = []
+    for d in guide.disagreements(advice):
+        sides = "".join(f'<li><b>{esc(s.get("school", ""))}</b>'
+                        + (f' <span class="side-authors">({esc(authors_text(s.get("authors")))})</span>' if authors_text(s.get("authors")) else "")
+                        + f': {esc(s.get("position", ""))} {side_cite_html(s, reg)}</li>' for s in d.get("sides") or [])
+        items.append(f'<article class="disagreement"><h3>{esc(d.get("topic", ""))}</h3>'
+                     + (f'<p>{esc(d["summary"])}</p>' if d.get("summary") else "") + f"<ul>{sides}</ul></article>")
+    return ('<section class="disagreements" id="disagreements" aria-labelledby="disagreements-h">'
+            f'<h2 id="disagreements-h">Where schools disagree</h2>{"".join(items)}</section>' if items else "")
+
+
+def book_shelf_html(advice: dict, reg: dict) -> str:
+    refs = guide.references(advice)
+    if not refs:
+        return ""
+    groups = []
+    for school, rows in guide.grouped_references(refs):
+        items = []
+        for r in rows:
+            meta = " · ".join(x for x in [f'Ages {r["age_range"]}' if r.get("age_range") else "", TIER_LABELS.get(r.get("tier") or "", "")] if x)
+            episodes = ""
+            if r.get("episode_ids"):
+                episodes = ('<span class="reference-episodes">Sigma episodes: '
+                            + ", ".join(episode_link_html(eid, reg) for eid in r["episode_ids"]) + "</span>")
+            items.append(f'<li>{ext_link(r.get("url"), r.get("title") or "")}'
+                         + (f' <span class="reference-by">by {esc(authors_text(r.get("authors")))}</span>' if authors_text(r.get("authors")) else "")
+                         + (f'<span class="reference-use">{esc("; ".join(guide.as_lines(r.get("use_for"))))}</span>' if guide.as_lines(r.get("use_for")) else "")
+                         + (f'<span class="reference-meta">{esc(meta)}</span>' if meta else "") + episodes + "</li>")
+        groups.append(f"<h3>{esc(school)}</h3><ul class=\"reference-list\">{''.join(items)}</ul>")
+    return ('<section class="references" id="references" aria-labelledby="references-h">'
+            f'<h2 id="references-h">References &amp; Books</h2>{"".join(groups)}</section>')
+
+
 def subject_page(group: dict, eps: list[dict], advice: dict | None, reg: dict) -> str:
     tips = {t["id"]: t for t in advice["tips"]} if advice else {}
     asked = advice["problems"] if advice else []
+    agent = guide.agent_guide(advice) if advice else {"how_to_use": [], "when_to_call_doctor": []}
 
     def step(s: dict) -> str:
         more = f'<span class="step-more">{esc(s["more"])}</span>' if s.get("more") else ""
         say = "".join(f'<span class="say">“{esc(x[0].upper() + x[1:])}”</span>' for x in s.get("say", []))
         ours = f'<span class="say"><b>Our example:</b> {esc(s["ours"])}</span>' if s.get("ours") else ""
+        fails = "".join(f'<span class="step-ifnot">If that fails: {esc(x)}</span>' for x in guide.fallbacks(s))
         full = "".join(tip_html(tips[i], reg, advice["guests"]) for i in s["tips"])
-        return (f'<li><details><summary><span class="step-do">{esc(s["do"])}</span>{more}{say}{ours}'
+        return (f'<li><details><summary><span class="step-do">{esc(s["do"])}</span>{more}{say}{ours}{fails}'
                 f'<span class="step-by">{esc(spoken_names(s, tips))}</span></summary>{full}</details></li>')
 
+    intro = ""
+    if agent["how_to_use"] or agent["when_to_call_doctor"]:
+        how = "".join(f"<p>{esc(x)}</p>" for x in agent["how_to_use"])
+        safety = (f'<h3>When to call a doctor</h3><ul class="agent-safety">'
+                  + "".join(f"<li>{esc(x)}</li>" for x in agent["when_to_call_doctor"]) + "</ul>") if agent["when_to_call_doctor"] else ""
+        intro = f'<section class="agent-guide" aria-labelledby="agent-guide-h"><h2 id="agent-guide-h">How to use this guide</h2>{how}{safety}</section>'
     picker = "".join(f'<li><a href="#{esc(p["id"])}">{esc(p["name"])}</a></li>' for p in asked)
     sections = "".join(f'<section class="problem" id="{esc(p["id"])}" aria-labelledby="{esc(p["id"])}-h"><h2 id="{esc(p["id"])}-h">{esc(p["name"])}</h2><div>'
                        + "".join(f'<h3>{esc(g["when"])}</h3><ol class="steps">{"".join(map(step, g["steps"]))}</ol>' for g in p["groups"])
-                       + '</div></section>' for p in asked)
+                       + f'</div><p class="problem-more"><a href="{esc(problem_path(group, p))}">Read more: {esc(p["name"])} — full tips</a></p></section>' for p in asked)
     listed = "".join(f'<li><a href="{esc(e["page"])}">{esc(e.get("title") or e["id"])}</a>'
                      f'<span>{esc(e["show"])}, {esc(human_date(clock.publication_day(e["published"])))}</span></li>' for e in eps)
     changed = guide.updated(advice) if advice else eps[0]["date"]
@@ -1314,9 +1380,10 @@ def subject_page(group: dict, eps: list[dict], advice: dict | None, reg: dict) -
             f'<p class="subject-updated">Updated {esc(human_date(changed))} · {plural(len(eps), "episode")}</p>'
             + (f'<div class="copy-page"><a href="{esc(md_of(subject_path(group)))}">Copy as Markdown</a><span role="status"></span></div>'
                f'<nav class="problem-picker" aria-label="Problems"><ul>{picker}</ul></nav>' if picker else "")
-            + sections + (f'<p class="to-problems"><a href="#problems">All problems</a></p>' if picker else "")
+            + intro + sections + (f'<p class="to-problems"><a href="#problems">All problems</a></p>' if picker else "")
+            + (disagreements_html(advice, reg) if advice else "")
             + f'<section class="subject-episodes" id="episodes" aria-labelledby="episodes-h"><h2 id="episodes-h">{"Episode" if len(eps) == 1 else "Episodes"}</h2>'
-              f'<ul>{listed}</ul>{note}</section></div>' + (COPY_PAGE if picker else ""))
+              f'<ul>{listed}</ul>{note}</section>' + (book_shelf_html(advice, reg) if advice else "") + '</div>' + (COPY_PAGE if picker else ""))
     return page(f'{group["name"]} · {SITE}', body, group["id"], group["about"], md=md_of(subject_path(group)), updated=changed)
 
 
@@ -1502,15 +1569,22 @@ def passages_path(group: dict) -> str:
     return f"{subject_path(group)}passages.md"
 
 
-def problem_md(group: dict, p: dict, advice: dict, reg: dict, level: int = 2) -> list[str]:
-    tips, h = {t["id"]: t for t in advice["tips"]}, "#" * level
-    out = [f'{h} {mt(p["name"])}', "", f'{absu(subject_path(group))}#{p["id"]}', "", f"{h}# In short", ""]
+def short_steps_md(p: dict, tips: dict) -> list[str]:
+    out = []
     for g in p["groups"]:
         out += [f'**{mt(g["when"])}**', ""]
         for n, s in enumerate(g["steps"], 1):
             say = [f"Say: “{x[0].upper() + x[1:]}”" for x in s.get("say", [])] + ([f'Our example: {s["ours"]}'] if s.get("ours") else [])
-            out.append(mt(" ".join([f'{n}. **{s["do"]}**', s.get("more", ""), *say, f"({spoken_names(s, tips)})"])))
+            fails = [f"If that fails: {x}" for x in guide.fallbacks(s)]
+            out.append(mt(" ".join([f'{n}. **{s["do"]}**', s.get("more", ""), *say, *fails, f"({spoken_names(s, tips)})"])))
         out.append("")
+    return out
+
+
+def problem_md(group: dict, p: dict, advice: dict, reg: dict, level: int = 2) -> list[str]:
+    tips, h = {t["id"]: t for t in advice["tips"]}, "#" * level
+    out = [f'{h} {mt(p["name"])}', "", f'{absu(subject_path(group))}#{p["id"]}', "", f"{h}# In short", ""]
+    out += short_steps_md(p, tips)
     out += [f"{h}# Full tips", ""]
     for i in dict.fromkeys(i for s in guide.steps(p) for i in s["tips"]):
         out += [f'{h}## {mt(tips[i]["title"])}', ""]
@@ -1527,22 +1601,88 @@ def problem_md(group: dict, p: dict, advice: dict, reg: dict, level: int = 2) ->
     return out
 
 
+def side_cite_md(side: dict, reg: dict) -> str:
+    bits = []
+    episode_id, at = guide.side_episode(side), guide.side_timestamp(side)
+    stamp = fmt_ts(at) if isinstance(at, int) and not isinstance(at, bool) else ""
+    if episode_id:
+        e = reg.get(episode_id) or {}
+        cited = mlink(e.get("title") or episode_id, absu(md_of(e["page"]))) if e.get("page") else mt(episode_id)
+        bits.append(cited + (f" at {stamp}" if stamp else ""))
+    if url := safe_url(side.get("source_url")):
+        bits.append(mlink(side.get("source_label") or "Source", url))
+    return " · ".join(bits)
+
+
+def episode_links_md(episode_ids: list, reg: dict) -> str:
+    links = []
+    for episode_id in episode_ids:
+        e = reg.get(episode_id) or {}
+        links.append(mlink(e.get("title") or episode_id, absu(md_of(e["page"]))) if e.get("page") else mt(episode_id))
+    return ", ".join(links)
+
+
+def playbook_md(group: dict, advice: dict, reg: dict) -> list[str]:
+    tips = {t["id"]: t for t in advice["tips"]}
+    agent = guide.agent_guide(advice)
+    how = agent["how_to_use"] or ["This is the short playbook: the steps to try first, in order. Each problem links to its full page, "
+                                   "with every tip, the exact words and the episode timestamps. Where schools disagree and the books behind "
+                                   "them follow below. When you pass advice on, cite the speaker, show and timestamp from the full page."]
+    out = ["## How to use this guide", ""]
+    out += [f"- {mt(x)}" for x in how] if len(how) > 1 else [mt(how[0])]
+    out.append("")
+    if agent["when_to_call_doctor"]:
+        out += ["### When to call a doctor", "", *[f"- {mt(x)}" for x in agent["when_to_call_doctor"]], ""]
+    out += ["## Playbook", "", "The short steps, problem by problem. Each heading links to that problem's full page.", ""]
+    refs = guide.references(advice)
+    for p in advice["problems"]:
+        out += [f'### {mt(p["name"])} — {mlink("full page", absu(problem_path(group, p)))}', ""]
+        out += short_steps_md(p, tips)
+        owned = [r for r in refs if p["id"] in (r.get("problem_ids") or [])]
+        if owned:
+            out += ["Books for this problem: " + "; ".join(mlink(r.get("title") or "", r.get("url") or "") for r in owned), ""]
+    disagreements = guide.disagreements(advice)
+    if disagreements:
+        out += ["## Where schools disagree", ""]
+        for d in disagreements:
+            out += [f'### {mt(d.get("topic", ""))}', ""]
+            if d.get("summary"):
+                out += [mt(d["summary"]), ""]
+            for s in d.get("sides") or []:
+                cite = side_cite_md(s, reg)
+                authors = authors_text(s.get("authors"))
+                out.append(mt(f'- **{s.get("school", "")}**' + (f' ({authors})' if authors else "") + f': {s.get("position", "")}')
+                           + (f' — {cite}' if cite else ""))
+            out.append("")
+    if refs:
+        out += ["## References & Books", "", "Grouped by school. A title link goes to the book; an episode link goes to its Sigma page.", ""]
+        for school, rows in guide.grouped_references(refs):
+            out += [f"### {mt(school)}", ""]
+            for r in rows:
+                authors = authors_text(r.get("authors"))
+                bits = ["; ".join(guide.as_lines(r.get("use_for")))] if guide.as_lines(r.get("use_for")) else []
+                bits += [f'Ages {r["age_range"]}' if r.get("age_range") else "", TIER_LABELS.get(r.get("tier") or "", "")]
+                line = f'- **{mlink(r.get("title") or "", r.get("url") or "")}**' + (f' by {mt(authors)}' if authors else "")
+                if bits := [b for b in bits if b]:
+                    line += f' — {mt(". ".join(bits))}.'
+                if r.get("episode_ids"):
+                    line += f' Sigma episodes: {episode_links_md(r["episode_ids"], reg)}.'
+                out.append(line)
+            out.append("")
+    return out
+
+
 def subject_md(group: dict, eps: list[dict], advice: dict | None, reg: dict) -> str:
     url = absu(subject_path(group))
-    asked = advice["problems"] if advice else []
     out = [f'# {mt(group["name"])}', "", *([mt(group["about"]), ""] if group["about"] else []),
            f"- Page: {url}", f'- Updated: {human_date(guide.updated(advice) if advice else eps[0]["date"])}', *([f'- {mt(group["note"])}'] if group["note"] else []), ""]
-    if asked:
-        out += ["## Problems", "", "This page holds all of them. Each also has its own page:", "",
-                *(f'- {mlink(p["name"], absu(problem_path(group, p)))}' for p in asked), ""]
+    if advice:
+        out += playbook_md(group, advice, reg)
     out += ["## Episodes", ""]
     if any(e.get("_parts") for e in eps):
         out += [f"To find something no tip covers, search {mlink('every passage of these episodes', absu(passages_path(group)))}. "
                 "An episode’s page maps its recording and opens any part of it alone.", ""]
     out += [f'- {mlink(e.get("title") or e["id"], absu(md_of(e["page"])))}, {mt(e["show"])}, {human_date(clock.publication_day(e["published"]))}' for e in eps]
-    out.append("")
-    for p in asked:
-        out += problem_md(group, p, advice, reg)
     return doc(out)
 
 
@@ -1777,7 +1917,7 @@ def llms_txt(runs: list[dict], reg: dict, pub: dict, people: dict, ireg: dict | 
            "## Start here: from a question to the exact words", ""]
     for g in SUBJECTS:
         subject = absu(md_of(subject_path(g)))
-        out += [f"- {g['name']}: open [{subject.rsplit('/', 1)[1]}]({subject}) for the problems, the tips and the episodes."
+        out += [f"- {g['name']}: open [{subject.rsplit('/', 1)[1]}]({subject}) for the short playbook and the episodes; each problem's full tips are on its own page."
                 + (f" If no tip answers the question, scan [every passage]({absu(passages_path(g))}), one line each." if any(e.get("_parts") for e in subject_episodes(g, reg)) else "")]
     if pub:
         sym = top_t[0][0]

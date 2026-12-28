@@ -16,7 +16,16 @@ claims stay as they were.
   feeding, health or safety; put `guests_only` on those problems.
 - **Quote marks mean exact words.** Everything else is a paraphrase in plain, short words.
 - **Credit each part.** Name who says what when a tip has two sources. Say "both" only when each said it. When guests
-  disagree, show who holds which view under "Where they differ".
+  disagree, show who holds which view in `disagreements`: one side per school, each citing an episode second or a source
+  link, shown under "Where schools disagree".
+- **Keep the fallback with the step.** When the source says what to do if the first try fails, put it in the step's
+  `if_not` (shown as "If that fails"; `if_that_fails` is the same field's other name), and on the tip when it belongs there.
+- **Books are grounded too.** `references` (also read as `books`) is the shelf: title, authors, school, what it is for, an
+  http(s) link, and the Sigma episodes that discuss it. `episode_ids` must be published episodes; `problem_ids` names the
+  problems a book owns. The page groups the shelf by school under "References & Books".
+- **The short page is the playbook; problem pages are deep.** `<subject>.md` holds `agent_guide` first (how to use the
+  guide, then `when_to_call_doctor` red flags), then only the short steps per problem, disagreements and references. Full
+  tips, exact words and timestamps live on each problem's own page; never repeat them on the short page.
 - **Keep ages, cautions and hedges**, in the short step too when they change what a reader should do. Put "check with your
   pediatrician" before the action it guards.
 - **Length follows the source.** A short tip is fine. Add a problem only when published episodes give real steps for it.

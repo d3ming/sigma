@@ -684,6 +684,7 @@ main:has(.browse-feed, .episode-finder, .episode-detail, .subject) > .wrap {
 .steps summary > span { display: block; }
 .step-do { font: 600 1.25rem/1.28 var(--font-sans); letter-spacing: -.015em; text-wrap: pretty; overflow-wrap: anywhere; }
 .step-more { margin-top: var(--space-1); color: var(--text-secondary); line-height: 1.45; }
+.step-ifnot { margin-top: var(--space-1); color: var(--text-secondary); line-height: 1.45; border-left: var(--line-2) solid var(--accent); padding-left: var(--space-3); }
 .subject .say { margin-top: var(--space-2); }
 .subject span.say, .subject .say li {
   padding: var(--space-3);
@@ -740,6 +741,25 @@ main:has(.browse-feed, .episode-finder, .episode-detail, .subject) > .wrap {
 .passage nav { margin-top: var(--space-8); border-top: var(--line-1) solid var(--border); }
 .passage nav a { display: flex; align-items: center; min-height: 44px; color: var(--accent); font: 600 var(--text-row)/1.3 var(--font-sans); }
 .subject-back a::before { content: "←" / ""; margin-right: var(--space-2); }
+.agent-guide { margin: var(--space-6) 0 0; padding: var(--space-5); border: var(--line-1) solid var(--border-strong); border-radius: var(--radius-lg); background: var(--surface-1); }
+.agent-guide h2 { margin-bottom: var(--space-2); font-size: 1.25rem; }
+.agent-guide h3 { margin: var(--space-4) 0 var(--space-1); font: 600 1rem/1.3 var(--font-sans); }
+.agent-guide p { margin: 0 0 var(--space-2); color: var(--text-secondary); max-width: 62ch; }
+.agent-safety li { padding: var(--space-2) 0 var(--space-2) var(--space-3); border-left: var(--line-2) solid var(--accent); color: var(--text-secondary); line-height: 1.45; }
+.problem-more { margin: var(--space-4) 0 0; }
+.problem-more a { display: inline-flex; align-items: center; min-height: 44px; color: var(--accent); font: 600 var(--text-row)/1.2 var(--font-sans); }
+.disagreements, .references { margin-top: var(--space-8); padding-top: var(--space-6); border-top: var(--line-2) solid var(--text); }
+.disagreements h2, .references h2 { margin-bottom: var(--space-3); font-size: 1.5rem; }
+.disagreement + .disagreement { margin-top: var(--space-6); }
+.disagreement h3, .references h3 { margin: var(--space-5) 0 var(--space-2); font: 600 1.125rem/1.3 var(--font-sans); }
+.disagreement p { color: var(--text-secondary); max-width: 62ch; }
+.disagreements ul li { padding: var(--space-3) 0; border-top: var(--line-1) solid var(--border); line-height: 1.5; }
+.side-authors, .side-cite { color: var(--text-muted); font-size: var(--text-row); }
+.side-cite a, .reference-episodes a { color: var(--accent); }
+.reference-list li { padding: var(--space-3) 0; border-top: var(--line-1) solid var(--border); line-height: 1.5; }
+.reference-list li > a { font-weight: 600; }
+.reference-by, .reference-meta, .reference-episodes { display: block; margin-top: var(--space-1); color: var(--text-muted); font-size: var(--text-row); line-height: 1.45; }
+.reference-use { display: block; margin-top: var(--space-1); color: var(--text-secondary); }
 
 @media (max-width: 760px) {
   main:has(.browse-feed, .episode-finder, .episode-detail, .subject) { padding-top: var(--space-4); }
@@ -748,6 +768,7 @@ main:has(.browse-feed, .episode-finder, .episode-detail, .subject) > .wrap {
   .problem { display: block; padding: var(--space-5) 0 var(--space-6); }
   .problem > h2 { font-size: 1.625rem; }
   .problem h3:first-child { margin-top: var(--space-4); }
+  .agent-guide { padding: var(--space-4); }
   footer .wrap { padding-inline: var(--space-4); }
   .episode-finder { grid-template-columns: minmax(0, 1fr); }
   :is(.browse-feed, .episode-finder) h1 { font-size: clamp(1.9rem, 8.25vw, 2.6rem); }
