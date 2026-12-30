@@ -22,7 +22,10 @@ let saved={};try{saved=history.state||{}}catch(e){}
 const restoreShown=+saved.shown||0,restoreScroll=+saved.scroll||0;
 if('scrollRestoration' in history)history.scrollRestoration='manual';
 const saveState=()=>{try{history.replaceState({shown:n,scroll:Math.round(window.scrollY)},'',location.href)}catch(e){}};
-function pacCut(days){if(!+days)return'';const parts=Object.fromEntries(new Intl.DateTimeFormat('en',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date()).map(part=>[part.type,part.value]));return new Date(Date.parse(parts.year+'-'+parts.month+'-'+parts.day+'T00:00:00Z')-(days-1)*864e5).toISOString().slice(0,10)}
+function pacDay(when){const parts=Object.fromEntries(new Intl.DateTimeFormat('en',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(when).map(part=>[part.type,part.value]));return parts.year+'-'+parts.month+'-'+parts.day}
+function pacCut(days){if(!+days)return'';return new Date(Date.parse(pacDay(new Date())+'T00:00:00Z')-(days-1)*864e5).toISOString().slice(0,10)}
+const human=d=>MO[+d.slice(5,7)-1]+' '+(+d.slice(8))+', '+d.slice(0,4);
+const desc=(a,b)=>a<b?1:a>b?-1:0;
 function row(e) {
   const li = document.createElement('li');
   li.className = 'entry';
@@ -30,7 +33,7 @@ function row(e) {
     const time = document.createElement('time');
     time.className = 'entry-date';
     time.dateTime = e.d;
-    time.textContent = MO[+e.d.slice(5, 7) - 1] + ' ' + (+e.d.slice(8)) + ', ' + e.d.slice(0, 4);
+    time.textContent = human(e.d);
     li.append(time);
   }
   const body = document.createElement('div');
@@ -61,6 +64,9 @@ function row(e) {
     pick.href = '/find/?picks=1';
     pick.textContent = D.picks_label;
     meta.append(pick, ' ');
+  }
+  if ($(F.picks).value && e.picked_at) {
+    meta.append('Picked ' + human(e.picked_at.length > 10 ? pacDay(new Date(e.picked_at)) : e.picked_at), ' ');
   }
   for (const company of e.c.slice(0, 6)) {
     const link = document.createElement('a');
@@ -93,6 +99,7 @@ function run(){const v=k=>$(F[k]).value,q=v('q').trim().toLowerCase().split(/\s+
 cut=pacCut(v('days')),min=+v('min');
 hits=E.filter(e=>(!v('topic')||e.o.includes(v('topic')))&&(!v('company')||e.c.includes(v('company')))&&(!v('person')||e.p.includes(v('person')))&&
 (!v('picks')||e.user_pick)&&(!v('show')||e.s===v('show'))&&e.d>=cut&&(e.r||0)>=min&&q.every(w=>e.h.includes(w)));
+if(v('picks'))hits.sort((a,b)=>desc(a.picked_at||a.d,b.picked_at||b.d)||desc(a.d,b.d)||a.t.localeCompare(b.t));
 $('f-empty').hidden=hits.length>0;
 n=0;$('f-out').textContent='';more();$('f-count').textContent=hits.length+(hits.length===1?' episode':' episodes');
 const u=new URL(location);u.search='';for(const k of Object.keys(F)){const x=v(k);if(x&&x!=='0')u.searchParams.set(k,x)}history.replaceState({shown:n,scroll:Math.round(window.scrollY)},'',u)}

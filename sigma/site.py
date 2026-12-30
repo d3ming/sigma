@@ -1047,6 +1047,10 @@ def redirect_page(to: str, label: str, md: str) -> str:
             f'<link rel="alternate" type="text/markdown" href="{esc(md)}"></head><body><p><a href="{esc(to)}">{esc(label)}</a></p></body></html>\n')
 
 
+def picked_at(e: dict) -> dict:
+    return {"picked_at": e["picked_at"]} if e.get("user_pick") else {}
+
+
 def find_index(reg: dict, ent: ents.Entities, cos: dict) -> dict:
     """The browser filters one row per episode, newest first, with complete editorial search words and name tables."""
     eps, people = [], {}
@@ -1056,7 +1060,7 @@ def find_index(reg: dict, ent: ents.Entities, cos: dict) -> dict:
         for p in e["people"]:
             people[p["slug"]] = p["name"]
         eps.append({"i": e["page"], "t": e.get("title") or e["id"], "s": e.get("show") or "", "d": e["date"], "r": e.get("score"),
-                    "user_pick": bool(e.get("user_pick")), "c": list(e["edges"]), "p": [p["slug"] for p in e["people"]], "o": e["topics"], "l": e["lenses"],
+                    "user_pick": bool(e.get("user_pick")), **picked_at(e), "c": list(e["edges"]), "p": [p["slug"] for p in e["people"]], "o": e["topics"], "l": e["lenses"],
                     "x": " ".join(dict.fromkeys(" ".join(
                         [c.get("text") or "" for c in e["claims"]] + [e.get("context") or "", e.get("overview") or ""] +
                         [item.get(field) or "" for key in ("key_insights", "dense_summary", "references")
@@ -1126,7 +1130,7 @@ def find_md(ent: ents.Entities) -> str:
                 "rating and lens. It needs JavaScript; agents should read the data it filters instead.", "",
                 f"- To go from a question to the exact words, follow [llms.txt]({absu('/llms.txt')}).",
                 f"- [find-index.json]({absu('/find-index.json')}): one row per episode with a page, newest first. Keys: `i` page path, `t` title, "
-                "`s` show, `d` date, `r` rating out of 10 (null when the episode is not rated), `user_pick` explicit user selection, `c` company ids, `p` person slugs, `o` topic ids, `l` lens ids, `x` unique search words from complete claims, insights and chronological summaries. The tables `topics`, `lenses`, `companies` and `people` map ids to names.",
+                "`s` show, `d` date, `r` rating out of 10 (null when the episode is not rated), `user_pick` explicit user selection, `picked_at` when a user pick was picked (absent otherwise; the picks filter sorts by it), `c` company ids, `p` person slugs, `o` topic ids, `l` lens ids, `x` unique search words from complete claims, insights and chronological summaries. The tables `topics`, `lenses`, `companies` and `people` map ids to names.",
                 f"- [companies.json]({absu('/companies.json')}), [people.json]({absu('/people.json')}), [shows.json]({absu('/shows.json')}): the same ids with page links.",
                 f"- Lenses: {lenses or 'none'}."])
 
@@ -2067,7 +2071,7 @@ def episode_json(e: dict) -> dict:
             "youtube_url": e["youtube_url"], "apple_url": e["apple_url"], "spotify_url": e["spotify_url"],
             "spotify_kind": e["spotify_kind"], "transcript_url": e["transcript_url"],
             **({"hosted_transcript_url": e["hosted_transcript_url"]} if e.get("hosted_transcript_url") else {}), "claims": len(e["claims"]), "issues": e["runs"],
-            "user_pick": bool(e.get("user_pick")), "score": e["score"], "reason": e["reason"], "topics": e.get("topics", []), "companies": list(e.get("edges", {})),
+            "user_pick": bool(e.get("user_pick")), **picked_at(e), "score": e["score"], "reason": e["reason"], "topics": e.get("topics", []), "companies": list(e.get("edges", {})),
             "lenses": e.get("lenses", []), "image_url": e.get("image_url"), "show_image_url": e.get("show_image_url"),
             "key_insights": e.get("key_insights", []), "dense_summary": e.get("dense_summary", []),
             **({k: e[k] for k in ("references", "youtube_clock") if e.get(k)}),

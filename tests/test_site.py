@@ -2,6 +2,8 @@
 import html as _html
 import json
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -744,6 +746,9 @@ def test_user_pick_survives_newer_issue_without_changing_rating_floor():
     assert site.episode_json(e)["user_pick"] is True
     assert site.find_index(reg, ent, {})["eps"][0]["user_pick"] is True
     assert '/find/?picks=1' in site.episode_page(e)
+    assert site.find_index(reg, ent, {})["eps"][0]["picked_at"] == "2026-10-30"  # no run time known: the episode's own day
+    runs = [{**old, "run_at": "2026-11-05T10:00:00+00:00"}, {**old, "name": "again", "run_at": "2026-11-02T10:00:00+00:00"}]
+    assert catalog.build_episodes(runs)[eid]["picked_at"] == "2026-11-05T10:00:00+00:00"
 
 
 def test_an_episode_on_an_unrated_subject_shows_no_rating_and_leaves_the_investing_feed():
@@ -788,6 +793,49 @@ def test_creator_pick_retains_its_editorial_when_an_interview_copy_exists(tmp_pa
     assert len(picks) == 1 and picks[0]["user_pick"]
     page = (out / "episodes/rss_inf.html").read_text()
     assert "Check the timing" in page and "https://youtu.be/Abcdefgh123?t=95" in page
+
+
+FIND_DOM = """
+const fs=require('fs'),[html,index]=process.argv.slice(1),nodes={};
+function node(){return{children:[],value:'',dataset:{},append(...x){this.children.push(...x)},setAttribute(){},addEventListener(){},
+set textContent(v){this.children=v===''?[]:[String(v)]},get textContent(){return this.children.map(c=>typeof c==='string'?c:c.textContent).join('')}}}
+global.document={getElementById:id=>nodes[id]||=node(),createElement:node};
+global.location=Object.assign(new URL('https://example.invalid/find/'+process.argv[3]),{});
+location.search=process.argv[3];
+global.history={state:null,replaceState(){}};global.window={scrollY:0,scrollTo(){}};
+global.matchMedia=()=>({matches:false,addEventListener(){}});global.addEventListener=()=>{};global.requestAnimationFrame=()=>{};
+global.fetch=async()=>({json:async()=>JSON.parse(fs.readFileSync(index,'utf8'))});
+eval(fs.readFileSync(html,'utf8').split('<script>').find(s=>s.includes('find-index.json')).split('</script>')[0])
+.then(()=>console.log(JSON.stringify(nodes['f-out'].children.map(li=>li.textContent))));
+"""
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="needs node to run the page's script")
+def test_picks_list_puts_the_latest_pick_first_and_says_when_it_was_picked(tmp_path):
+    """failure-seen: an older video picked later sat below newer uploads on /find/?picks=1."""
+    pub = tmp_path / "published"
+    for name, uploaded, picked in (("older-upload", "2026-12-07", "2026-12-30T00:40:05+00:00"),
+                                   ("newer-upload", "2026-12-26", "2026-12-26T20:32:13+00:00")):
+        d = pub / name
+        d.mkdir(parents=True)
+        run_manifest(d, "custom", run_at=picked)
+        (d / "episodes.json").write_text(json.dumps([{"episode_id": f"rss:{name}", "title": name, "source": "Show",
+                                                      "published": uploaded, "user_pick": True}]))
+        (d / "claims.jsonl").write_text(json.dumps({"episode_id": f"rss:{name}", "title": name, "show": "Show", "published": uploaded,
+                                                    "speaker": "Sam", "timestamp": 5, "text": "A claim", "run": name}) + "\n")
+    out = tmp_path / "dist"
+    main(["site", "--out", str(out), "--published", str(pub)])
+
+    def rows(query):
+        args = ["node", "-e", FIND_DOM, str(out / "find/index.html"), str(out / "find-index.json"), query]
+        return json.loads(subprocess.run(args, capture_output=True, text=True, check=True, timeout=30).stdout)
+
+    picks = rows("?picks=1")
+    assert "older-upload" in picks[0] and "Picked Dec 29, 2026" in picks[0] and "newer-upload" in picks[1]
+    everything = rows("")
+    assert "newer-upload" in everything[0] and "Picked" not in "".join(everything)
+    listed = {e["episode_id"]: e.get("picked_at") for e in json.loads((out / "episodes.json").read_text())["episodes"]}
+    assert listed["rss:older-upload"] == "2026-12-30T00:40:05+00:00"
 
 
 def test_every_claim_opens_its_own_episode():

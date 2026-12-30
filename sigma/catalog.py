@@ -155,7 +155,7 @@ def load_run(d: Path) -> dict | None:
               if isinstance(e, dict) and isinstance(e.get("score"), int) and scored_here(e, name)]
     own = [e for e in iep if scored_here(e, name)]
     own_links(claims, meta)
-    influencer = {"name": name, "meta": imeta, "rubric": iscores.get("rubric") or 1 if isinstance(iscores, dict) else 1,
+    influencer = {"name": name, "run_at": manifest.get("run_at"), "meta": imeta, "rubric": iscores.get("rubric") or 1 if isinstance(iscores, dict) else 1,
                   "scored": [e for e in own if isinstance(e.get("score"), int)],
                   "claims": [{"episode_id": e["episode_id"], "title": e.get("title"), "show": e.get("source"), "published": e.get("published"),
                               "url": e.get("url"), "run": name, "speaker": c.get("speaker"), "timestamp": c.get("timestamp"),
@@ -163,7 +163,7 @@ def load_run(d: Path) -> dict | None:
                               "novelty": c.get("novelty"), "verifiable": c.get("verifiable"), "link": ""}
                              for e in own for c in e.get("claims") or [] if isinstance(c, dict) and c.get("claim")]}
     own_links(influencer["claims"], imeta)
-    return {"name": name, "kind": kind, "title": title, "date": date_, "until": (manifest.get("window") or {}).get("until"), "episodes": eps, "claims": claims, "dir": d, "meta": meta,
+    return {"name": name, "kind": kind, "title": title, "date": date_, "until": (manifest.get("window") or {}).get("until"), "run_at": manifest.get("run_at"), "episodes": eps, "claims": claims, "dir": d, "meta": meta,
             "influencer": influencer, "themes": load_themes(d) if ranked else None, "scored": scored,
             "rubric": (ranked or (scores if isinstance(scores, dict) else None) or {}).get("rubric") or 1}
 
@@ -491,6 +491,8 @@ def build_episodes(runs: list[dict]) -> dict:
             if eid:
                 if m.get("user_pick"):
                     entry(eid)["user_pick"] = True
+                    if picked := r.get("run_at") or m.get("picked_at"):
+                        entry(eid)["picked_at"] = max(picked, entry(eid).get("picked_at") or "")
                     if r["name"] not in entry(eid)["runs"]:
                         entry(eid)["runs"].append(r["name"])
                 if "topics" in m and "topics" not in entry(eid):
@@ -524,4 +526,6 @@ def build_episodes(runs: list[dict]) -> dict:
         e["claims"] = sorted(claimdedupe.dedupe(uniq_claims(e["claims"]))[0], key=claim_ts)  # two runs can word one moment differently
         e["page"] = episode_path(e["id"]) if e["claims"] or e.get("key_insights") or e.get("user_pick") else ""
         e["date"] = clock.publication_day(e["published"] or max([claim_date(c) for c in e["claims"]] or [""]))
+        if e.get("user_pick"):
+            e.setdefault("picked_at", e["date"])
     return reg

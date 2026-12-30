@@ -168,7 +168,7 @@ def collect(published: Path, ent: ents.Entities, base_url: str) -> SimpleNamespa
         if eid not in reg or not pick.get("user_pick"):
             continue
         episode = reg[eid]
-        episode.update(user_pick=True, page=pick["page"], runs=list(dict.fromkeys(episode["runs"] + pick["runs"])))
+        episode.update(user_pick=True, picked_at=max(episode.get("picked_at") or "", pick["picked_at"]), page=pick["page"], runs=list(dict.fromkeys(episode["runs"] + pick["runs"])))
         if pick.get("key_insights"):
             replace_editorial(episode, pick)
     style = show_styles(data_root() / "sources.yaml")
