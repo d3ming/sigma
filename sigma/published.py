@@ -25,6 +25,8 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from .catalog import normalize_theme_links
+from .library import normalize_evidence_link
 from .paths import data_root
 from .publication_policy import EDITOR_FIELDS, publication_writer
 
@@ -198,7 +200,7 @@ def relink(run_dir: str | Path, root: str | Path | None = None, name: str | None
 
 
 def _read_claims(f: Path) -> list[dict]:
-    return [json.loads(line) for line in f.read_text().split("\n") if line.strip()]
+    return [normalize_evidence_link(json.loads(line)) for line in f.read_text().split("\n") if line.strip()]
 
 
 def _export_claims(run_dir: Path, run_name: str, listed: list[dict]) -> list[dict]:
@@ -353,7 +355,7 @@ def validate_publication_inputs(published_root: str | Path, runs_root: str | Pat
 
             try:
                 expected_themes = themes.export(source_run, rows={row["episode_id"]: row for row in actual_episodes})
-                actual_themes = json.loads(public_themes.read_text(encoding="utf-8"))
+                actual_themes = normalize_theme_links(json.loads(public_themes.read_text(encoding="utf-8")))
             except (OSError, ValueError, json.JSONDecodeError) as exc:
                 raise ValueError(f"[published] themes.json source check failed for {public_run.name}") from exc
             if actual_themes != expected_themes:

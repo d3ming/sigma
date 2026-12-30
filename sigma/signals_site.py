@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import signals_sentiment
+from .library import normalize_evidence_link
 from .markup import doc, esc, file_of, human_date, md_of, ml, mlink, mt, plural, safe_url, write
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -49,6 +50,7 @@ def load(published: Path) -> tuple[dict, dict]:
         except (OSError, ValueError):
             continue
         if isinstance(d, dict) and d.get("date") == f.stem and isinstance(d.get("signals"), list):
+            d["signals"] = [normalize_evidence_link(r) for r in d["signals"]]
             days[f.stem] = d
     idx = {}
     try:

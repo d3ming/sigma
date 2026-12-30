@@ -10,7 +10,7 @@ import math
 import os
 import re
 import sqlite3
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -123,7 +123,7 @@ def _ticker(t: str) -> str:
     return t if t.lower().startswith("private:") else t.upper()
 
 
-START = re.compile(r"[?&]t=\d+s?(?=&|$)")
+START = re.compile(r"[?&]t=(\d+)s?(?=&|$)")
 
 
 def ts_link(url: str | None, ts: int | None) -> str | None:
@@ -133,6 +133,25 @@ def ts_link(url: str | None, ts: int | None) -> str | None:
     if ts is not None and (video := yt_id(url)):
         return f"https://youtu.be/{video}?t={int(ts)}"
     return url
+
+
+def normalize_ts_link(url: str | None) -> str | None:
+    if not isinstance(url, str) or not (match := START.search(url)) or not yt_id(url):
+        return url
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+    except ValueError:
+        return url
+    if parts.scheme in ("http", "https") and (host in ("youtu.be", "youtube.com") or host.endswith(".youtube.com")):
+        return ts_link(url, int(match[1]))
+    return url
+
+
+def normalize_evidence_link(row: dict) -> dict:
+    if isinstance(row, dict) and "link" in row:
+        return {**row, "link": normalize_ts_link(row["link"])}
+    return row
 
 
 def opens_at_a_time(url: str | None) -> bool:

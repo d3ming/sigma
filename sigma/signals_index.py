@@ -25,6 +25,8 @@ from datetime import date, datetime
 from pathlib import Path
 
 from . import signals_sentiment, board, clock, manifest, stance, tickers
+from .catalog import read_claims
+from .library import normalize_evidence_link
 from .paths import data_root
 from .publication_policy import MIN_SCORE
 
@@ -172,7 +174,7 @@ def podcast_rows(published: Path, day: str, labels: dict, names: dict, us: dict,
                  episode_scores: dict[str, tuple[str, object, bool]] | None = None) -> tuple[list[dict], int]:
     """(rows, stance items without a label) for run `day`. A stance item is a claim that names a US ticker or reads like a
     market view (stance.claim_items); the rest of the claims are never labelled."""
-    rows_in = stance.read_jsonl(Path(published) / day / "claims.jsonl")
+    rows_in = read_claims(Path(published) / day / "claims.jsonl")
     if not rows_in:
         return [], 0
     episode_scores = episode_scores if episode_scores is not None else _episode_scores([Path(published) / day])
@@ -342,7 +344,7 @@ def source_problems(doc: dict, published: Path) -> list[str]:
     fresh = build(day, published, now=datetime.fromisoformat(doc["generated_at"]))
     problems = [f"`{k}` differs from a rebuild" for k in sorted(set(doc) | set(fresh))
                 if k not in ("signals", "counts", "tickers", "markets") and doc.get(k) != fresh.get(k)]
-    stored, rebuilt = {r["id"]: r for r in doc["signals"]}, {r["id"]: r for r in fresh["signals"]}
+    stored, rebuilt = {r["id"]: normalize_evidence_link(r) for r in doc["signals"]}, {r["id"]: r for r in fresh["signals"]}
     if stored.keys() != rebuilt.keys():
         problems.append(f"signals differ from source labels: {len(stored.keys() - rebuilt.keys())} without a source, "
                         f"{len(rebuilt.keys() - stored.keys())} missing")

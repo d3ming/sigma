@@ -162,7 +162,7 @@ def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
     assert "/claims.jsonl" in llms and "/llms-full.txt" in llms and "/tickers/NVDA.md" in llms
     full = (out / "llms-full.txt").read_text()
     assert full.index("Jan 13, 2026") < full.index("Jan 12, 2026") < full.index("Jan 9, 2026") < full.index("Week of Jan 5, 2026")
-    assert "Capacity is sold out — **Andy Jassy (Amazon CEO)**, [25:06](https://www.youtube.com/watch?v=abcdefghijk&t=1506s)" in full
+    assert "Capacity is sold out — **Andy Jassy (Amazon CEO)**, [25:06](https://youtu.be/abcdefghijk?t=1506)" in full
     for f in out.rglob("*.html"):  # every page has a Markdown twin, announced in its head
         if f.name.endswith(".claims.html"):  # bare fragments a home-page row loads, not pages
             continue
@@ -186,6 +186,22 @@ def test_site_pages_are_safe_plain_and_linked(tmp_path, capsys):
     assert "<lastmod>2026-01-11</lastmod>" in sm and len(locs) == len(set(locs))
     robots = (out / "robots.txt").read_text()
     assert "Disallow" not in robots and "Sitemap: https://example.invalid/sitemap.xml" in robots
+
+
+def test_historical_claim_keeps_its_seek_time_across_site_exports(tmp_path):
+    """Failure-seen: a rebuild published the old YouTube watch links from claims.jsonl."""
+    pub, out = tmp_path / "published", tmp_path / "dist"
+    make_people(pub)
+    source = pub / "2026-01-12-daily" / "claims.jsonl"
+    original = source.read_bytes()
+    main(["site", "--out", str(out), "--published", str(pub)])
+    url = "https://youtu.be/abcdefghijk?t=1506"
+    assert f'href="{url}"' in (out / "people/andy-jassy.html").read_text()
+    assert f"[25:06]({url})" in (out / "people/andy-jassy.md").read_text()
+    for path in ("claims.jsonl", "runs/2026-01-12-daily/claims.jsonl"):
+        rows = [json.loads(line) for line in (out / path).read_text().splitlines()]
+        assert next(c for c in rows if c["text"] == "Capacity is sold out")["link"] == url
+    assert source.read_bytes() == original
 
 
 def test_site_people_shows_and_claim_ids(tmp_path):
@@ -602,7 +618,7 @@ def test_signals_sits_beside_the_podcast_home_with_at_least_three_picks_and_agen
                                           "stance": st, "speaker": who, "role": "X account", "link": f"https://x.com/{who}/status/1", "source_kind": "x",
                                           "source_id": "1", "source_name": who, "origin": o, "horizon_days": 21, "reason": f"Likes {t}"}
     sigs = [sig("AAA", "@a", 2), sig("AAA", "@b", 1), sig("BBB", "@a", 1, "recap"), sig("CCC", "@c", -1), sig("DDD", "@d", 1), sig("@MARKET", "@e", 1),
-            {**sig("ZZZ", "Host", 2), "source_kind": "podcast", "link": "https://example.com/ep", "source_name": "Some Show"}]
+            {**sig("ZZZ", "Host", 2), "source_kind": "podcast", "link": "https://www.youtube.com/watch?v=abcdefghijk&t=1506s", "source_name": "Some Show"}]
     (pub / "signals").mkdir()
     day = {"schema_version": 1, "date": "2026-01-09", "generated_at": "2026-01-09T09:00-08:00", "complete": False,
            "missing": [{"source": "x", "reason": "2 posts unlabelled"}], "counts": {"signals": 7, "primary": 6, "recap": 1}, "signals": sigs}
@@ -614,6 +630,7 @@ def test_signals_sits_beside_the_podcast_home_with_at_least_three_picks_and_agen
         xh = (out / xp).read_text()
         assert xh.count('class="card') >= 3 and xh.index('class="card') < xh.index("<h2>A day</h2>")
     assert "Daily picks" in (out / "x.md").read_text() and "\n## A day" in (out / "x.md").read_text()
+    assert "https://youtu.be/abcdefghijk?t=1506" in (out / "x/2026-01-09.md").read_text()
     home = (out / "index.html").read_text()
     assert "<h1>Podcasts & YouTube</h1>" in home and '<details class="signals-panel" id="signals-panel" open>' in home and "All of today" in home
     # the panel and its tape hold X signals only, say so with the X mark, and link each ticker to its signal on the day page
@@ -637,7 +654,9 @@ def test_signals_sits_beside_the_podcast_home_with_at_least_three_picks_and_agen
     assert all(f'id="{i}"' in more for i in rest_ids) and "/more/" not in (out / "sitemap.xml").read_text() and 'class="card lo"' not in frag
     assert 'url=/' in (out / "podcasts" / "index.html").read_text() and (out / "podcasts.md").exists()
     assert json.loads((out / "signals" / "index.json").read_text())["days"][0]["path"] == "/signals/2026-01-09.json"
-    assert (out / "signals" / "2026-01-09.json").exists() and (out / "signals" / "schema.json").exists() and (out / "research" / "index.html").exists()
+    published_day = json.loads((out / "signals" / "2026-01-09.json").read_text())
+    assert next(s for s in published_day["signals"] if s["ticker"] == "ZZZ")["link"] == "https://youtu.be/abcdefghijk?t=1506"
+    assert (out / "signals" / "schema.json").exists() and (out / "research" / "index.html").exists()
     assert "/signals/index.json" in (out / "llms.txt").read_text() and "Daily picks" in (out / "signals.md").read_text() and "signals.md" in (out / "index.md").read_text()
     assert "/signals/2026-01-09.json" in (out / "sitemap.xml").read_text()
 

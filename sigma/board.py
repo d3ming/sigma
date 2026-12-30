@@ -7,6 +7,7 @@ from datetime import date
 from pathlib import Path
 
 from . import clock, creators, signals_sentiment, stance, tickers
+from .catalog import read_claims
 
 MAX_AGE_DAYS = 30
 UNSCORED_QUALITY = 0.6                               # an episode with no score, and every X post; else score / 10
@@ -36,7 +37,7 @@ def collect(published: Path, episodes: dict, us: dict, labels: dict) -> list[dic
     runs = sorted((p for p in Path(published).iterdir() if p.is_dir() and (p / "claims.jsonl").exists()),
                   key=lambda p: p.name if DATED.match(p.name) else "", reverse=True)  # a custom run's free name ranks last
     claims = [(d.name, c, stance.claim_key(c.get("episode_id"), c.get("timestamp"), c.get("text")))
-              for d in runs for c in stance.read_jsonl(d / "claims.jsonl")]
+              for d in runs for c in read_claims(d / "claims.jsonl")]
     owner: dict = {}
     for run, c, key in claims:
         for lab in labels.get(key, []):

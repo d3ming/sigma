@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from . import claimdedupe, clock
-from .library import moment_link, run_date, video_clock
+from .library import moment_link, normalize_evidence_link, run_date, video_clock
 from .links import is_episode_link, yt_id
 from .manifest import kind as run_kind
 from .markup import safe_url
@@ -50,6 +50,10 @@ def read_jsonl(p: Path) -> list[dict]:
     return rows
 
 
+def read_claims(p: Path) -> list[dict]:
+    return [normalize_evidence_link(c) for c in read_jsonl(p)]
+
+
 LINK_FIELDS = ("youtube_url", "apple_url", "spotify_url", "spotify_kind")
 
 
@@ -63,7 +67,7 @@ def link_fields(meta: dict, claims: list[dict] | None = None) -> dict:
 
 def load_themes(d: Path) -> dict | None:
     """published/<run>/themes.json (the resolved file themes.py writes), or None when absent or unusable."""
-    t = read_json(d / "themes.json")
+    t = normalize_theme_links(read_json(d / "themes.json"))
     items = [x for x in t.get("themes") or [] if isinstance(x, dict) and x.get("title")] if isinstance(t, dict) else []
     return {**t, "themes": items} if items else None
 
@@ -109,7 +113,7 @@ def load_run(d: Path) -> dict | None:
     iids = {e["episode_id"] for e in iep} | {k for k, m in meta.items() if m.get("style") == "influencer"}
     imeta = {k: v for k, v in meta.items() if k in iids}
     meta = {k: v for k, v in meta.items() if k not in iids}
-    claims = [c for c in read_jsonl(d / "claims.jsonl") if c.get("episode_id") not in iids]
+    claims = [c for c in read_claims(d / "claims.jsonl") if c.get("episode_id") not in iids]
     if not (ranked or report or claims or iep or any(m.get("key_insights") for m in meta.values())):
         return None
     title = (ranked or {}).get("title")  # a one-off issue: a chosen set of episodes, titled instead of dated
@@ -172,6 +176,14 @@ def load_runs(published: Path) -> list[dict]:
 
 def evidence_of(t: dict) -> list[dict]:
     return [x for x in t.get("evidence") or [] if isinstance(x, dict)]
+
+
+def normalize_theme_links(doc):
+    if isinstance(doc, dict) and isinstance(doc.get("themes"), list):
+        for theme in doc["themes"]:
+            if isinstance(theme, dict) and isinstance(theme.get("evidence"), list):
+                theme["evidence"] = [normalize_evidence_link(ev) if isinstance(ev, dict) else ev for ev in theme["evidence"]]
+    return doc
 
 
 def social_listed(e: dict) -> bool:
