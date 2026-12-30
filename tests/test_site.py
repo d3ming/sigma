@@ -768,7 +768,7 @@ def test_creator_pick_retains_its_editorial_when_an_interview_copy_exists(tmp_pa
     picks = [e for e in json.loads((out / "find-index.json").read_text())["eps"] if "rss_inf.html" in e["i"]]
     assert len(picks) == 1 and picks[0]["user_pick"]
     page = (out / "episodes/rss_inf.html").read_text()
-    assert "Check the timing" in page and f"{video}&amp;t=95s" in page
+    assert "Check the timing" in page and "https://youtu.be/Abcdefgh123?t=95" in page
 
 
 def test_every_claim_opens_its_own_episode():

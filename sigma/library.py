@@ -127,13 +127,11 @@ START = re.compile(r"[?&]t=\d+s?(?=&|$)")
 
 
 def ts_link(url: str | None, ts: int | None) -> str | None:
-    """Deep link to a moment: YouTube watch URLs get &t=<s>s; anything else stays the page URL."""
+    """Deep link to a moment: timed YouTube URLs use https://youtu.be/<id>?t=<s>; anything else stays the page URL."""
     if not url:
         return None
-    if ts is not None and "youtube.com/watch" in url:
-        return f"{url}&t={int(ts)}s"
-    if ts is not None and "youtu.be/" in url:
-        return f"{url}{'&' if '?' in url else '?'}t={int(ts)}"
+    if ts is not None and (video := yt_id(url)):
+        return f"https://youtu.be/{video}?t={int(ts)}"
     return url
 
 

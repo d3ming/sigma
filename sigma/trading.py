@@ -41,8 +41,9 @@ def load(published: Path) -> dict | None:
 
 
 def watch(video_id: str, seconds: int | None = None) -> str:
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    return url if seconds is None else f"{url}&t={seconds}s"
+    if seconds is None:
+        return f"https://www.youtube.com/watch?v={video_id}"
+    return f"https://youtu.be/{video_id}?t={int(seconds)}"
 
 
 def playlist_url(playlist_id: str) -> str:

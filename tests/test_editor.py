@@ -155,11 +155,11 @@ def test_stated_rule_home_insights_and_detail_summary_are_separate():
     unbranded = {**episode, "show_image_url": None, "image_url": "https://example.invalid/episode.jpg"}
     assert 'src="/podcast-placeholder.svg"' in site.top_entry(unbranded, expand=True)
     assert 'src="https://i.ytimg.com/vi/abcdefghijk/hqdefault.jpg"' in detail and 'src="https://example.invalid/show.jpg"' not in detail
-    assert "t=12s" in fragment and "t=0s" in detail
+    assert "https://youtu.be/abcdefghijk?t=12" in fragment and "https://youtu.be/abcdefghijk?t=0" in detail
     encoded = site.episode_json(episode)
     assert encoded["key_insights"] == [insight] and encoded["dense_summary"] == [section]
     assert encoded["show_image_url"] == episode["show_image_url"]
     assert "## Key insights" in site.episode_md(episode) and section["text"] in site.episode_md(episode)
     podcast = {**episode, "editor_source": "whisper podcast audio", "_editor_clock": None}
-    assert "t=12s" not in site.claims_fragment(podcast) and "t=0s" not in site.episode_page(podcast)
-    assert "t=12s" not in site.episode_md(podcast)
+    assert "https://youtu.be/abcdefghijk?t=12" not in site.claims_fragment(podcast) and "https://youtu.be/abcdefghijk?t=0" not in site.episode_page(podcast)
+    assert "https://youtu.be/abcdefghijk?t=12" not in site.episode_md(podcast)

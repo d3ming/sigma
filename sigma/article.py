@@ -38,7 +38,7 @@ def cells(line: str) -> list[str]:
 
 def video(vid: str, start: int, caption: str) -> str:
     thumb = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg"
-    watch = f"https://www.youtube.com/watch?v={vid}&t={start}s"
+    watch = f"https://youtu.be/{vid}?t={int(start)}"
     return (f'<figure class="yt-embed"><a class="yt-lite" href="{esc(watch)}" data-id="{vid}" data-start="{start}" rel="noopener noreferrer"'
             f' style="background-image:url({esc(thumb)})"><span class="yt-play" aria-hidden="true"></span>'
             f'<span class="sr">Play video: {esc(caption)}</span></a><figcaption>{inline(caption)}</figcaption></figure>')

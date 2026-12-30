@@ -116,7 +116,7 @@ def test_query_by_ticker_person_date_show_and_text(tmp_path, lib):
     assert lib("query", "--text", 'AND OR "unterminated NEAR(') == []  # FTS syntax in the text is not an error
     assert lib("query")[0]["matched_by"] is None
     c = lib("query", "--text", "HBM")[0]
-    assert c["link"] == "https://www.youtube.com/watch?v=abcdefghijk&t=70s"
+    assert c["link"] == "https://youtu.be/abcdefghijk?t=70"
     # stated rule: only the length of the audio that was transcribed counts, to the second; never the one a feed advertises
     video = {"youtube_length": {"video": "abcdefghijk", "seconds": 4501}, "transcript_source": "whisper (75 min)"}
     assert library.video_clock({**video, "media_seconds": 4500}) == {"video": "abcdefghijk", "offset": 0}
@@ -153,7 +153,7 @@ def test_transcript_search_export_and_two_runs(tmp_path, lib, capsys):
     hits = lib("query", "--transcripts", "--text", "hybrid bonding")
     assert len(hits) == 1  # the same episode in two runs is one passage, not two
     hit = hits[0]
-    assert hit["episode_id"] == "ep1" and "**hybrid**" in hit["snippet"] and hit["timestamp"] == 60 and hit["link"].endswith("&t=60s")
+    assert hit["episode_id"] == "ep1" and "**hybrid**" in hit["snippet"] and hit["timestamp"] == 60 and hit["link"] == "https://youtu.be/abcdefghijk?t=60"
     validator("transcript_hit").validate(hit)
     assert lib("query", "--transcripts", "--text", '"bonding hybrid"') == []
     assert lib("query", "--transcripts", "--text", "hybrid", "--since", "2026-10-25") == []
@@ -248,3 +248,29 @@ def test_search_finds_an_episode_by_any_form_of_its_own_links(tmp_path, monkeypa
                  "https://podcasts.apple.com/gb/podcast/another-title/id11?i=22&uo=4"):
         assert found(link) == ["ep1"], link
     assert found("https://youtu.be/AAAAAAAAAAA") == [] == found("https://podcasts.apple.com/us/podcast/a-title/id11?i=23")
+
+
+def test_youtube_timestamp_links_use_short_form():
+    """failure-seen (iOS YouTube app): youtube.com/watch?v=<id>&t=<s>s failed to seek when another video was open,
+    whereas https://youtu.be/PJl4T1vZ-nI?t=4007 jumped straight to 1:06:47."""
+    from sigma import article, trading
+
+    vid = "PJl4T1vZ-nI"
+    short = f"https://youtu.be/{vid}?t=4007"
+    assert library.ts_link(f"https://www.youtube.com/watch?v={vid}", 4007) == short
+    assert library.ts_link(f"https://www.youtube.com/watch?v={vid}&t=10s", 4007) == short
+    assert library.ts_link(f"https://youtu.be/{vid}?t=10", 4007) == short
+    assert library.ts_link(f"https://www.youtube.com/live/{vid}", 4007) == short
+    assert library.ts_link(f"https://www.youtube.com/watch?v={vid}", 4007.9) == short
+    assert library.ts_link(f"https://www.youtube.com/watch?v={vid}", None) == f"https://www.youtube.com/watch?v={vid}"
+    assert library.ts_link("https://example.com/ep", 4007) == "https://example.com/ep"
+    assert library.ts_link(None, 4007) is None
+    assert library.moment_link({"video": vid, "offset": 7}, f"https://www.youtube.com/watch?v={vid}&t=10s", 4007) == f"https://youtu.be/{vid}?t=4000"
+    assert library.moment_link({"video": vid, "offset": 0}, f"https://youtu.be/{vid}?t=10", 4007) == short
+    assert library.moment_link({"video": "othervideo1", "offset": 0}, f"https://www.youtube.com/watch?v={vid}&t=10s", 4007) == f"https://www.youtube.com/watch?v={vid}"
+    assert library.moment_link(None, "https://example.com/ep?t=10", 4007) == "https://example.com/ep?t=10"
+    assert library.opens_at_a_time(short) and library.opens_at_a_time(f"https://www.youtube.com/watch?v={vid}&t=4007s")
+    assert not library.opens_at_a_time(f"https://youtu.be/{vid}")
+    assert f'href="{short}"' in article.video(vid, 4007, "cap")
+    assert trading.watch(vid, 4007) == short
+    assert trading.watch(vid) == f"https://www.youtube.com/watch?v={vid}"

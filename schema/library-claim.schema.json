@@ -6,7 +6,7 @@
   "type": "array",
   "items": {"$ref": "#/$defs/claim"},
   "$defs": {
-    "link": {"type": ["string", "null"], "description": "Best URL for the moment: the YouTube video when one is known, with &t=<seconds>s only when it is known to run on the timestamp's clock, else the episode page."},
+    "link": {"type": ["string", "null"], "description": "Best URL for the moment: https://youtu.be/<id>?t=<seconds> when a YouTube video is known to run on the timestamp's clock, else the untimed YouTube video or episode page."},
     "claim": {
       "type": "object",
       "additionalProperties": false,
